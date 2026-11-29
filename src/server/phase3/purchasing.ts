@@ -167,9 +167,10 @@ export async function receivePurchaseOrderLine(
   return inTransaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["purchase-receipt:" + key]);
     const previous = await client.query<{
-      id: string; purchase_order_line_id: string; quantity: string; location: string; bin: string; overage_authorized_by: string | null;
+      id: string; purchase_order_line_id: string; purchase_order_id: string; location: string; bin: string;
     }>(
-      "SELECT id,purchase_order_line_id,quantity::text,location,bin,overage_authorized_by FROM purchase_receipts WHERE idempotency_key=$1",
+      "SELECT r.id,r.purchase_order_line_id,l.purchase_order_id,r.location,r.bin " +
+        "FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id WHERE r.idempotency_key=$1",
       [key],
     );
     if (previous.rowCount) {
@@ -178,7 +179,7 @@ export async function receivePurchaseOrderLine(
         "SELECT quantity=$1::numeric AS matches FROM purchase_receipts WHERE id=$2",
         [quantity, row.id],
       );
-      if (row.purchase_order_line_id !== lineId || !quantityMatches.rows[0].matches ||
+      if (row.purchase_order_id !== orderId || row.purchase_order_line_id !== lineId || !quantityMatches.rows[0].matches ||
           row.location !== location || row.bin !== bin) {
         throw new HttpError(409, "KEY_REUSED", "The receipt idempotency key was already used for different details.");
       }

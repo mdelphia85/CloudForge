@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, closeDatabases, itemBody, loadHandlers, movementKey, ORIGIN, resetDatabase, seedActors, testPool, type Actors, type Handlers } from "./harness";
 import * as resources from "@/app/api/operations/[resource]/route";
@@ -90,12 +91,37 @@ describe("Phase 3 cross-department workflows", () => {
     const lineId = (await testPool().query("SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1", [orderId])).rows[0].id as string;
     const firstKey = movementKey() + "-receipt-a";
     const firstReceipt = { lineId, quantity: "4", location: "Main warehouse", bin: "A-01", idempotencyKey: firstKey };
+    await testPool().query(
+      "ALTER TABLE audit_events ADD CONSTRAINT test_reject_purchase_audit CHECK (action <> 'purchase_order.received') NOT VALID",
+    );
+    try {
+      expect(await dynamicCall(receive.POST, { id: orderId }, {
+        method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
+      })).toMatchObject({ status: 400, body: { code: "INVALID_REFERENCE" } });
+    } finally {
+      await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT test_reject_purchase_audit");
+    }
+    const afterFailure = await testPool().query(
+      `SELECT p.status, l.received_qty::text, s.on_hand::text,
+        (SELECT count(*)::int FROM purchase_receipts WHERE idempotency_key=$2) AS receipts,
+        (SELECT count(*)::int FROM inventory_movements WHERE idempotency_key=$3) AS movements,
+        (SELECT count(*)::int FROM project_cost_entries WHERE source_reference='PO P3-PO-001') AS costs
+        FROM purchase_orders p JOIN purchase_order_lines l ON l.purchase_order_id=p.id
+        JOIN inventory_stock s ON s.item_id=l.item_id WHERE p.id=$1`,
+      [orderId, firstKey, "po-receipt:" + firstKey],
+    );
+    expect(afterFailure.rows).toEqual([{
+      status: "ordered", received_qty: "0.000", on_hand: "10.000", receipts: 0, movements: 0, costs: 0,
+    }]);
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
     })).status).toBe(201);
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
     })).status).toBe(200);
+    expect(await dynamicCall(receive.POST, { id: randomUUID() }, {
+      method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
+    })).toMatchObject({ status: 409, body: { code: "KEY_REUSED" } });
     const overage = { ...firstReceipt, quantity: "2", idempotencyKey: movementKey() + "-receipt-b" };
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: overage,

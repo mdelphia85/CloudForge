@@ -360,6 +360,41 @@ smoke tests.
   has no standalone SOP builder, remote diagnostics controller, or
   production predictive AI implementation.
 
+Gate 7 change SHA: `285d04f62b59966490516a6ce9bf4fb82212fdea`.
+[CI run 46233692572](https://github.com/mdelphia85/CloudForge/actions/runs/46233692572)
+passed all five jobs, with 183 integration, 52 application unit and six
+gateway tests passing.
+
+### Gate 8 — Cross-module integration
+
+- **FAILED, then corrected.** The original Phase 3 workflow returned HTTP 200
+  for a receipt replay submitted against a different purchase order URL.
+  The first regression on `tests/integration/phase3-workflows.test.ts` passed
+  five cases and failed this assertion. Purchase receipt replay now requires
+  the original order as well as the line and the receipt details.
+- **VERIFIED PASS (transaction rollback assertion in the pre-fix run).**
+  Injected a PostgreSQL constraint failure at the purchase audit write,
+  after the receipt path had attempted stock, movement, receipt, order and
+  project cost updates. PostgreSQL retained the original balance and order
+  state, with no movement, receipt or cost entry committed. After removing
+  the disposable fixture constraint, the same operation and valid replay
+  succeeded.
+- **VERIFIED PASS (focused retest).** With real ClamAV enabled and the
+  disposable PostgreSQL test URL,
+  `npm run test:integration -- tests/integration/phase3-workflows.test.ts tests/integration/phase4-workflows.test.ts tests/integration/engineering-direct-uploads.test.ts tests/integration/inventory-auto-reorder.test.ts tests/integration/phase5-opcua-e2e.test.ts tests/integration/phase5-alarms.test.ts tests/integration/commercial-two-tenant-e2e.test.ts`
+  passed 38 tests with zero failures or skips. Workflows covered
+  project-to-BOM and production material use, purchasing and receiving,
+  inventory reorder, equipment maintenance and work orders, authorized
+  engineering revisions and field-service downloads, and durable simulated
+  OPC UA telemetry through alarms.
+- **VERIFIED PASS (complete local regression).** The scanner-enabled
+  integration suite passed 183 tests and the unit and gateway suites passed
+  52 and six tests respectively, with zero failures or skips. Lint and
+  TypeScript checks completed.
+- **NOT EXECUTED.** A pilot operator's end-to-end acceptance across
+  physical PLC/HMI equipment, field deployment, and the customer's
+  purchasing and maintenance procedures remains open.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
