@@ -25,7 +25,7 @@ function secretKey():Buffer {
 
 function encrypt(raw:string):string {
   const nonce=randomBytes(12);
-  const cipher=createCipheriv("aes-256-gcm",secretKey(),nonce);
+  const cipher=createCipheriv("aes-256-gcm",secretKey(),nonce,{authTagLength:16});
   const encrypted=Buffer.concat([cipher.update(raw,"utf8"),cipher.final()]);
   return [nonce,cipher.getAuthTag(),encrypted].map(b=>b.toString("base64url")).join(".");
 }
@@ -36,7 +36,7 @@ function decrypt(encoded:string):string {
     const nonce=Buffer.from(parts[0],"base64url");
     const tag=Buffer.from(parts[1],"base64url");
     if(nonce.length!==12 || tag.length!==16)throw new Error("invalid");
-    const decipher=createDecipheriv("aes-256-gcm",secretKey(),nonce);
+    const decipher=createDecipheriv("aes-256-gcm",secretKey(),nonce,{authTagLength:16});
     decipher.setAuthTag(tag);
     return Buffer.concat([
       decipher.update(Buffer.from(parts[2],"base64url")),decipher.final(),

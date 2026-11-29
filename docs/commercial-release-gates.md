@@ -395,6 +395,80 @@ gateway tests passing.
   physical PLC/HMI equipment, field deployment, and the customer's
   purchasing and maintenance procedures remains open.
 
+Gate 8 change SHA: `a415ad07b77bd8fcce48c68d217e7211e35fddf6`.
+[CI run 46234428190](https://github.com/mdelphia85/CloudForge/actions/runs/46234428190)
+passed all five jobs. The
+[PostgreSQL job](https://github.com/mdelphia85/CloudForge/actions/runs/46234428190/job/141257208372)
+reported 183 passed, including the complete Phase 3 workflow file.
+
+### Gate 9 — Performance and concurrent users
+
+**VERIFIED PASS (bounded disposable run).** On SHA
+`a415ad07b77bd8fcce48c68d217e7211e35fddf6`, built with
+`NEXT_TELEMETRY_DISABLED=1 npm run build -- --webpack` and ran
+`NODE_EXTRA_CA_CERTS=/tmp/cloudforge-stage-tls.crt node /tmp/cloudforge-perf.mjs`.
+The local environment had two CPU cores and 8 GiB of memory available to
+the cgroup. Two Node 24.22.3 standalone processes shared a disposable
+PostgreSQL 19 prerelease server through a TLS proxy. Each app pool was
+limited to three connections and six were observed. Reads and writes used
+one licensed organization, a real ClamAV scanner, and synthetic inventory.
+
+| Workload | Requests | Concurrent | Requests/s | p50 ms | p95 ms | p99 ms | Errors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline inventory read | 100 | 1 | 29.55 | 27.23 | 66.63 | 71.30 | 0 |
+| Load read | 400 | 8 | 75.63 | 101.87 | 188.56 | 213.82 | 0 |
+| Concurrent read | 1,000 | 32 | 99.93 | 305.37 | 587.65 | 651.00 | 0 |
+| Stress read | 1,200 | 64 | 116.78 | 538.02 | 1,077.72 | 1,206.34 | 0 |
+| Post-stress read | 100 | 4 | 92.31 | 38.39 | 70.75 | 81.84 | 0 |
+| Inventory receipt | 128 | 16 | 61.21 | 258.13 | 363.47 | 416.22 | 0 |
+| Production material issue | 100 | 16 | 44.70 | 339.18 | 463.67 | 476.85 | 0 |
+
+All 3,028 measured requests returned expected responses. App processes used
+up to 55.7% of one CPU core on average during a wave and reached a combined
+sampled RSS of 524.1 MiB before the file transfer. PostgreSQL reported
+12,219 commits, zero rollbacks, zero deadlocks, 979 inserted rows and zero
+temporary bytes during the measurement window. Final stock was 158 units.
+A clean 50 MiB engineering upload took 7,019 ms and download took 4,926 ms.
+Transfer length and SHA-256 matched.
+
+**NOT EXECUTED.** Sustained multi-tenant HTTP load, induced saturation with
+failure recovery, and production-scale data volumes remain open. Gate 6
+verified concurrent two-tenant isolation with the restricted role.
+Performance acceptance requires owner-approved latency, error, workload,
+and recovery objectives for the intended environment.
+
+### Gate 10 — Security and vulnerability review
+
+- **FAILED, then corrected.** Full dependency audit found seven moderate
+  development-tool findings rooted in minimatch (GHSA-g3hv-75wg-m249).
+  `npm audit fix --package-lock-only --ignore-scripts` updated the ESLint
+  toolchain and resolved minimatch to 11.0.9. A clean install and the
+  subsequent full application audit reported zero findings. The gateway
+  full audit and the application production-only audit also reported zero.
+- **VERIFIED PASS (defensive integration).** The 91-case authentication,
+  MFA, role, origin, tenant and row-security, engineering upload, audit,
+  and gateway regression completed against disposable PostgreSQL and real
+  ClamAV. The local TLS check also verified secure cookies and the common
+  response headers. This evidence covers the exercised input and access
+  boundaries. Independent security testing and a comprehensive dynamic
+  scan remain open.
+- **VERIFIED PASS (review of secret scanner alerts).** Gitleaks 8.30.1 with
+  redaction scanned 291 reachable commits and flagged four lines. Reviewed
+  each against the corresponding source and identified SQL lists of
+  migration filenames. The clean source archive scan flagged one line of
+  the same kind. No credential was found in either scan.
+- Semgrep with the JavaScript and TypeScript community rules flagged the
+  implicit GCM tag length at the crypto API call. A length check was already
+  present. Encryption and decryption now explicitly require a 16-byte tag.
+  The rerun applied 74 rules to 134 files and reported zero findings.
+- CI pins checkout and setup-node to the previously tested commit IDs and
+  verifies the Trivy release archive by SHA-256 before scanning the actual
+  on-premises app, PostgreSQL and ClamAV images. The local Trivy vulnerability
+  database download ran out of disk space. The image scan is routed to CI.
+- **BLOCKED — HUMAN ACCEPTANCE.** Independent penetration testing, formal
+  review of key custody and supply-chain controls, and review of the
+  customer's OT/IT boundary remain open.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
