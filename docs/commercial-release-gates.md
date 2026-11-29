@@ -123,6 +123,59 @@ container images, external review, or operational acceptance.
 - **BLOCKED — HUMAN ACCEPTANCE.** Verify physical disconnection and offline
   operational procedures on customer-representative hardware.
 
+Gate 1 change SHA: `b5b7f38b645c76534efbac1099dd5302b88cb447`.
+[CI run 46230037245](https://github.com/mdelphia85/CloudForge/actions/runs/46230037245)
+completed all five jobs. Execution logs reported 52 unit, 6 gateway, and
+176 PostgreSQL integration tests passed, with zero failures or skips, and
+confirmed the default Turbopack production build. The
+[on-premises job](https://github.com/mdelphia85/CloudForge/actions/runs/46230037245/job/141243575624)
+confirmed isolated activation, renewal, persistence after application restart,
+plain and encrypted database recovery, and engineering file integrity.
+
+### Gate 2 — Offline antivirus maintenance
+
+- **VERIFIED PASS (local Docker network isolation).** The default ClamAV
+  entrypoint attempted FreshClam and failed when the signature server TLS
+  connection failed. The offline Compose override starts clamd directly from
+  preloaded signatures and requires a site-selected maximum signature age.
+  With an internal-only network and no build or pull, ClamAV
+  `1.5.5/28191` responded to ping, accepted clean input, and reported
+  `Eicar-Test-Signature FOUND` for the harmless scanner fixture.
+- **VERIFIED PASS (offline signature import and negative startup tests).**
+  On a Docker container with `--network none --pull never`, copied the three
+  bundled CVD files and their detached signature files into a disposable
+  volume, then verified that clamd could load that volume read-only and
+  reported database version 28191. The initial readiness window was too short
+  during concurrent scanner starts. The running scanner subsequently returned
+  PONG and the expected database version. Startup with
+  `--fail-if-cvd-older-than=1` rejected the bundled database as too old, and
+  startup with a deliberately malformed CVD failed to parse it.
+- **VERIFIED PASS (offline signature update).** `sigtool --info` reported
+  successful verification for vendor daily databases 28184 and 28191.
+  Started the same ClamAV 1.5.5 image twice with `--network none --pull never`,
+  switching from a read-only volume holding version 28184 to one holding
+  version 28191. The daemon returned PONG each time and `clamdscan --version`
+  confirmed the expected active database.
+- **VERIFIED PASS (focused local integration).** With
+  `CLOUDFORGE_CI_REAL_SCANNER=true` and the Gate 1 disposable loopback database,
+  `npm run test:integration -- tests/integration/engineering-direct-uploads.test.ts tests/integration/engineering-file-security.test.ts`
+  passed 15 tests before adding the configured-scanner outage assertion.
+  The real scanner rejected EICAR through both multipart upload paths,
+  accepted clean input, and accepted a 50 MiB direct upload whose complete
+  bytes and revision count were confirmed in PostgreSQL. CI now runs
+  clamd with its bundled signatures using the same direct startup command.
+- **VERIFIED PASS (local regression and recovery).** The complete integration
+  suite with `CLOUDFORGE_CI_REAL_SCANNER=true` passed all 177 tests with no
+  failures or skips, including a refused scanner connection that returned 503
+  and preserved the document count, followed by successful upload after the
+  scanner endpoint was restored. The isolated scanner returned PONG after
+  `docker stop` and `docker start`. Lint and TypeScript checks completed
+  and the 52 application unit tests passed.
+- **NOT EXECUTED.** Continuous stale-signature enforcement across a running
+  scanner, real vendor project archives, and physical customer-site transfer
+  and custody have separate acceptance requirements. The startup age check
+  does not provide ongoing alerting.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:

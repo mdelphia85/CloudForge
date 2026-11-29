@@ -3,6 +3,7 @@ import {once} from "node:events";
 import {createHash} from "node:crypto";
 import {afterAll,beforeAll,expect,it} from "vitest";
 import {
+  MAX_ENGINEERING_FILE_BYTES,
   engineeringScannerReady,scanEngineeringFile,
   validateEngineeringFileIntegrity,validateEngineeringFileName,
 } from "@/server/engineering-file-security";
@@ -114,6 +115,10 @@ it.skipIf(process.env.CLOUDFORGE_CI_REAL_SCANNER!=="true")("validates clean and 
   process.env.CLOUDFORGE_CLAMAV_PORT="3310";
   expect(await engineeringScannerReady()).toBe(true);
   await expect(scanEngineeringFile(Buffer.from("CloudForge clean engineering test"))).resolves.toBeUndefined();
+  await expect(scanEngineeringFile(Buffer.alloc(MAX_ENGINEERING_FILE_BYTES))).resolves.toBeUndefined();
+  await expect(scanEngineeringFile(Buffer.alloc(MAX_ENGINEERING_FILE_BYTES + 1))).rejects.toMatchObject({
+    status:413,code:"FILE_TOO_LARGE",
+  });
   const eicar=Buffer.from("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*");
   await expect(scanEngineeringFile(eicar)).rejects.toMatchObject({status:415,code:"ENGINEERING_FILE_REJECTED"});
 },65000);

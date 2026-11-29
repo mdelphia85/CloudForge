@@ -63,12 +63,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm ci --prefix gateway
-      - name: Start real ClamAV scanner
+      - name: Start real ClamAV scanner with bundled signatures
         run: |
           set -euo pipefail
-          docker run -d --name cloudforge-ci-clamav -p 127.0.0.1:3310:3310 clamav/clamav:stable
+          docker run -d --name cloudforge-ci-clamav -p 127.0.0.1:3310:3310 \
+            --entrypoint clamd clamav/clamav:stable --foreground
           for attempt in $(seq 1 90); do
             if docker exec cloudforge-ci-clamav clamdscan --ping 1 >/dev/null 2>&1; then
+              docker exec cloudforge-ci-clamav clamdscan --version
               exit 0
             fi
             sleep 5

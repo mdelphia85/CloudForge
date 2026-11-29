@@ -106,6 +106,19 @@ before activating any customer.
 See `docs/engineering-file-security.md`. A passing protocol-compatible
 mock in CI does not count as a real ClamAV scan.
 
+To start the scanner without FreshClam, add
+`-f deploy/onprem/compose.offline-scanner.yaml` after `-f compose.yaml`
+and use the commercial profile. Set
+`CLOUDFORGE_CLAMAV_MAX_SIGNATURE_AGE_DAYS` to the site's approved maximum
+signature age in days. The override requires a preloaded scanner image and
+starts clamd against the local signature volume. Combine it with the site's
+internal-only network and use `up --no-build --pull never` for the offline
+stack. Verify the loaded version with `clamdscan --version` inside the
+scanner container and verify CloudForge readiness and EICAR rejection after
+each signature transfer. The clamd startup age check runs each time the
+container starts. Schedule a separate signature-age alert for long-running
+scanners.
+
 ## Encrypted customer backups and isolated restoration
 
 CloudForge provides two host-side scripts using the standardized open-source

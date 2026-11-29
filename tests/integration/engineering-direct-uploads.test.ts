@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   call, closeDatabases, loadHandlers, ORIGIN, resetDatabase, seedActors, testPool,
   type Actors, type Handlers,
@@ -8,6 +8,7 @@ import * as upload from "@/app/api/engineering/uploads/route";
 import * as revisions from "@/app/api/engineering/documents/[id]/revisions/route";
 import * as revision from "@/app/api/engineering/revisions/[id]/route";
 import * as fieldSchematics from "@/app/api/engineering/field-schematics/route";
+import { MAX_ENGINEERING_FILE_BYTES } from "@/server/engineering-file-security";
 
 let h: Handlers;
 let actors: Actors;
@@ -31,7 +32,7 @@ async function directUpload(
   form.set("notes", "Initial engineering draft");
   if (options.projectId !== null) form.set("projectId", options.projectId ?? projectId);
   if (options.assetId !== null) form.set("assetId", options.assetId ?? assetId);
-  form.set("file", new File([new Uint8Array(Array.from(options.fileBytes ?? bytes))], options.fileName ?? "native-project.bin"));
+  form.set("file", new File([new Uint8Array(options.fileBytes ?? bytes)], options.fileName ?? "native-project.bin"));
   return upload.POST(new Request(ORIGIN + "/api/engineering/uploads", {
     method: "POST", headers: { origin: ORIGIN, cookie }, body: form,
   }));
@@ -64,6 +65,46 @@ beforeAll(async () => {
   serviceId = String(service.body.id);
 });
 afterAll(closeDatabases);
+
+it.skipIf(process.env.CLOUDFORGE_CI_REAL_SCANNER !== "true")("scans direct and revision uploads with real ClamAV", async () => {
+  vi.stubEnv("CLOUDFORGE_ENGINEERING_MALWARE_SCAN_REQUIRED", "true");
+  vi.stubEnv("CLOUDFORGE_CLAMAV_HOST", "127.0.0.1");
+  vi.stubEnv("CLOUDFORGE_CLAMAV_PORT", "3310");
+  const eicar = Buffer.from("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*");
+  try {
+    const before = await testPool().query("SELECT count(*)::int AS count FROM engineering_documents");
+    const rejected = await directUpload("plc", actors.operator.cookie, { fileName: "rejected.acd", fileBytes: eicar });
+    expect(rejected.status).toBe(415);
+    expect(await rejected.json()).toMatchObject({ code: "ENGINEERING_FILE_REJECTED" });
+    vi.stubEnv("CLOUDFORGE_CLAMAV_PORT", "1");
+    const unavailable = await directUpload("plc", actors.operator.cookie);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ code: "ENGINEERING_SCANNER_UNAVAILABLE" });
+    vi.stubEnv("CLOUDFORGE_CLAMAV_PORT", "3310");
+    const after = await testPool().query("SELECT count(*)::int AS count FROM engineering_documents");
+    expect(after.rows).toEqual(before.rows);
+
+    const maximum = await directUpload("plc", actors.operator.cookie, {
+      fileName: "supported-size.acd", fileBytes: new Uint8Array(MAX_ENGINEERING_FILE_BYTES),
+    });
+    expect(maximum.status).toBe(201);
+    const { documentId } = await maximum.json();
+    const form = new FormData();
+    form.set("file", new File([eicar], "revision.acd"));
+    const rejectedRevision = await revisions.POST(new Request(ORIGIN + "/api/engineering/documents/" + documentId + "/revisions", {
+      method: "POST", headers: { origin: ORIGIN, cookie: actors.operator.cookie }, body: form,
+    }), { params: Promise.resolve({ id: documentId }) });
+    expect(rejectedRevision.status).toBe(415);
+    expect(await rejectedRevision.json()).toMatchObject({ code: "ENGINEERING_FILE_REJECTED" });
+    const persisted = await testPool().query(
+      "SELECT revision, octet_length(file_data) AS bytes FROM engineering_revisions WHERE document_id=$1",
+      [documentId],
+    );
+    expect(persisted.rows).toEqual([{ revision: 1, bytes: MAX_ENGINEERING_FILE_BYTES }]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 65_000);
 
 it.each([
   ["plc", "controller.acd"],
