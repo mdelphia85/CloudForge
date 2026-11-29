@@ -503,6 +503,13 @@ and recovery objectives for the intended environment.
   before creating a database. The workflow now runs a corruption test
   and verifies the corrupted archive leaves no restore database. Backup
   streams remain authenticated by age, including older archives.
+- **FAILED (initial CI probe), then corrected.** The encrypted-backup
+  checksum and corruption test passed in
+  [run 46282807403](https://github.com/mdelphia85/CloudForge/actions/runs/46282807403).
+  The three-second HTTP probe canceled requests before the five-second
+  PostgreSQL connection timeout on the isolated Docker network. The
+  repaired probe allows eight seconds and still requires HTTP 503 from
+  the application during the outage.
 - The fresh offline test restores a backup into a separate database,
   launches a second application container against that database, then
   verifies authenticator login, administrator membership, installed

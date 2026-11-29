@@ -44,7 +44,8 @@ const sql = (statement, database = "cloudforge", variables = []) => db([
 ], statement).toString().trim();
 
 async function health(expected, run = args => exec("cloudforge", args), path = "/api/health/ready") {
-  const probe = 'fetch("http://"+require("node:os").hostname()+":3000"+process.argv[1],{signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status)).catch(()=>process.exitCode=1)';
+  // A stopped container may blackhole TCP until the app's 5 s pool timeout.
+  const probe = 'fetch("http://"+require("node:os").hostname()+":3000"+process.argv[1],{signal:AbortSignal.timeout(8000)}).then(r=>console.log(r.status)).catch(()=>process.exitCode=1)';
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
       if (Number(run(["node", "-e", probe, path]).toString().trim()) === expected) return;
