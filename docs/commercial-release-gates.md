@@ -63,6 +63,66 @@ GitHub Actions run [46123748884](https://github.com/mdelphia85/CloudForge/action
 
 [Run 46173939399](https://github.com/mdelphia85/CloudForge/actions/runs/46173939399), source SHA `0d241da9c5e585c224905e05d34e6a4f3cdddc76`: all five jobs passed, including 176 integration tests across 27 files. The on-premises job verified standard and age-encrypted recovery with SHA-256 and byte-length assertions, then restarted the existing installation using preloaded images, no build or pull, and a Docker internal network. The application readiness endpoint passed. This is an isolated-network restart test, not physical air-gap acceptance; offline licensing, scanner signature maintenance and fresh installation from offline media remain separate gates.
 
+## Commercial readiness execution register — 2026-11-29
+
+Baseline source SHA: `dd86ac22862c2d64580554b45e442d3e228f2bc6`.
+Inspected the execution logs for all five jobs in each candidate run:
+[46175482421](https://github.com/mdelphia85/CloudForge/actions/runs/46175482421),
+[46181247973](https://github.com/mdelphia85/CloudForge/actions/runs/46181247973),
+[46191414372](https://github.com/mdelphia85/CloudForge/actions/runs/46191414372),
+and [46214007769](https://github.com/mdelphia85/CloudForge/actions/runs/46214007769).
+The latest baseline run reported 52 application unit tests, 6 gateway tests,
+and 176 PostgreSQL integration tests passed. Lint and typecheck completed,
+the production build compiled, and both production-only npm audits reported
+zero vulnerabilities. The application install log reported seven moderate
+findings in the full dependency tree. These audit results do not cover
+container images, external review, or operational acceptance.
+
+### Gate 1 — Offline activation and renewal
+
+- **VERIFIED PASS (simulated network isolation, baseline SHA).** Signed
+  activation and renewal succeeded via HTTP on an internal Docker network.
+  The renewed license was still installed after stopping and restarting the
+  application with preloaded images and no pulls or builds.
+  [On-premises smoke job](https://github.com/mdelphia85/CloudForge/actions/runs/46214007769/job/141193816758)
+- **VERIFIED PASS (local working tree).** The signed-license integration
+  tests cover organization and signature validation, seat and module policy,
+  unauthorized installation, replay, suspension, and audit history. The
+  extended HTTP-handler test uses a controlled application clock to check the
+  final millisecond of grace, enforcement at the 30-day boundary, renewal
+  after expiration, suspension and restoration, and recovery of the same
+  inventory record.
+  `TEST_DATABASE_URL=postgresql://cloudforge_test@127.0.0.1:55432/cloudforge_test npm run test:integration -- tests/integration/licensing-foundation.test.ts tests/integration/license-enforcement.test.ts`
+  returned 5 passed, 0 failed, 0 skipped on Node 24 and a disposable
+  loopback PostgreSQL instance. The initial run failed one test because the
+  handler harness supplied its generic test path with licensing enforcement
+  enabled. The retest used the actual platform-license route path.
+- **VERIFIED PASS (local regression).** `npm test` passed 52 tests.
+  `XDG_CONFIG_HOME=/tmp/cloudforge-opc-config npm test --prefix gateway`
+  passed 6 tests. With the same XDG setting and loopback
+  `TEST_DATABASE_URL`, `npm run test:integration` passed 175 tests with
+  1 scanner test skipped by its existing opt-in setting. The first full local
+  integration run failed the OPC UA test because its default certificate
+  directory was unwritable. The rerun used a writable disposable directory.
+  `npm run lint` reported zero errors and one existing navigation warning.
+  `npm run typecheck` and `NEXT_TELEMETRY_DISABLED=1 npm run build -- --webpack`
+  exited successfully. The local default Turbopack build failed when its
+  CSS worker attempted to bind a socket. Baseline CI compiled with the default
+  builder. Both `npm audit --omit=dev --audit-level=high` and its
+  `--prefix gateway` equivalent reported zero vulnerabilities.
+- The platform license API previously accepted a newer signed license even
+  when it could not authorize operations at installation time. It now
+  rejects not-yet-active and fully expired replacements before inserting
+  either license or event rows. Reposting the exact installed license stays
+  idempotent. The extended integration test exercises both rejected states
+  and confirms the license remains usable before its original expiry.
+- **NOT EXECUTED.** Server/host restart and system clock rollback
+  resistance have not been verified. The enforcement
+  code uses application wall-clock time. A persistent, trusted time policy
+  for disconnected installations remains an open engineering requirement.
+- **BLOCKED — HUMAN ACCEPTANCE.** Verify physical disconnection and offline
+  operational procedures on customer-representative hardware.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:

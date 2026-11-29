@@ -59,14 +59,18 @@ async function handlePOST(request: Request) {
         [organizationId],
       );
       const prior = previous.rows[0];
+      const timeStatus = licenseTimeStatus(claims, new Date());
       if (prior?.license_id === claims.licenseId && prior.signed_payload === payload && prior.signature === signature) {
-        return { claims, timeStatus: licenseTimeStatus(claims, new Date()), installed: false };
+        return { claims, timeStatus, installed: false };
       }
       if (prior && new Date(claims.issuedAt).getTime() <= prior.issued_at.getTime()) {
         throw new HttpError(409, "LICENSE_NOT_NEWER", "The license must be newer than the installed license.");
       }
       const reused = await client.query("SELECT 1 FROM organization_licenses WHERE license_id = $1", [claims.licenseId]);
       if (reused.rowCount) throw new HttpError(409, "LICENSE_ID_REUSED", "The license ID has already been used.");
+      if (timeStatus === "not_active" || timeStatus === "expired") {
+        throw new HttpError(400, "LICENSE_NOT_ACTIVE", "Install a license that is currently active or within its grace period.");
+      }
       await client.query(
         `INSERT INTO organization_licenses
            (license_id, organization_id, signed_payload, signature, issued_at, activated_at, expires_at, installed_by)
@@ -77,7 +81,7 @@ async function handlePOST(request: Request) {
         "INSERT INTO organization_license_events (organization_id, license_id, actor_user_id, action) VALUES ($1, $2, $3, 'installed')",
         [organizationId, claims.licenseId, actor.id],
       );
-      return { claims, timeStatus: licenseTimeStatus(claims, new Date()), installed: true };
+      return { claims, timeStatus, installed: true };
     });
     return NextResponse.json({ license: result }, { status: result.installed ? 201 : 200, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
