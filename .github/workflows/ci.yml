@@ -133,7 +133,7 @@ jobs:
     name: On-premises container and database-role smoke test
     runs-on: ubuntu-latest
     env:
-      CLOUDFORGE_POSTGRES_IMAGE: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+      CLOUDFORGE_POSTGRES_IMAGE: cloudforge-postgres:18.7-alpine3.24-ci
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -157,8 +157,9 @@ jobs:
           APP_ORIGIN: http://localhost:3000
         run: |
           set -euo pipefail
+          docker build -f deploy/onprem/postgres.Dockerfile -t "$CLOUDFORGE_POSTGRES_IMAGE" deploy/onprem
           docker compose build
-          docker compose up -d --no-build
+          docker compose up -d --no-build --pull missing
           for attempt in $(seq 1 60); do
             if curl --fail --silent http://127.0.0.1:3000/api/health/ready >/dev/null; then
               break
@@ -247,6 +248,8 @@ jobs:
           ')
           test "$original" = "$restored"
           echo "Disposable PostgreSQL restore validated: inventory, binary engineering revision and schema versions."
+      - name: Measure concurrent reads on the selected PostgreSQL image
+        run: node tests/onprem/inventory-load.mjs
       - name: Verify PostgreSQL distribution transfer using logical backups
         env:
           APP_ORIGIN: http://localhost:3000
@@ -307,7 +310,16 @@ jobs:
         run: |
           set -euo pipefail
           docker pull clamav/clamav:stable
-          docker image save cloudforge-onprem:local "$CLOUDFORGE_POSTGRES_IMAGE" clamav/clamav:stable | docker image load
+          expected=$(docker image inspect --format '{{.Id}}' "$CLOUDFORGE_POSTGRES_IMAGE")
+          offline_tag=cloudforge-postgres:18.7-alpine3.24-offline
+          docker tag "$CLOUDFORGE_POSTGRES_IMAGE" "$offline_tag"
+          archive=$(mktemp /tmp/cloudforge-images-XXXXXX.tar)
+          trap 'rm -f "$archive"' EXIT
+          docker image save -o "$archive" cloudforge-onprem:local "$offline_tag" clamav/clamav:stable
+          docker image rm "$offline_tag"
+          docker image load -i "$archive"
+          test "$(docker image inspect --format '{{.Id}}' "$offline_tag")" = "$expected"
+          export CLOUDFORGE_POSTGRES_IMAGE="$offline_tag"
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
 
       - name: Verify offline restart on an isolated Docker network

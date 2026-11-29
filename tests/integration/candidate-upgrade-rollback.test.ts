@@ -109,10 +109,12 @@ it("upgrades a populated pre-022 schema and restores the pre-upgrade database sn
       [auditMigration],
     );
     expect(rolledBack.rows[0]).toEqual({ probe: null, applied: false });
+    expect((await call(h.ready.GET)).status).toBe(503);
 
     const upgraded = runMigrations();
     expect(upgraded.status, upgraded.output).toBe(0);
     expect(upgraded.output).toContain("Applied " + auditMigration);
+    expect((await call(h.ready.GET)).status).toBe(200);
     const policies = await testPool().query("SELECT relforcerowsecurity FROM pg_class WHERE oid='audit_events'::regclass");
     expect(policies.rows[0].relforcerowsecurity).toBe(true);
 
@@ -149,6 +151,7 @@ it("upgrades a populated pre-022 schema and restores the pre-upgrade database sn
     await verifyApplication();
     await closeDatabases();
     vi.stubEnv("DATABASE_URL", snapshot.href);
+    expect((await call(h.ready.GET)).status).toBe(503);
     await verifyApplication();
   } finally {
     try {

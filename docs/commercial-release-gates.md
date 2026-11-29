@@ -592,15 +592,44 @@ The image scan reported 74 high and one critical Debian finding and 25 high
 and one critical finding in the Go runtime bundled into `gosu`.
 [Per-package findings and installed and fixed versions](postgresql-image-findings.md)
 
-CI now evaluates the digest-pinned official PostgreSQL 18.7 Alpine 3.24
-image for the complete integration suite and on-premises smoke tests. A
-disposable logical backup round trip checks portability on PostgreSQL 18.
+[CI run 46288761302](https://github.com/mdelphia85/CloudForge/actions/runs/46288761302)
+completed against `cb7e0b102c9a7667299eeee30b2b6566422aa09c`. The stock
+PostgreSQL 18.7 Alpine 3.24 image reported 7 high findings in libxml2
+2.13.9-r2 and 25 high and one critical in bundled gosu. The application
+image reported zero high or critical findings. The real PostgreSQL 18
+logical transfer Alpine → Debian → Alpine preserved 22 migrations, a
+membership, inventory, an engineering file checksum, extension count and
+forced audit RLS. [Execution log](https://github.com/mdelphia85/CloudForge/actions/runs/46288761302/job/141427314094)
+
+The candidate adds a PostgreSQL image recipe based on that same pinned
+official image. It installs Alpine's packaged libxml2 2.13.9-r5 and
+su-exec 0.3-r0 and replaces the bundled Go helper used by the entrypoint
+for its PostgreSQL user switch. CI builds this recipe and exercises
+bootstrap, restore, offline import and restart against that build.
 The Compose default stays on the digest-pinned Debian distribution for
-existing-volume compatibility. The Alpine image is selected explicitly via
-`CLOUDFORGE_POSTGRES_IMAGE`. A move between distributions requires a fresh
-volume, a verified logical restore, and application and collation checks.
-Local Docker extraction hit the daemon storage limit, so container execution
-and rescanning are routed to CI.
+existing-volume compatibility. The substitute image can be selected via
+`CLOUDFORGE_POSTGRES_IMAGE`. Use a fresh volume and verified logical
+restore for a distribution change, and test the site's collations,
+extensions and application behavior before cutover.
+
+For a connected packaging host, build using
+`docker build -f deploy/onprem/postgres.Dockerfile -t cloudforge-postgres:18.7-alpine3.24-offline deploy/onprem`.
+Include that tag in the `docker image save` archive, record the image ID
+and archive SHA-256, verify both at import, then set
+`CLOUDFORGE_POSTGRES_IMAGE=cloudforge-postgres:18.7-alpine3.24-offline`
+and launch with `--no-build --pull never`. The local Docker daemon ran
+out of storage extracting the database image, so image execution and
+scanning use GitHub-hosted CI.
+
+The synthetic upgrade regression reproduced readiness HTTP 200 after a
+failed migration. Readiness now requires all 22 shipped migrations in
+both tenant modes. The regression requires HTTP 503 after the simulated
+migration failure and snapshot rollback, and HTTP 200 after successful
+migration. The full local integration run passed all 184 tests with real
+ClamAV and a disposable PostgreSQL fixture. The previous supported
+CloudForge version remains unconfirmed. The release owner must supply the
+supported release's exact Git SHA or application image digest, deployment
+configuration and matching migration history for a valid binary rehearsal.
 
 ## Mandatory human and environment acceptance
 
