@@ -2,6 +2,8 @@ import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
+import { verifyLoginMfa } from "@/server/mfa";
+import { clearLoginFailures } from "@/server/login-rate-limit";
 
 export type UserRole = "admin" | "operator" | "viewer";
 export type AuthenticatedUser = {
@@ -48,18 +50,22 @@ export function sessionCookieOptions() {
   };
 }
 
-export async function createSession(userId: string, token: string, action = "auth.login", expectedEpoch?: number, mfaVerified = false, mfaRecoveryAuthenticated=false): Promise<{organizationId:string;role:UserRole}> {
+export async function createSession(userId: string, token: string, action = "auth.login", expectedEpoch?: number, mfaCode?: unknown): Promise<{
+  organizationId: string; role: UserRole; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean;
+}> {
   return inTransaction(async (client) => {
-    const user = await client.query<{ is_active: boolean; session_epoch: number; mfa_enabled:boolean }>(
-      "SELECT is_active, session_epoch, mfa_enabled FROM users WHERE id = $1 FOR UPDATE",
+    const user = await client.query<{ email: string; is_active: boolean; session_epoch: number; mfa_enabled: boolean }>(
+      "SELECT email, is_active, session_epoch, mfa_enabled FROM users WHERE id = $1 FOR UPDATE",
       [userId],
     );
     if (!user.rows[0]?.is_active || (expectedEpoch !== undefined && user.rows[0].session_epoch !== expectedEpoch)) {
       throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
 
-    if(user.rows[0].mfa_enabled && !mfaVerified) {
-      throw new HttpError(401,"MFA_REQUIRED","Verify your authenticator or recovery code.");
+    const mfaEnabled = user.rows[0].mfa_enabled;
+    const mfaMethod = mfaEnabled && await verifyLoginMfa(client, userId, mfaCode);
+    if (mfaEnabled && !mfaMethod) {
+      throw new HttpError(401, "MFA_REQUIRED", "Enter a valid authenticator code or an unused recovery code.");
     }
     const membership = await client.query<{ organization_id: string; role: UserRole }>(
       `SELECT m.organization_id,m.role FROM organization_memberships m
@@ -72,18 +78,28 @@ export async function createSession(userId: string, token: string, action = "aut
     if (!membership.rowCount) {
       throw new HttpError(403, "NO_ACTIVE_ORGANIZATION", "No active organization membership is available.");
     }
+    const { organization_id: organizationId, role } = membership.rows[0];
+    const mfaRecoveryAuthenticated = mfaMethod === "recovery";
     await client.query(
       `INSERT INTO sessions (token_hash, user_id, organization_id, expires_at,mfa_verified,mfa_recovery_authenticated)
        VALUES ($1, $2, $3, now() + ($4 * interval '1 second'),$5,$6)`,
-      [hashToken(token), userId, membership.rows[0].organization_id, SESSION_TTL_SECONDS,
-        mfaVerified,mfaRecoveryAuthenticated],
+      [hashToken(token), userId, organizationId, SESSION_TTL_SECONDS,
+        Boolean(mfaMethod), mfaRecoveryAuthenticated],
     );
+    if (mfaRecoveryAuthenticated) {
+      await client.query(
+        `INSERT INTO audit_events (actor_user_id, organization_id, action, entity_type, entity_id)
+         VALUES ($1, $2, 'auth.mfa_recovery_used', 'user', $1)`,
+        [userId, organizationId],
+      );
+    }
     await client.query(
       `INSERT INTO audit_events (actor_user_id, organization_id, action, entity_type, entity_id)
        VALUES ($1, $3, $2, 'user', $1)`,
-      [userId, action, membership.rows[0].organization_id],
+      [userId, action, organizationId],
     );
-    return {organizationId:membership.rows[0].organization_id,role:membership.rows[0].role};
+    if (action === "auth.login") await clearLoginFailures(user.rows[0].email, client);
+    return { organizationId, role, mfaEnabled, mfaRecoveryAuthenticated };
   });
 }
 

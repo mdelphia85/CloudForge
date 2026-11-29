@@ -3,6 +3,7 @@ import {
   createCipheriv, createDecipheriv, createHash, createHmac,
   randomBytes, timingSafeEqual,
 } from "node:crypto";
+import type { PoolClient } from "pg";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { verifyPassword } from "@/server/password";
@@ -191,36 +192,28 @@ export async function completeMfaEnrollment(
   });
 }
 
-export async function verifyLoginMfa(userId:string,code:unknown):Promise<"totp"|"recovery"|false> {
+export async function verifyLoginMfa(client:PoolClient,userId:string,code:unknown):Promise<"totp"|"recovery"|false> {
   const supplied=typeof code==="string"?code.trim():"";
   if(!supplied || supplied.length>128)return false;
-  return inTransaction(async client=>{
-    const row=await client.query<{
-      mfa_enabled:boolean;mfa_secret_encrypted:string|null;mfa_last_counter:string;
-    }>(`SELECT mfa_enabled,mfa_secret_encrypted,mfa_last_counter::text
-       FROM users WHERE id=$1 AND is_active FOR UPDATE`,[userId]);
-    const item=row.rows[0];
-    if(!item?.mfa_enabled||!item.mfa_secret_encrypted)return false;
-    if(/^\d{6}$/.test(supplied)) {
-      const matched=matchedTotpCounter(
-        decrypt(item.mfa_secret_encrypted),supplied,Number(item.mfa_last_counter),
-      );
-      if(matched===null)return false;
-      await client.query("UPDATE users SET mfa_last_counter=$2 WHERE id=$1",[userId,matched]);
-      return "totp";
-    }
-    if(!/^[A-Za-z0-9_-]{24}$/.test(supplied))return false;
-    const recovered=await client.query(
-      `UPDATE user_mfa_recovery_codes SET consumed_at=now()
-        WHERE user_id=$1 AND code_hash=$2 AND consumed_at IS NULL RETURNING code_hash`,
-      [userId,recoveryHash(supplied)],
+  const row=await client.query<{
+    mfa_enabled:boolean;mfa_secret_encrypted:string|null;mfa_last_counter:string;
+  }>(`SELECT mfa_enabled,mfa_secret_encrypted,mfa_last_counter::text
+     FROM users WHERE id=$1 AND is_active FOR UPDATE`,[userId]);
+  const item=row.rows[0];
+  if(!item?.mfa_enabled||!item.mfa_secret_encrypted)return false;
+  if(/^\d{6}$/.test(supplied)) {
+    const matched=matchedTotpCounter(
+      decrypt(item.mfa_secret_encrypted),supplied,Number(item.mfa_last_counter),
     );
-    if(!recovered.rowCount)return false;
-    await client.query(
-      `INSERT INTO audit_events(actor_user_id,action,entity_type,entity_id,details)
-        VALUES($1,'auth.mfa_recovery_used','user',$1,$2::jsonb)`,
-      [userId,JSON.stringify({remainingRecoveryCodes:"Check account security settings"})],
-    );
-    return "recovery";
-  });
+    if(matched===null)return false;
+    await client.query("UPDATE users SET mfa_last_counter=$2 WHERE id=$1",[userId,matched]);
+    return "totp";
+  }
+  if(!/^[A-Za-z0-9_-]{24}$/.test(supplied))return false;
+  const recovered=await client.query(
+    `UPDATE user_mfa_recovery_codes SET consumed_at=now()
+      WHERE user_id=$1 AND code_hash=$2 AND consumed_at IS NULL RETURNING code_hash`,
+    [userId,recoveryHash(supplied)],
+  );
+  return recovered.rowCount ? "recovery" : false;
 }

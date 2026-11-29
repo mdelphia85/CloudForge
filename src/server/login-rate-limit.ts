@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { getPool } from "@/server/db";
 
 // 8 bad attempts in 10 minutes produce a temporary login lock.
@@ -56,8 +57,8 @@ export async function recordFailedLogin(email: string): Promise<boolean> {
   return result.rows[0]?.blocked === true;
 }
 
-export async function clearLoginFailures(email: string): Promise<void> {
-  await getPool().query(
+export async function clearLoginFailures(email: string, db: Pick<PoolClient, "query"> = getPool()): Promise<void> {
+  await db.query(
     "DELETE FROM auth_login_attempts WHERE identifier_hash = $1",
     [identifierHash(email)],
   );

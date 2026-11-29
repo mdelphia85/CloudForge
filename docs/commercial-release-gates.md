@@ -199,7 +199,7 @@ The unit and gateway job reported 52 and 6 passed, respectively.
   while extracting the pinned major-version PostgreSQL image, including after
   removing the older disposable scanner image. Candidate CI has a separate
   Docker runner and is configured to execute the fresh-install test there.
-- **NOT EXECUTED (pending candidate CI).** The fresh-install smoke test starts
+- **VERIFIED PASS (GitHub Actions, simulated air gap).** The fresh-install smoke test starts
   a separate Compose project with empty volumes and invokes
   `up -d --no-build --pull never`. It asserts network attachments and lack of
   a default IPv4 route, migrations, restricted database role, MFA enrollment,
@@ -207,9 +207,49 @@ The unit and gateway job reported 52 and 6 passed, respectively.
   behavior, and restore into a separate disposable database. The stand-alone
   smoke command is `node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem`
   after preloading fixtures and images.
+  [On-premises job 141247151261](https://github.com/mdelphia85/CloudForge/actions/runs/46231197823/job/141247151261)
+  confirmed these assertions. Source SHA `35bc5a4121718f7c70a78bdb26d93965391f539a`
+  passed all five jobs, including 178 integration, 52 application unit,
+  and 6 gateway tests. Restore checks in the fresh project covered stored
+  license and MFA records. Customer-held recovery keys and post-restore MFA
+  authentication remain part of the disaster recovery gate.
 - **BLOCKED — HUMAN ACCEPTANCE.** Verify physical host disconnection, offline
   media custody, and the approved internal proxy on a customer-representative
   installation.
+
+### Gate 4 — Account and MFA recovery
+
+- **FAILED, then corrected locally.** The focused pre-fix run of
+  `tests/integration/mfa-security.test.ts` reported 7 passed and 1 failed.
+  The login route consumed a valid one-time recovery code in a separate
+  transaction. When the account had no active organization, no session was
+  issued and the code was lost. MFA verification, session issuance,
+  recovery-code consumption, and the associated audit writes now commit
+  together. A recovery audit event uses the organization selected for the
+  session. The first retest of this file and `tests/integration/auth.test.ts`
+  passed 30 tests with zero failures or skips.
+- **FAILED, then corrected locally.** The first broad regression reported
+  three dependent invitation test failures and a TypeScript signature error
+  because the shared failure-counter helper temporarily required a transaction
+  argument. The helper now accepts the login transaction and preserves its
+  existing default query behavior for organization invitations.
+- **VERIFIED PASS (local regression).** The complete PostgreSQL suite with
+  the real scanner enabled returned 181 passed, zero failed or skipped.
+  The assertions cover one successful session under concurrent reuse,
+  tenant-attributed audit events, the eight-attempt recovery-code throttle,
+  resumed sign-in after expiry of the lock, and recovery with a saved code
+  and password when the original encryption key is unavailable. The
+  existing tests cover setup authorization, replay, recovery-code rotation
+  and session revocation. Lint, TypeScript, 52 application unit tests and
+  six gateway tests completed.
+- **BLOCKED — HUMAN ACCEPTANCE.** A complete identity-recovery procedure
+  needs approved identity-proofing and dual-approval rules, an authorized
+  credential delivery model for connected and disconnected sites, and
+  accountable recovery personnel. The repository has no supported password
+  reset or recovery route when the customer has lost all MFA credentials.
+  Signing-key loss and compromise exercises require authorized key custody,
+  public-key replacement and license reissuance policy. Commercial
+  approval requires an independently reviewed recovery drill.
 
 ## Mandatory human and environment acceptance
 

@@ -19,6 +19,7 @@ let secret="";
 let enrolledCounter=0;
 let normalCookie:string|null=null;
 let codes:string[]=[];
+let replacementCodes:string[]=[];
 const login=(mfaCode?:string,password=STRONG_PASSWORD)=>call(h.login.POST,{
   method:"POST",path:pathLogin,body:{
     email:actors.admin.email,password,...(mfaCode?{mfaCode}:{}),
@@ -170,20 +171,42 @@ it("replaces a lost MFA device ONLY from a one-use-recovery-authenticated sessio
     body:{code:totpAt(replacementSecret,Math.floor(Date.now()/30000))},
   });
   expect(completed.status).toBe(200);
-  const newCodes=completed.body.recoveryCodes as string[];
-  expect(newCodes).toHaveLength(10);
-  expect(new Set(newCodes).size).toBe(10);
+  replacementCodes=completed.body.recoveryCodes as string[];
+  expect(replacementCodes).toHaveLength(10);
+  expect(new Set(replacementCodes).size).toBe(10);
   const oldSession=await call(inventory.GET,{
     path:"/api/inventory",cookie:recovered.sessionCookie,
   });
   expect(oldSession.status).toBe(401);
   const oldCode=await login(codes[3]);
   expect(oldCode.status).toBe(401);
-  const newRecovery=await login(newCodes[0]);
+  const newRecovery=await login(replacementCodes[0]);
   expect(newRecovery.status).toBe(200);
   expect(newRecovery.body.user.mfaRecoveryAuthenticated).toBe(true);
   const passwordOnly=await login();
   expect(passwordOnly.status).toBe(401);
+});
+
+it("preserves a recovery code until a session can be issued and records successful use in that organization",async()=>{
+  const organizationId=(await testPool().query(
+    "SELECT organization_id FROM organization_memberships WHERE user_id=$1",[actors.admin.id],
+  )).rows[0].organization_id;
+  await testPool().query("UPDATE organizations SET status='suspended' WHERE id=$1",[organizationId]);
+  try {
+    expect(await login(replacementCodes[1])).toMatchObject({
+      status:403,body:{code:"NO_ACTIVE_ORGANIZATION"},sessionCookie:null,
+    });
+  } finally {
+    await testPool().query("UPDATE organizations SET status='active' WHERE id=$1",[organizationId]);
+  }
+  const attempts=await Promise.all([login(replacementCodes[1]),login(replacementCodes[1])]);
+  expect(attempts.map(attempt=>attempt.status).sort()).toEqual([200,401]);
+  const events=await testPool().query(
+    "SELECT organization_id FROM audit_events WHERE actor_user_id=$1 AND action='auth.mfa_recovery_used'",
+    [actors.admin.id],
+  );
+  expect(events.rows).toHaveLength(5);
+  expect(events.rows.every(event=>event.organization_id===organizationId)).toBe(true);
 });
 
 it("MFA encryption must be configured; missing key fails closed",async()=>{
@@ -192,4 +215,42 @@ it("MFA encryption must be configured; missing key fails closed",async()=>{
   expect(denied.status).toBe(503);
   expect(denied.sessionCookie).toBeNull();
   process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY="ab".repeat(32);
+});
+
+it("rate limits recovery-code authentication and accepts a saved code when the lock expires",async()=>{
+  expect((await login(replacementCodes[2])).status).toBe(200);
+  for(let attempt=1;attempt<=8;attempt++) {
+    const rejected=await login("x".repeat(24));
+    expect(rejected.status).toBe(attempt===8?429:401);
+    expect(rejected.sessionCookie).toBeNull();
+  }
+  expect(await login(replacementCodes[3])).toMatchObject({status:429,sessionCookie:null});
+  await testPool().query("UPDATE auth_login_attempts SET blocked_until=now()-interval '1 second'");
+  expect((await login(replacementCodes[3])).status).toBe(200);
+});
+
+it("recovers authenticator access with a saved recovery code after losing the encryption key",async()=>{
+  const oldKey=process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
+  process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY="cd".repeat(32);
+  try {
+    expect(await login("123456")).toMatchObject({
+      status:503,body:{code:"MFA_DECRYPTION_FAILED"},sessionCookie:null,
+    });
+    const recovered=await login(replacementCodes[4]);
+    expect(recovered).toMatchObject({status:200,body:{user:{mfaRecoveryAuthenticated:true}}});
+    const setup=await call(mfaSetup.POST,{
+      method:"POST",path:pathSetup,cookie:recovered.sessionCookie,body:{password:STRONG_PASSWORD},
+    });
+    expect(setup.status).toBe(200);
+    const reenrolled=await call(mfaVerify.POST,{
+      method:"POST",path:pathVerify,cookie:recovered.sessionCookie,
+      body:{code:totpAt(setup.body.secret,Math.floor(Date.now()/30000))},
+    });
+    expect(reenrolled.status).toBe(200);
+    expect((await login(reenrolled.body.recoveryCodes[0])).status).toBe(200);
+    expect((await login(replacementCodes[5])).status).toBe(401);
+  } finally {
+    if(oldKey===undefined)delete process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
+    else process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY=oldKey;
+  }
 });

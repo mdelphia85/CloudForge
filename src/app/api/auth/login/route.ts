@@ -3,8 +3,7 @@ import { createSession, newSessionToken, sessionCookieOptions } from "@/server/a
 import { getPool } from "@/server/db";
 import { errorResponse, HttpError, readJson, requireSameOrigin } from "@/server/errors";
 import { verifyPassword } from "@/server/password";
-import { verifyLoginMfa } from "@/server/mfa";
-import { clearLoginFailures, isLoginBlocked, recordBlockedLogin, recordFailedLogin } from "@/server/login-rate-limit";
+import { isLoginBlocked, recordBlockedLogin, recordFailedLogin } from "@/server/login-rate-limit";
 
 const DUMMY_HASH = `scrypt$32768$8$1$${"0".repeat(32)}$${"0".repeat(128)}`;
 
@@ -30,9 +29,8 @@ export async function POST(request: Request) {
       role: "admin" | "operator" | "viewer";
       password_hash: string;
       session_epoch: number;
-      mfa_enabled:boolean;
     }>(
-      `SELECT id, email, display_name, role, password_hash, session_epoch,mfa_enabled
+      `SELECT id, email, display_name, role, password_hash, session_epoch
          FROM users WHERE email = $1 AND is_active = true`,
       [email],
     );
@@ -45,35 +43,23 @@ export async function POST(request: Request) {
       }
       throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
-    let mfaVerified=false;
-    let mfaRecoveryAuthenticated=false;
-    if(user.mfa_enabled) {
-      const verifiedMethod=await verifyLoginMfa(user.id,body.mfaCode);
-      mfaVerified=Boolean(verifiedMethod);
-      mfaRecoveryAuthenticated=verifiedMethod==="recovery";
-      if(!mfaVerified) {
-        const blocked=await recordFailedLogin(email);
-        if(blocked)throw new HttpError(429,"TOO_MANY_ATTEMPTS","Too many sign-in attempts. Try again later.");
-        throw new HttpError(401,"MFA_REQUIRED","Enter a valid authenticator code or an unused recovery code.");
-      }
-    }
-    await clearLoginFailures(email);
-
     const sessionToken = newSessionToken();
-    let membership: {organizationId:string;role:"admin"|"operator"|"viewer"};
+    let membership: Awaited<ReturnType<typeof createSession>>;
     try {
-      membership=await createSession(user.id, sessionToken, "auth.login", user.session_epoch,
-        mfaVerified,mfaRecoveryAuthenticated);
+      membership = await createSession(user.id, sessionToken, "auth.login", user.session_epoch, body.mfaCode);
     } catch (error) {
-      if (error instanceof HttpError && error.code === "INVALID_CREDENTIALS") {
-        await recordFailedLogin(email);
+      if (error instanceof HttpError && (error.code === "INVALID_CREDENTIALS" || error.code === "MFA_REQUIRED")) {
+        const blocked = await recordFailedLogin(email);
+        if (blocked && error.code === "MFA_REQUIRED") {
+          throw new HttpError(429, "TOO_MANY_ATTEMPTS", "Too many sign-in attempts. Try again later.");
+        }
       }
       throw error;
     }
     const response = NextResponse.json({
       user: { id: user.id, email: user.email, displayName: user.display_name,
         role: membership.role, organizationId: membership.organizationId,
-        mfaEnabled:user.mfa_enabled,mfaRecoveryAuthenticated },
+        mfaEnabled:membership.mfaEnabled,mfaRecoveryAuthenticated:membership.mfaRecoveryAuthenticated },
     });
     response.cookies.set("cloudforge_session", sessionToken, sessionCookieOptions());
     return response;
