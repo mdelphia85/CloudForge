@@ -321,6 +321,45 @@ completed the deployment and response-header assertions.
   authorized unscoped access. Review their table grants and all boundary
   paths in the independent security assessment.
 
+Gate 6 change SHA: `265b8f5382b2096f9cd896e24e59217c1660ddd9`.
+[CI run 46233066583](https://github.com/mdelphia85/CloudForge/actions/runs/46233066583)
+passed all five jobs, including
+[183 PostgreSQL tests](https://github.com/mdelphia85/CloudForge/actions/runs/46233066583/job/141252971511)
+against PostgreSQL 18 and the updated container install and encrypted restore
+smoke tests.
+
+### Gate 7 — Module functionality
+
+- **VERIFIED PASS (browser navigation and automated API regression).**
+  The candidate source contains 77 API route files and seven page entry
+  points. The inventory workspace previously showed disabled controls for
+  future capabilities and lacked direct sidebar links for implemented
+  purchasing/planning and equipment/maintenance pages. The sidebar now uses
+  active links to those modules and the shared Operations workspace. Managed
+  Chrome signed in as a synthetic administrator, followed all three links,
+  and opened the engineering library, production, purchasing, and field
+  service tabs. Headless Chromium aborted at startup because its setuid
+  sandbox helper was misconfigured. Managed Chrome supplied the UI evidence.
+  The production standalone build completed with
+  `NEXT_TELEMETRY_DISABLED=1 npm run build -- --webpack`.
+- **VERIFIED PASS (applicable existing tests).** The complete scanner-enabled
+  PostgreSQL suite passed 183 tests and the application unit suite passed 52.
+  `inventory.test.ts`, `movements.test.ts`, and
+  `inventory-auto-reorder.test.ts` exercise stock and replenishment.
+  `phase2.test.ts` and `phase3-workflows.test.ts` exercise projects, BOM,
+  engineering changes, production, purchase orders and field service.
+  `engineering-direct-uploads.test.ts` covers PLC, HMI and both schematic
+  categories and their revision lifecycle. `phase4-workflows.test.ts`
+  exercises asset, maintenance, telemetry, work-order and reliability
+  reporting behavior. Phase 5 tests exercise alarms, gateways and field
+  program regression. Organization, invitation, role, licensing and MFA
+  suites cover administration APIs. Lint and typecheck completed.
+- **NOT EXECUTED.** Exhaustive browser CRUD, validation, role, navigation
+  and error states across all pages, and role-by-module product acceptance.
+  The active source includes SOP documents and maintenance checklists. It
+  has no standalone SOP builder, remote diagnostics controller, or
+  production predictive AI implementation.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
