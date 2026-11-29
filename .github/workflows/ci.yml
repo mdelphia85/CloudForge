@@ -261,6 +261,13 @@ jobs:
           test "$integrity" = "1"
           rm -rf -- /tmp/cloudforge-ci-encrypted /tmp/cloudforge-ci-recovery.key
           echo "Encrypted backup and clean-room restore accepted."
+      - name: Verify fresh air-gapped installation from preloaded images
+        run: |
+          set -euo pipefail
+          docker pull clamav/clamav:stable
+          docker image save cloudforge-onprem:local postgres:18 clamav/clamav:stable | docker image load
+          node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
+
       - name: Verify offline restart on an isolated Docker network
         env:
           APP_ORIGIN: http://localhost:3000

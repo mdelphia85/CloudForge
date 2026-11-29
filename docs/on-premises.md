@@ -119,6 +119,17 @@ each signature transfer. The clamd startup age check runs each time the
 container starts. Schedule a separate signature-age alert for long-running
 scanners.
 
+For the disconnected deployment configuration, also pass
+`-f deploy/onprem/compose.airgap.yaml` after the base Compose file. This
+configuration removes host port publication and puts the services on an
+internal-only Docker network. Load all three prepared images before running
+`up --no-build --pull never`. Set `CLOUDFORGE_CLAMAV_HOST=clamav` and enable
+the site's MFA and license enforcement settings. Provide access through an
+approved internal proxy on the same isolated network. The automated smoke
+test uses Docker's network isolation and empty project volumes. Verify
+physical disconnection, image custody, and internal proxy access on the
+target installation.
+
 ## Encrypted customer backups and isolated restoration
 
 CloudForge provides two host-side scripts using the standardized open-source

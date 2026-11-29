@@ -176,6 +176,41 @@ plain and encrypted database recovery, and engineering file integrity.
   and custody have separate acceptance requirements. The startup age check
   does not provide ongoing alerting.
 
+Gate 2 change SHA: `00881772ec409c4ce1a049f9a871c2af5a8fd6db`.
+[CI run 46230608459](https://github.com/mdelphia85/CloudForge/actions/runs/46230608459)
+completed all five jobs. The
+[PostgreSQL job](https://github.com/mdelphia85/CloudForge/actions/runs/46230608459/job/141245327718)
+reported ClamAV 1.5.5 with database 28191 and 177 passed integration tests.
+The unit and gateway job reported 52 and 6 passed, respectively.
+
+### Gate 3 — Fresh air-gapped installation
+
+- **VERIFIED PASS (local configuration and application regression).**
+  `docker compose -f compose.yaml -f deploy/onprem/compose.airgap.yaml -f deploy/onprem/compose.offline-scanner.yaml --profile commercial config --format json`
+  confirmed an internal network, no published ports, and no automatic image
+  pulls. The new readiness test initially received HTTP 200 for a licensed
+  single-organization installation with an unavailable mandatory scanner.
+  The readiness check now probes whenever scanning is required. The full
+  auth integration file passed all 22 tests on a disposable loopback database.
+  The full scanner-enabled PostgreSQL regression passed 178 tests with zero
+  failures or skips. The 52 unit tests, lint, and TypeScript checks completed.
+- **BLOCKED — ENVIRONMENT OR TOOL RESTRICTION (local container execution).**
+  The local Docker storage driver returned `no space left on device` twice
+  while extracting the pinned major-version PostgreSQL image, including after
+  removing the older disposable scanner image. Candidate CI has a separate
+  Docker runner and is configured to execute the fresh-install test there.
+- **NOT EXECUTED (pending candidate CI).** The fresh-install smoke test starts
+  a separate Compose project with empty volumes and invokes
+  `up -d --no-build --pull never`. It asserts network attachments and lack of
+  a default IPv4 route, migrations, restricted database role, MFA enrollment,
+  offline licensing, inventory persistence after restart, scanner outage
+  behavior, and restore into a separate disposable database. The stand-alone
+  smoke command is `node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem`
+  after preloading fixtures and images.
+- **BLOCKED — HUMAN ACCEPTANCE.** Verify physical host disconnection, offline
+  media custody, and the approved internal proxy on a customer-representative
+  installation.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:

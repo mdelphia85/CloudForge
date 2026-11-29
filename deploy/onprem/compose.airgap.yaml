@@ -1,0 +1,12 @@
+services:
+  postgres:
+    pull_policy: never
+  cloudforge-migrate:
+    pull_policy: never
+  cloudforge:
+    pull_policy: never
+    ports: !reset []
+
+networks:
+  internal:
+    internal: true

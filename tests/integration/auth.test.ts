@@ -33,6 +33,18 @@ describe("first-admin bootstrap", () => {
     expect(res.body.status).toBe("ready");
   });
 
+  it("reports a single-organization installation as unavailable when a required scanner is offline", async () => {
+    vi.stubEnv("CLOUDFORGE_MULTI_ORGANIZATION_ENABLED", "false");
+    vi.stubEnv("CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED", "true");
+    vi.stubEnv("CLOUDFORGE_CLAMAV_HOST", "127.0.0.1");
+    vi.stubEnv("CLOUDFORGE_CLAMAV_PORT", "1");
+    try {
+      expect(await call(h.ready.GET)).toMatchObject({ status: 503, body: { status: "not_ready" } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects requests without a same-origin Origin header", async () => {
     expect((await call(h.bootstrap.POST, { method: "POST", origin: null, body: bootstrapBody() })).status).toBe(403);
     const foreign = await call(h.bootstrap.POST, { method: "POST", origin: "https://evil.example", body: bootstrapBody() });
