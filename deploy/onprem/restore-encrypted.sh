@@ -18,6 +18,17 @@ test -r "$identity" || { echo "Offline recovery identity is not readable." >&2; 
 command -v age >/dev/null || { echo "age CLI is required." >&2; exit 2; }
 command -v docker >/dev/null || { echo "Docker Compose is required." >&2; exit 2; }
 
+# Older archives remain recoverable using age's authenticated encryption.
+# New archives carry a ciphertext checksum for an early transfer check.
+if [[ -e "${archive}.sha256" ]]; then
+  expected="$(< "${archive}.sha256")"
+  actual="$(sha256sum < "$archive")"
+  if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$expected" != "${actual%% *}" ]]; then
+    echo "Encrypted backup checksum mismatch." >&2
+    exit 1
+  fi
+fi
+
 # createdb refuses an existing database: no accidental production data loss.
 docker compose exec -T postgres sh -ec '
   export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"

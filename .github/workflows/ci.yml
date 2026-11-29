@@ -242,6 +242,21 @@ jobs:
             bash deploy/onprem/backup-encrypted.sh
           archive="$(find /tmp/cloudforge-ci-encrypted -maxdepth 1 -type f -name '*.pgdump.age' -print -quit)"
           test -s "$archive"
+          test -s "${archive}.sha256"
+          corrupted="${archive}.corrupted"
+          cp -- "$archive" "$corrupted"
+          cp -- "${archive}.sha256" "${corrupted}.sha256"
+          printf 'x' >> "$corrupted"
+          if bash deploy/onprem/restore-encrypted.sh \
+            "$corrupted" cloudforge_restore_corrupt_ci /tmp/cloudforge-ci-recovery.key 2> "${corrupted}.log"; then
+            echo "Corrupted backup was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Encrypted backup checksum mismatch.' "${corrupted}.log"
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            test "$(psql -U cloudforge_admin -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname=\$\$cloudforge_restore_corrupt_ci\$\$")" = 0
+          '
           if grep -a -q 'RESTORE-BOLT' "$archive"; then
             echo 'Backup unexpectedly contained plaintext records' >&2
             exit 1

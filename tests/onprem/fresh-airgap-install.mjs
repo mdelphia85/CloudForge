@@ -32,9 +32,10 @@ const composeArgs = [
 ];
 const compose = (args, input) => docker([...composeArgs, ...args], input);
 const exec = (service, args, input) => compose(["exec", "-T", service, ...args], input);
-const app = (phase, data = {}) => exec("cloudforge", [
+const clientArgs = (phase, data = {}) => [
   "node", "--input-type=module", "-", JSON.stringify({ phase, password, ...data }),
-], clientScript).toString().trim();
+];
+const app = (phase, data) => exec("cloudforge", clientArgs(phase, data), clientScript).toString().trim();
 const db = (args, input) => exec("postgres", [
   "sh", "-ec", 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; exec "$@"', "sh", ...args,
 ], input);
@@ -42,17 +43,17 @@ const sql = (statement, database = "cloudforge", variables = []) => db([
   "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "cloudforge_admin", "-d", database, ...variables,
 ], statement).toString().trim();
 
-async function ready(expected) {
-  const probe = 'fetch("http://"+require("node:os").hostname()+":3000/api/health/ready",{signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status)).catch(()=>process.exitCode=1)';
+async function health(expected, run = args => exec("cloudforge", args), path = "/api/health/ready") {
+  const probe = 'fetch("http://"+require("node:os").hostname()+":3000"+process.argv[1],{signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status)).catch(()=>process.exitCode=1)';
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      if (Number(exec("cloudforge", ["node", "-e", probe]).toString().trim()) === expected) return;
+      if (Number(run(["node", "-e", probe, path]).toString().trim()) === expected) return;
     } catch {
       // The application process may still be starting.
     }
     await setTimeout(1000);
   }
-  assert.fail("Readiness did not return HTTP " + expected);
+  assert.fail(path + " did not return HTTP " + expected);
 }
 
 try {
@@ -65,7 +66,7 @@ try {
     assert.ok(Object.values(settings.Ports ?? {}).every(port => port === null));
     assert.doesNotMatch(exec(service, ["cat", "/proc/net/route"]).toString(), /^\S+\s+00000000\s/m);
   }
-  await ready(200);
+  await health(200);
   assert.match(exec("clamav", ["clamdscan", "--version"]).toString(), /ClamAV \S+\/\d+\//);
   const migrationCount = readdirSync("migrations").filter(file => file.endsWith(".sql")).length;
   assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;")), migrationCount);
@@ -73,7 +74,7 @@ try {
   assert.equal(sql("SELECT count(*) FROM users;"), "0");
   console.log("Fresh air-gap project applied all migrations with an internal-only network and a ready scanner.");
 
-  const { userId, recoveryCodes } = JSON.parse(app("bootstrap"));
+  const { userId, recoveryCodes, secret } = JSON.parse(app("bootstrap"));
   sql(`
     INSERT INTO platform_owners(user_id) VALUES (:'owner');
     INSERT INTO platform_owner_events(user_id,database_role,action) VALUES (:'owner',current_user,'granted');
@@ -93,25 +94,44 @@ try {
   };
   app("activate", { recoveryCode: recoveryCodes[0], license });
   compose(["restart", "cloudforge"]);
-  await ready(200);
+  await health(200);
   app("verify", { recoveryCode: recoveryCodes[1] });
   console.log("Administrator enrollment, MFA login, offline license activation, and licensed inventory persistence verified.");
 
   compose(["stop", "clamav"]);
-  await ready(503);
+  await health(503);
   compose(["start", "clamav"]);
-  await ready(200);
+  await health(200);
   console.log("Application readiness failed closed during scanner outage and recovered after scanner restart.");
 
+  compose(["stop", "postgres"]);
+  await health(503);
+  await health(200, undefined, "/api/health");
+  compose(["start", "postgres"]);
+  await health(200);
+  console.log("PostgreSQL outage caused a readiness failure while liveness stayed available. Readiness recovered after restart.");
+
+  const backupStarted = Date.now();
   const backup = db(["pg_dump", "-U", "cloudforge_admin", "-Fc", "cloudforge"]);
   assert.ok(backup.length > 0);
-  db(["createdb", "-U", "cloudforge_admin", "cloudforge_offline_restore_test"]);
-  db(["pg_restore", "-U", "cloudforge_admin", "--exit-on-error", "-d", "cloudforge_offline_restore_test"], backup);
+  const restoreStarted = Date.now();
   const restored = "cloudforge_offline_restore_test";
+  db(["createdb", "-U", "cloudforge_admin", restored]);
+  db(["pg_restore", "-U", "cloudforge_admin", "--exit-on-error", "-d", restored], backup);
   assert.equal(sql("SELECT sku FROM inventory_items;", restored), "AIRGAP-BOOT");
   assert.equal(sql("SELECT count(*) FROM organization_licenses;", restored), "1");
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), "1");
-  console.log("Backup and restore inside the isolated project preserved inventory, license, and MFA enrollment rows.");
+  assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
+  const restoredAt = Number(sql("SELECT (extract(epoch FROM created_at)*1000)::bigint FROM inventory_items WHERE sku='AIRGAP-BOOT';", restored));
+  const restoreApp = compose(["run", "-d", "--no-deps", "-e", "DB_NAME=" + restored, "cloudforge"]).toString().trim();
+  try {
+    await health(200, args => docker(["exec", "-i", restoreApp, ...args]));
+    docker(["exec", "-i", restoreApp, ...clientArgs("restore", { secret, organizationId })], clientScript);
+    console.log("Restored app verified authenticator login, organization membership, active license, and retained inventory.");
+    console.log(JSON.stringify({ recoveryTimeMs: Date.now() - restoreStarted, newestFixtureAgeAtBackupMs: backupStarted - restoredAt }));
+  } finally {
+    docker(["rm", "-f", restoreApp]);
+  }
 } catch (error) {
   console.error(compose(["logs", "--tail=40"]).toString());
   throw error;

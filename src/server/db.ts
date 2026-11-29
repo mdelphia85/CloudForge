@@ -24,6 +24,9 @@ export function getPool(): Pool {
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
     });
+    pool.on("error", () => {
+      console.error("Idle PostgreSQL connection failed.");
+    });
 
     // Scoped one-off queries must use SET LOCAL inside their OWN transaction.
     // Never use a session-level SET on a pooled connection: tenant identifiers

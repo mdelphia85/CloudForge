@@ -149,7 +149,8 @@ export CLOUDFORGE_BACKUP_DIR='/backups/cloudforge'
 bash deploy/onprem/backup-encrypted.sh
 ```
 
-Move encrypted backups to protected, access-controlled off-host storage and
+Move each encrypted backup and its adjacent `.sha256` file to protected,
+access-controlled off-host storage. Preserve the pair during transfer and
 enforce retention and integrity verification. Keep public license keys, signed
 licenses, database configuration, scanner signatures, and the customer's
 encrypted MFA secret key with the disaster-recovery inventory.
@@ -164,8 +165,9 @@ bash deploy/onprem/restore-encrypted.sh \
   /secure/offline/age-recovery-identity.txt
 ```
 
-Restore always creates a **new** `cloudforge_restore_*` database, never
-overwrites the active CloudForge database. Verify recovered inventory,
+Restore checks a supplied sidecar before attempting to create the **new**
+`cloudforge_restore_*` database. Age authenticates the encrypted stream,
+including older archives. Verify recovered inventory,
 organization IDs, audit events, engineering SHA-256 values, approved revision
 downloads, signed licenses, MFA logins, and end-to-end user workflows.
 Only an authorized, documented customer disaster-recovery process may
@@ -183,10 +185,13 @@ with a documented bill of materials and integrity hashes. Transfer images using
 a trusted, malware-scanned removable medium as permitted by site policy.
 
 ```sh
-docker save cloudforge-onprem:local postgres:18 -o cloudforge-images.tar
+docker save cloudforge-onprem:local postgres:18 clamav/clamav:stable -o cloudforge-images.tar
 # Copy tar to approved offline site, check its hash, then:
 docker load -i cloudforge-images.tar
-APP_ORIGIN=https://cloudforge.internal.example docker compose up -d --no-build --pull never
+# Set CLOUDFORGE_CLAMAV_MAX_SIGNATURE_AGE_DAYS to the site's approved limit.
+APP_ORIGIN=https://cloudforge.internal.example CLOUDFORGE_CLAMAV_HOST=clamav \
+  docker compose -f compose.yaml -f deploy/onprem/compose.airgap.yaml \
+  -f deploy/onprem/compose.offline-scanner.yaml --profile commercial up -d --no-build --pull never
 ```
 
 The site must already have the trusted app and PostgreSQL images locally.

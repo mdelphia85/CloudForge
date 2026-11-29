@@ -14,7 +14,7 @@ command -v docker >/dev/null || { echo "Docker Compose is required." >&2; exit 2
 mkdir -p -- "$CLOUDFORGE_BACKUP_DIR"
 destination="$CLOUDFORGE_BACKUP_DIR/cloudforge-$(date -u +%Y%m%dT%H%M%SZ)-$$.pgdump.age"
 temp="${destination}.partial"
-trap 'rm -f -- "$temp"' EXIT
+trap 'rm -f -- "$temp" "${temp}.sha256"' EXIT
 
 # The database password stays inside the PostgreSQL container's Docker secret.
 # stdout is encrypted before reaching the destination file.
@@ -25,6 +25,9 @@ docker compose exec -T postgres sh -ec '
 
 test -s "$temp" || { echo "Encrypted backup is empty." >&2; exit 1; }
 chmod 600 "$temp"
+digest="$(sha256sum < "$temp")"
+printf '%s\n' "${digest%% *}" > "${temp}.sha256"
+mv -- "${temp}.sha256" "${destination}.sha256"
 mv -- "$temp" "$destination"
 trap - EXIT
 echo "Encrypted CloudForge backup created: $destination"

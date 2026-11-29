@@ -478,6 +478,41 @@ and recovery objectives for the intended environment.
   PostgreSQL image findings remain open. The planned database image must
   receive a targeted remediation and compatibility review.
   [CI run 46281679604](https://github.com/mdelphia85/CloudForge/actions/runs/46281679604)
+- **VERIFIED PASS (app image remediation).** Rebuilt candidate
+  `cdc92884bd2db1298e14c101a6ca8c0f9ab96d2d` reported zero high or critical
+  app image findings. Four low and seven medium Alpine findings remain.
+  PostgreSQL had the same findings as the previous scan, including
+  CVE-2026-6653 in Debian libxml2 and CVE-2025-68121 in a Go binary. The
+  executed PostgreSQL image scan remains a release blocker. All five CI
+  jobs passed, including 183 integrations and the image-scan execution.
+  [CI run 46282071233](https://github.com/mdelphia85/CloudForge/actions/runs/46282071233)
+
+### Gate 11 — Monitoring, alerts, and disaster recovery
+
+- **FAILED, then corrected.** A real local PostgreSQL stop sent an idle
+  connection error to the Next.js unhandled-exception logger, which dumped
+  driver state. The pool now handles the idle error and records a bounded
+  log message. An on-premises smoke test stops and restarts PostgreSQL
+  and checks liveness, readiness failure and recovery.
+  The local standalone retest observed HTTP 200 for liveness and 503 for
+  readiness while PostgreSQL was stopped, a single bounded idle-error
+  message, and HTTP 200 readiness after startup. The full local regression
+  passed 183 integration, 52 unit and six gateway tests. The build
+  completed TypeScript and production compilation with Webpack.
+- New encrypted backups publish a SHA-256 sidecar. Restoration checks it
+  before creating a database. The workflow now runs a corruption test
+  and verifies the corrupted archive leaves no restore database. Backup
+  streams remain authenticated by age, including older archives.
+- The fresh offline test restores a backup into a separate database,
+  launches a second application container against that database, then
+  verifies authenticator login, administrator membership, installed
+  license and inventory. It reports an elapsed test recovery time and the
+  observed age of the newest recovered fixture when backup began.
+- **BLOCKED — HUMAN ACCEPTANCE.** Run a separate-site drill with
+  customer-held keys and approve service recovery objectives. Configure
+  recipients, alert delivery and escalation for license expiry, scanner,
+  application, database and backup failures, and verify access to
+  customer-isolated error reporting in the intended monitoring service.
 
 ## Mandatory human and environment acceptance
 

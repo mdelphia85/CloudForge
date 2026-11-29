@@ -22,12 +22,12 @@ async function request(path, status, body, cookie) {
   return { data: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
 }
 
-function totp(secret) {
+function totp(secret, offset = 0) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = [...secret].map(character => alphabet.indexOf(character).toString(2).padStart(5, "0")).join("");
   const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(byte => Number.parseInt(byte, 2)));
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + offset));
   const hash = createHmac("sha1", key).update(counter).digest();
   const value = hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff;
   return String(value % 1_000_000).padStart(6, "0");
@@ -41,12 +41,17 @@ if (input.phase === "bootstrap") {
   const { data: setup } = await request("/api/auth/mfa/setup", 200, { password: input.password }, cookie);
   const { data: enrollment } = await request("/api/auth/mfa/verify", 200, { code: totp(setup.secret) }, cookie);
   assert.ok(enrollment.recoveryCodes.length > 1);
-  console.log(JSON.stringify({ userId: data.user.id, recoveryCodes: enrollment.recoveryCodes.slice(0, 2) }));
+  console.log(JSON.stringify({ userId: data.user.id, secret: setup.secret, recoveryCodes: enrollment.recoveryCodes.slice(0, 2) }));
 } else {
   const { cookie, data } = await request("/api/auth/login", 200, {
-    email, password: input.password, mfaCode: input.recoveryCode,
+    email, password: input.password, mfaCode: input.secret ? totp(input.secret, 1) : input.recoveryCode,
   });
   assert.equal(data.user.mfaEnabled, true);
+  if (input.phase === "restore") {
+    assert.equal(data.user.organizationId, input.organizationId);
+    assert.equal(data.user.role, "admin");
+    assert.equal(data.user.mfaRecoveryAuthenticated, false);
+  }
   if (input.phase === "activate") {
     await request("/api/inventory", 402, undefined, cookie);
     await request("/api/platform/licenses", 201, input.license, cookie);
