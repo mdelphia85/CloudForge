@@ -321,6 +321,31 @@ jobs:
               console.log("Offline HTTP license activation and renewal verified.");
             })().catch(e=>{console.error(e);process.exitCode=1});
           ' < /tmp/cloudforge-ci-licenses.json
+          docker compose -f compose.yaml -f "$override" restart cloudforge
+          for attempt in $(seq 1 60); do
+            if docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e 'fetch("http://"+require("node:os").hostname()+":3000/api/health/ready",{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e '
+            const assert=require("node:assert/strict");
+            const fixture=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+            const base="http://"+require("node:os").hostname()+":3000";
+            (async()=>{
+              const login=await fetch(base+"/api/auth/login",{method:"POST",headers:{Origin:"http://localhost:3000","Content-Type":"application/json"},body:JSON.stringify({email:"ci-owner@example.test",password:"Strong-CI-Account-2026!"})});
+              assert.equal(login.status,200);
+              const cookie=login.headers.get("set-cookie").split(";")[0];
+              const r=await fetch(base+"/api/platform/licenses?organizationId="+fixture.initial.organizationId,{headers:{Cookie:cookie}});
+              assert.equal(r.status,200);
+              const {license}=await r.json();
+              assert.equal(license.claims.licenseId,fixture.renewalId);
+              assert.equal(license.claims.seatLimit,10);
+              assert.deepEqual(license.claims.modules,["inventory","engineering"]);
+              assert.equal(license.timeStatus,"active");
+              console.log("Renewed offline license persisted after application restart.");
+            })().catch(e=>{console.error(e);process.exitCode=1});
+          ' < /tmp/cloudforge-ci-licenses.json
           rm -f /tmp/cloudforge-ci-private.pem /tmp/cloudforge-ci-licenses.json
 
       - name: Diagnostic logs on failure
