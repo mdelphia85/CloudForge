@@ -585,6 +585,23 @@ The earlier GitHub PR check used a synthetic merge commit. The candidate
 out and verifies the PR head SHA directly.
 [CI run 46284478894](https://github.com/mdelphia85/CloudForge/actions/runs/46284478894)
 
+## PostgreSQL image remediation follow-up
+
+The baseline was `02b6fa80def45189570ac04e91c78389292ca988`.
+The image scan reported 74 high and one critical Debian finding and 25 high
+and one critical finding in the Go runtime bundled into `gosu`.
+[Per-package findings and installed and fixed versions](postgresql-image-findings.md)
+
+CI now evaluates the digest-pinned official PostgreSQL 18.7 Alpine 3.24
+image for the complete integration suite and on-premises smoke tests. A
+disposable logical backup round trip checks portability on PostgreSQL 18.
+The Compose default stays on the digest-pinned Debian distribution for
+existing-volume compatibility. The Alpine image is selected explicitly via
+`CLOUDFORGE_POSTGRES_IMAGE`. A move between distributions requires a fresh
+volume, a verified logical restore, and application and collation checks.
+Local Docker extraction hit the daemon storage limit, so container execution
+and rescanning are routed to CI.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
