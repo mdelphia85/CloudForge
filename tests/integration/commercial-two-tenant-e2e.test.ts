@@ -18,6 +18,8 @@ import * as uploader from "@/app/api/engineering/uploads/route";
 import * as revision from "@/app/api/engineering/revisions/[id]/route";
 import * as releases from "@/app/api/engineering/releases/route";
 import * as organization from "@/app/api/auth/organization/route";
+import * as equipment from "@/app/api/operations/equipment/[id]/route";
+import { getPool } from "@/server/db";
 
 const root=fileURLToPath(new URL("../../",import.meta.url));
 const originalDatabaseUrl=process.env.DATABASE_URL;
@@ -268,6 +270,64 @@ it("returns only licensed organization records through workspace overview",async
   expect(bResponse.status,JSON.stringify(bResponse.body)).toBe(200);
   expect(aResponse.body.projects).toHaveLength(1);
   expect(bResponse.body.projects).toHaveLength(0);
+});
+
+it("isolates equipment audit records when historical events have mismatched organization metadata",async()=>{
+  const created=await call(request=>resources.POST(request,{params:Promise.resolve({resource:"assets"})}),{
+    method:"POST",cookie:a.admin.cookie,path:"/api/operations/assets",
+    body:{asset_tag:"AUDIT-ASSET",name:"Audit fixture",customer_site:"Plant A"},
+  });
+  expect(created.status).toBe(201);
+  const assetId=created.body.id as string;
+  await testPool().query(
+    `INSERT INTO audit_events(actor_user_id,organization_id,action,entity_type,entity_id)
+       VALUES($1,$2,'audit.fixture_own','engineering_asset',$3),
+             ($4,$5,'audit.fixture_other','engineering_asset',$3)`,
+    [a.admin.id,aOrg,assetId,bUserId,bOrg],
+  );
+  const read=(cookie?:string)=>call(request=>equipment.GET(request,{params:Promise.resolve({id:assetId})}),{
+    cookie,path:"/api/operations/equipment/"+assetId,
+  });
+  const own=await read(a.admin.cookie);
+  expect(own.status).toBe(200);
+  expect(own.body.audit).toEqual(expect.arrayContaining([expect.objectContaining({action:"audit.fixture_own"})]));
+  expect(own.body.audit).not.toEqual(expect.arrayContaining([expect.objectContaining({action:"audit.fixture_other"})]));
+  expect((await read(bCookie)).status).toBe(404);
+  expect((await read()).status).toBe(401);
+  expect((await getPool().query("SELECT action FROM audit_events")).rows).toEqual([]);
+  const flags=await getPool().query(
+    "SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='audit_events'::regclass",
+  );
+  expect(flags.rows).toEqual([{relrowsecurity:true,relforcerowsecurity:true}]);
+  const failedSignIn=await call(h.login.POST,{
+    method:"POST",body:{email:"second-tenant-admin@example.test",password:"Invalid staged password"},
+  });
+  expect(failedSignIn).toMatchObject({status:401,sessionCookie:null});
+  const anonymousEvents=await testPool().query(
+    "SELECT count(*)::int AS count FROM audit_events WHERE action='auth.login_failed' AND organization_id IS NULL",
+  );
+  expect(anonymousEvents.rows[0].count).toBeGreaterThan(0);
+});
+
+it("preserves tenant context across simultaneous pooled reads and aborted inventory writes",async()=>{
+  const path="/api/inventory";
+  const read=(cookie:string)=>call(inventory.GET,{cookie,path});
+  const rejected=call(inventory.POST,{
+    method:"POST",cookie:a.admin.cookie,path,body:{
+      sku:sameSku,name:"Duplicate",category:"Mechanical",unit:"ea",
+      reorder:"2",onHand:"10",location:"Plant A",bin:"A-01",
+    },
+  });
+  const [duplicate,...reads]=await Promise.all([rejected,...Array.from({length:20},(_,index)=>
+    read(index%2===0?a.admin.cookie:bCookie),
+  )]);
+  expect(duplicate.status).toBe(409);
+  for(const [index,result] of reads.entries()) {
+    expect(result.status).toBe(200);
+    const item=result.body.items.find((candidate:{sku:string})=>candidate.sku===sameSku);
+    expect(item?.name).toBe(index%2===0?"Org A Bolts":"Org B Different Part");
+  }
+  expect((await getPool().query("SELECT sku FROM inventory_items")).rows).toEqual([]);
 });
 
 it("blocks cross-organization engineering file downloads even when IDs are known",async()=>{

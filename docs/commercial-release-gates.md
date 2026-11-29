@@ -284,6 +284,43 @@ also confirmed cold-start MFA and license activation.
   process supervision was unavailable. The local proxy and existing
   gateway regression cover the disposable configurations.
 
+Gate 5 change SHA: `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`.
+[CI run 46232408445](https://github.com/mdelphia85/CloudForge/actions/runs/46232408445)
+passed all five jobs. The
+[container smoke job](https://github.com/mdelphia85/CloudForge/actions/runs/46232408445/job/141250913200)
+completed the deployment and response-header assertions.
+
+### Gate 6 — Multi-tenant isolation
+
+- **FAILED, then corrected.** The new two-tenant equipment-history regression
+  initially reported 7 passed and 1 failed. An equipment audit response
+  returned a synthetic event from a different organization when the event
+  referenced the same asset identifier. Equipment history now filters on
+  organization as well as asset ID. Migration
+  `022_tenant_audit_visibility.sql` adds FORCE RLS for audit reads, confines
+  them to the transaction's active organization, and permits event
+  insertion for authentication and control-plane workflows. Login failure
+  counters and their anonymous audit events still write atomically; the
+  counter query returns only the counter state.
+- **VERIFIED PASS (focused PostgreSQL integration).**
+  `npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts tests/integration/row-level-security.test.ts tests/integration/cross-organization-core.test.ts tests/integration/customer-suspension.test.ts tests/integration/organization-session.test.ts`
+  passed 22 tests after the application fix. It used two signed test
+  organizations and a real restricted PostgreSQL login. Twenty concurrent
+  alternating inventory reads and one aborted duplicate write retained the
+  correct organization context; unscoped inventory queries returned no
+  rows. The follow-up migration and auth regression passed 44 tests across
+  the commercial two-tenant, row-security, activation, MFA, and auth files.
+  The final scanner-enabled integration regression passed 183 tests with
+  zero failures or skips. It confirmed that an unscoped application login
+  could append an anonymous sign-in failure while unscoped audit reads
+  returned no rows. Lint, typecheck, and 52 unit tests completed.
+- **NOT EXECUTED.** The restricted role requires separate verification
+  against the actual production-equivalent pooler, complete tenant-scoped
+  background workloads, and all operational modules together. Authentication,
+  control-plane identity and gateway bootstrap tables deliberately support
+  authorized unscoped access. Review their table grants and all boundary
+  paths in the independent security assessment.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:

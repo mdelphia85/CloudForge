@@ -213,9 +213,9 @@ export async function getEquipment(assetId: string, user: AuthenticatedUser) {
       ),
       client.query(
         "SELECT e.action,e.details,e.occurred_at AS \"occurredAt\",u.display_name AS actor FROM audit_events e " +
-          "JOIN users u ON u.id=e.actor_user_id WHERE e.entity_type='engineering_asset' AND e.entity_id=$1 " +
+          "JOIN users u ON u.id=e.actor_user_id WHERE e.entity_type='engineering_asset' AND e.entity_id=$1 AND e.organization_id=$2 " +
           "ORDER BY e.occurred_at DESC LIMIT 50",
-        [assetId],
+        [assetId,user.organizationId],
       ),
     ]);
     return {

@@ -36,7 +36,7 @@ const expectedMigrations=[
   "018_explicit_memberships_and_invitations.sql",
   "019_inventory_auto_reorder.sql",
   "020_totp_mfa_recovery.sql",
-  "021_mfa_device_recovery.sql",
+  "021_mfa_device_recovery.sql","022_tenant_audit_visibility.sql",
 ];
 const pool=new pg.Pool({connectionString,max:1});
 const client=await pool.connect();
@@ -81,6 +81,8 @@ async function preflight() {
       ORDER BY c.relname`,
   );
   const scoped=rows.rows.filter(row=>!exclusions.has(row.table_name));
+  const audit=rows.rows.find(row=>row.table_name==="audit_events");
+  if(!audit?.rls || !audit.force)throw new Error("Missing FORCE RLS on audit_events.");
   if(scoped.length<35)throw new Error("The tenant-protected table count is unexpectedly small.");
   for(const row of scoped) {
     if(!row.rls || !row.force || !row.policy) {

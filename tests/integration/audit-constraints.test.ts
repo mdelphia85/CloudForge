@@ -183,6 +183,7 @@ describe("migrations", () => {
       "019_inventory_auto_reorder.sql",
       "020_totp_mfa_recovery.sql",
       "021_mfa_device_recovery.sql",
+      "022_tenant_audit_visibility.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
