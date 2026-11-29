@@ -15,6 +15,10 @@ async function request(path, status, body, cookie) {
     signal: AbortSignal.timeout(10_000),
   });
   assert.equal(response.status, status, path);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.equal(response.headers.get("x-powered-by"), null);
   return { data: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
 }
 

@@ -251,6 +251,39 @@ The unit and gateway job reported 52 and 6 passed, respectively.
   public-key replacement and license reissuance policy. Commercial
   approval requires an independently reviewed recovery drill.
 
+Gate 4 change SHA: `e758f4fdc4b0228723f64e770273aab1adb338fa`.
+[CI run 46231847523](https://github.com/mdelphia85/CloudForge/actions/runs/46231847523)
+passed all five jobs. The
+[PostgreSQL job](https://github.com/mdelphia85/CloudForge/actions/runs/46231847523/job/141249165293)
+reported 181 passed, including 10 MFA and 10 invitation tests. The
+[on-premises job](https://github.com/mdelphia85/CloudForge/actions/runs/46231847523/job/141249165518)
+also confirmed cold-start MFA and license activation.
+
+### Gate 5 — Commercial cloud staging
+
+- **VERIFIED PASS (disposable local staging).** Built the production
+  standalone server with `NEXT_TELEMETRY_DISABLED=1 npm run build -- --webpack`.
+  `NODE_EXTRA_CA_CERTS=/tmp/cloudforge-stage-tls.crt node /tmp/cloudforge-stage.mjs`
+  applied all 21 migrations to a fresh local database and verified two Node
+  24 server processes behind a round-robin TLS proxy. The TLS client trusted
+  the explicitly generated test certificate. Tested liveness, readiness,
+  anonymous denial, exact-origin enforcement, secure cookies, licensing
+  before and after activation, and clean ClamAV-scanned file persistence with
+  SHA-256 verification. All 32 TLS requests returned their expected statuses.
+  Twenty concurrent inventory reads succeeded across
+  both backends, with six database connections observed under a ceiling of
+  three per process. No paid infrastructure was used.
+- The app now sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`
+  and `Referrer-Policy: strict-origin-when-cross-origin` and suppresses
+  `X-Powered-By`. The container smoke client asserts these headers. The
+  local scanner-enabled full regression passed 181 integration, 52 unit and
+  6 gateway tests, with zero failures or skips. Lint and typecheck completed.
+- **BLOCKED — ENVIRONMENT OR TOOL RESTRICTION.** A managed cloud staging
+  environment using the intended load balancer, TLS certificate and HSTS
+  policy, managed database and pooler, storage policy, and background
+  process supervision was unavailable. The local proxy and existing
+  gateway regression cover the disposable configurations.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
