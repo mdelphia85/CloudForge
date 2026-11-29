@@ -547,7 +547,9 @@ administrator membership, the active license and inventory.
   the active signed license, inventory and exact engineering bytes both
   after the migration and against the selected pre-upgrade snapshot. The
   restricted database role sees inventory only in the correct organization
-  context on both database versions.
+  context on both database versions. The PostgreSQL 18 CI job passed the
+  same rehearsal and all 184 integration tests.
+  [Upgrade regression job](https://github.com/mdelphia85/CloudForge/actions/runs/46284478894/job/141413867293)
 - **BLOCKED — HUMAN ACCEPTANCE.** GitHub release and tag listings returned
   no previous supported release. The release owner must identify the exact
   supported SHA or image digest. The schema rehearsal uses the current
@@ -576,6 +578,12 @@ respectively, with matching SHA-256. These are disposable-lab observations.
 The [candidate CI history](https://github.com/mdelphia85/CloudForge/actions?query=branch%3Afeature%2Fcommercial-release-candidate)
 records the exact SHA for each production build, PostgreSQL regression,
 container smoke and Trivy scan. The overall release decision remains NO-GO.
+The earlier GitHub PR check used a synthetic merge commit. The candidate
+`57a66638edf6edff33840eb4ad854436166a975c` and synthetic merge commit
+`bee5eab9a0e13fb648b6fd2b09eee2577c487172` had the same source tree
+`4adbca735d9ab24cbee5a19e2f81d8b3a3d47951`. Each workflow job now checks
+out and verifies the PR head SHA directly.
+[CI run 46284478894](https://github.com/mdelphia85/CloudForge/actions/runs/46284478894)
 
 ## Mandatory human and environment acceptance
 
