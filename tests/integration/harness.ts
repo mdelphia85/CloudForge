@@ -25,10 +25,10 @@ export function testPool(): pg.Pool {
   return adminPool;
 }
 
-export function runMigrations(): { status: number | null; output: string } {
+export function runMigrations(directory = repoRoot): { status: number | null; output: string } {
   const url = vettedTestUrl();
-  const result = spawnSync(process.execPath, ["scripts/migrate.mjs"], {
-    cwd: repoRoot,
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../../scripts/migrate.mjs", import.meta.url))], {
+    cwd: directory,
     // NODE_ENV=test stops @next/env from loading .env.local in the child process.
     env: { ...process.env, DATABASE_URL: url, NODE_ENV: "test" },
     encoding: "utf8",

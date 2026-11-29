@@ -521,6 +521,62 @@ and recovery objectives for the intended environment.
   application, database and backup failures, and verify access to
   customer-isolated error reporting in the intended monitoring service.
 
+**VERIFIED PASS (CI recovery fixture).** On
+`58ecc0e447461cf030b0b5bf353c95bfb35a9bec`, the on-premises job verified
+encrypted archive checksum rejection and original engineering bytes,
+readiness and liveness through an actual database outage, and TOTP login
+against a restored database in a second application container. The restore
+to authenticated smoke completion took 3,522 ms. The newest tracked stock
+fixture was 23,546 ms old when its backup began. These measurements describe
+the synthetic fixture and local runner. The recovered system retained
+administrator membership, the active license and inventory.
+[CI run 46283512862](https://github.com/mdelphia85/CloudForge/actions/runs/46283512862)
+[Container job](https://github.com/mdelphia85/CloudForge/actions/runs/46283512862/job/141410807935)
+
+### Gate 12 — Upgrade and rollback
+
+- **VERIFIED PASS (candidate-schema rehearsal).** Ran
+  `TEST_DATABASE_URL=postgresql://cloudforge_test@127.0.0.1:55432/cloudforge_test npm run test:integration -- tests/integration/candidate-upgrade-rollback.test.ts`.
+  The focused test passed on the loopback disposable PostgreSQL server.
+  It initializes the candidate schema through migration 021, seeds an
+  enrolled administrator, signed license, inventory and a binary
+  engineering revision, and snapshots that database. When the trial
+  migration encounters a deliberate SQL error, it rolls back its DDL
+  and leaves no migration record. The real migration then applies FORCE
+  RLS to audit reads. The application verifies TOTP, membership,
+  the active signed license, inventory and exact engineering bytes both
+  after the migration and against the selected pre-upgrade snapshot. The
+  restricted database role sees inventory only in the correct organization
+  context on both database versions.
+- **BLOCKED — HUMAN ACCEPTANCE.** GitHub release and tag listings returned
+  no previous supported release. The release owner must identify the exact
+  supported SHA or image digest. The schema rehearsal uses the current
+  application against synthetic data. Installing and reverting the
+  previous supported application binary, and validating tenant isolation
+  across that specific release transition, remain open.
+
+### Final local regression
+
+`npm run lint`, `npm run typecheck`, `npm test`, and
+`XDG_CONFIG_HOME=/tmp/cloudforge-opc-config npm test --prefix gateway`
+completed. The scanner-enabled full integration command
+`XDG_CONFIG_HOME=/tmp/cloudforge-opc-config CLOUDFORGE_CI_REAL_SCANNER=true TEST_DATABASE_URL=postgresql://cloudforge_test@127.0.0.1:55432/cloudforge_test npm run test:integration`
+returned 184 passed. The 52 application unit and six gateway tests also
+passed. Across these suites, 242 ran with zero failures or skips. Both
+full npm audits and the last 74-rule Semgrep scan reported zero findings.
+The bounded workload was repeated with
+`NODE_EXTRA_CA_CERTS=/tmp/cloudforge-stage-tls.crt node /tmp/cloudforge-final-perf.mjs`
+against the same application runtime used by this candidate. All 3,028
+requests returned the expected status. The 64-concurrent read wave measured
+188.95 requests/s with p50 346.05 ms, p95 503.54 ms, and p99 555.99 ms.
+Peak sampled app RSS was 526.4 MiB and the highest per-wave average CPU use
+was 96.2% of one core. PostgreSQL observed 12,080 commits, one rollback and
+zero deadlocks. The 50 MiB upload and download took 2,381 ms and 1,591 ms,
+respectively, with matching SHA-256. These are disposable-lab observations.
+The [candidate CI history](https://github.com/mdelphia85/CloudForge/actions?query=branch%3Afeature%2Fcommercial-release-candidate)
+records the exact SHA for each production build, PostgreSQL regression,
+container smoke and Trivy scan. The overall release decision remains NO-GO.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
