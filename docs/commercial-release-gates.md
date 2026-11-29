@@ -468,6 +468,16 @@ and recovery objectives for the intended environment.
 - **BLOCKED — HUMAN ACCEPTANCE.** Independent penetration testing, formal
   review of key custody and supply-chain controls, and review of the
   customer's OT/IT boundary remain open.
+- **FAILED (initial image findings).** The verified Trivy run on
+  `1c0fa1de4088e6fe9b1abccdd24a02ca01553813` reported six high findings
+  in the app image's Node.js inventory. The PostgreSQL image reported
+  74 high and one critical Debian finding, plus 25 high and one critical
+  Go findings. ClamAV reported zero. The app runtime stage now copies only
+  the Node executable from the Node build image, keeping package managers
+  in build stages, and is subject to the same container scan and smoke tests.
+  PostgreSQL image findings remain open. The planned database image must
+  receive a targeted remediation and compatibility review.
+  [CI run 46281679604](https://github.com/mdelphia85/CloudForge/actions/runs/46281679604)
 
 ## Mandatory human and environment acceptance
 
