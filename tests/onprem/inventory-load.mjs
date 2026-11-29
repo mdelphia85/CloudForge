@@ -28,12 +28,12 @@ await Promise.all(Array.from({ length: concurrency }, async () => {
       const response = await fetch(endpoint + "/api/inventory", {
         headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000),
       });
-      assert.equal(response.status, 200);
+      assert.equal(response.status, 200, "Inventory response status: " + response.status);
       const { items } = await response.json();
-      assert.ok(items.some(item => item.sku === "RESTORE-BOLT"));
+      assert.ok(items.some(item => item.sku === "RESTORE-BOLT"), "Inventory response omitted the stock fixture");
       samples.push(performance.now() - began);
     } catch (error) {
-      errors.push(error.name);
+      errors.push(error instanceof Error ? error.message : String(error));
     }
   }
 }));
@@ -45,4 +45,4 @@ console.log(JSON.stringify({
   errors: errors.length, requestsPerSecond: samples.length / seconds,
   p50Ms: percentile(0.5), p95Ms: percentile(0.95), p99Ms: percentile(0.99),
 }));
-assert.deepEqual(errors, []);
+assert.equal(errors.length, 0, [...new Set(errors)].join("; "));

@@ -42,21 +42,6 @@ jobs:
     name: PostgreSQL integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
-        env:
-          # Throwaway database that exists only for this job; it holds no real data.
-          POSTGRES_USER: cloudforge_test
-          POSTGRES_PASSWORD: ci_only_not_a_secret
-          POSTGRES_DB: cloudforge_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U cloudforge_test -d cloudforge_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       # Never DATABASE_URL: the integration harness refuses to fall back to it.
       TEST_DATABASE_URL: postgresql://cloudforge_test:ci_only_not_a_secret@localhost:5432/cloudforge_test
@@ -72,6 +57,21 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm ci --prefix gateway
+      - name: Start the candidate PostgreSQL image
+        run: |
+          set -euo pipefail
+          docker build -f deploy/onprem/postgres.Dockerfile -t cloudforge-postgres:integration deploy/onprem
+          docker run -d --name cloudforge-ci-postgres -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=cloudforge_test -e POSTGRES_PASSWORD=ci_only_not_a_secret \
+            -e POSTGRES_DB=cloudforge_test cloudforge-postgres:integration
+          for attempt in $(seq 1 30); do
+            if docker exec cloudforge-ci-postgres pg_isready -h 127.0.0.1 -U cloudforge_test -d cloudforge_test; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs cloudforge-ci-postgres
+          exit 1
       - name: Start real ClamAV scanner with bundled signatures
         run: |
           set -euo pipefail
@@ -89,9 +89,9 @@ jobs:
       - run: npm run test:integration
         env:
           CLOUDFORGE_CI_REAL_SCANNER: "true"
-      - name: Remove test scanner
+      - name: Remove disposable database and scanner
         if: always()
-        run: docker rm -f cloudforge-ci-clamav || true
+        run: docker rm -fv cloudforge-ci-postgres cloudforge-ci-clamav || true
 
   build:
     name: Production build
@@ -196,6 +196,9 @@ jobs:
           INSERT INTO inventory_items(sku,name,category,unit,reorder_point,created_by)
             SELECT 'RESTORE-BOLT','Backed-up fastener','Mechanical','ea',20,id FROM users
             WHERE email='ci-owner@example.test';
+          INSERT INTO inventory_stock(organization_id,item_id,location,bin,on_hand,updated_by)
+            SELECT organization_id,id,'Warehouse','A01',0,created_by FROM inventory_items
+            WHERE sku='RESTORE-BOLT';
           INSERT INTO projects(code,name,customer,created_by)
             SELECT 'RESTORE-TEST','Recovery test project','CI Manufacturer',id FROM users
             WHERE email='ci-owner@example.test';

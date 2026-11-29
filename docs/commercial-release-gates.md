@@ -631,6 +631,32 @@ CloudForge version remains unconfirmed. The release owner must supply the
 supported release's exact Git SHA or application image digest, deployment
 configuration and matching migration history for a valid binary rehearsal.
 
+The first patched-image run completed four of five jobs. PostgreSQL
+bootstrap, restricted DB-role checks and the first restore passed. The
+concurrency probe failed all 256 assertions because the fixture inserted
+an inventory item without a stock row, and the API lists stock by location.
+The fixture now includes the stock row. The integration job also switched
+from the stock image to building the same patched recipe as the on-premises
+job, so the complete suite exercises the proposed database runtime.
+[First patched-image run](https://github.com/mdelphia85/CloudForge/actions/runs/46289189660)
+
+### Gate closure review
+
+| Gate | Technical evidence and state | Remaining evidence and owner |
+| --- | --- | --- |
+| 1. Offline licensing | Verified in automated isolation, including grace enforcement and offline renewal. | Customer IT and licensing owner must witness physically disconnected activation, renewal and key custody. |
+| 2. Antivirus | Verified actual ClamAV, real signatures, fail-closed behavior and offline update in CI. | Customer IT must validate its approved vendor archive corpus and signature transfer procedure. |
+| 3. Air-gapped installation | Verified simulated isolated installation using preloaded images and a disposable database. | Site IT must verify physical disconnection, installation media integrity and absence of outbound traffic. |
+| 4. Account and MFA recovery | Verified automated account and recovery controls. | Identity and security owners must approve identity verification and exercise lost or compromised signing and encryption keys. |
+| 5. Cloud staging | Partially verified with disposable production builds, reverse proxy and health checks. | Release owner must identify authorized staging with final TLS, load balancer, pooling, jobs and monitoring. |
+| 6. Tenant isolation | Verified automated two-tenant lifecycle, role and RLS protections. | Platform owner must verify the planned connection pool, load balancer and authentication configuration in shared staging. |
+| 7. Modules | Partially verified with API regression and browser navigation. | QA and product owners must finish the role-by-module browser matrix and sign off the shipped scope. |
+| 8. Integrated workflows | Verified automated purchasing, production, engineering, maintenance, field operations and telemetry workflows. | Pilot operators must validate real equipment, field activities and purchasing and maintenance procedures. |
+| 9. Performance | Measured on synthetic single-host and CI fixtures. | Release owner must approve workload, thresholds, environment and production-equivalent capacity tests. |
+| 10. Security | Automated dependency, code and image scans and defensive tests executed. Database profile selection remains open. | Security owner must approve a verified database image, obtain an independent review and validate key custody and OT segmentation. |
+| 11. Monitoring and recovery | Verified simulated outages, backup integrity and recovery of authenticated access and fixture data. | Operations owner must verify alert delivery and retention, approve RTO/RPO and conduct a separate-site drill with customer-held keys. |
+| 12. Upgrade and rollback | Verified schema-failure handling and snapshot recovery using the current binary. | Release owner must supply an earlier supported application SHA or digest and its deployment artifact for a binary rehearsal. |
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:
