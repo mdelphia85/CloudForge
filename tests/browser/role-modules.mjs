@@ -76,7 +76,7 @@ async function verifyBrand(page, width, variant) {
 }
 
 
-async function captureCompactBrand(page, surface, heading, control) {
+async function captureCompactBrand(page, surface, heading, control, mask = []) {
   const viewport = page.viewportSize();
   try {
     await page.getByRole("heading", { name: heading, exact: true }).waitFor();
@@ -86,12 +86,26 @@ async function captureCompactBrand(page, surface, heading, control) {
       await verifyFooter(page);
       const bounds = await control.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, surface);
-      await page.screenshot({ path: join(screenshots, `${surface}-${width}.png`), fullPage: true });
+      await page.screenshot({ path: join(screenshots, `${surface}-${width}.png`), fullPage: true, mask });
     }
     console.log(surface + " branding verified at all seven widths.");
   } finally {
     await page.setViewportSize(viewport);
   }
+}
+
+async function completeAuthenticatorSetup(page, surface, heading) {
+  await page.getByLabel("Confirm your password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
+  const uri = await page.getByRole("textbox", { name: "Authenticator setup URI", exact: true }).inputValue();
+  await page.getByLabel("Six-digit code from your authenticator", { exact: true }).fill(authenticatorCode(uri));
+  await page.getByRole("button", { name: "Verify and enable MFA", exact: true }).click();
+  const codes = page.getByRole("textbox", { name: "One-time recovery codes", exact: true });
+  const firstCode = (await codes.inputValue()).split("\n")[0];
+  assert.ok(firstCode);
+  if (screenshots) await captureCompactBrand(page, surface, heading,
+    page.getByRole("button", { name: "I saved my codes — sign in again", exact: true }), [codes]);
+  return firstCode;
 }
 
 try {
@@ -315,29 +329,28 @@ try {
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();
         if (screenshots) await captureCompactBrand(page, "mfa-enrollment", "Set up multi-factor authentication",
           page.getByRole("button", { name: "Start authenticator setup", exact: true }));
-        await page.getByLabel("Confirm your password", { exact: true }).fill(password);
-        await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
-        const uri = await page.getByRole("textbox", { name: "Authenticator setup URI", exact: true }).inputValue();
-        await page.getByLabel("Six-digit code from your authenticator", { exact: true }).fill(authenticatorCode(uri));
-        await page.getByRole("button", { name: "Verify and enable MFA", exact: true }).click();
-        const recovery = (await page.getByRole("textbox", { name: "One-time recovery codes", exact: true }).inputValue()).split("\n")[0];
-        assert.ok(recovery);
+        const recovery = await completeAuthenticatorSetup(page, "mfa-enrollment-completed",
+          "Set up multi-factor authentication");
         await page.getByRole("button", { name: "I saved my codes — sign in again", exact: true }).click();
         await page.getByLabel("Email", { exact: true }).fill("operator@browser.example.test");
         await page.getByLabel("Password", { exact: true }).fill(password);
         await page.getByPlaceholder("6-digit code or recovery code").fill(recovery);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).waitFor();
-        if (screenshots) {
-          await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).click();
-          await captureCompactBrand(page, "mfa-recovery", "Replace lost authenticator",
-            page.getByRole("button", { name: "Start authenticator setup", exact: true }));
-        }
+        await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).click();
+        if (screenshots) await captureCompactBrand(page, "mfa-recovery", "Replace lost authenticator",
+          page.getByRole("button", { name: "Start authenticator setup", exact: true }));
         const replay = await context.request.post(origin + "/api/auth/login", {
           headers: { Origin: origin },
           data: { email: "operator@browser.example.test", password, mfaCode: recovery },
         });
         assert.equal(replay.status(), 401);
+        const rotated = await completeAuthenticatorSetup(page, "mfa-recovery-completed",
+          "Replace lost authenticator");
+        assert.notEqual(rotated, recovery);
+        const stale = await context.request.get(origin + "/api/auth/status");
+        assert.equal(stale.status(), 200);
+        assert.equal((await stale.json()).user, null);
+        console.log("MFA replacement completed and the prior browser session was revoked.");
       }
       assert.deepEqual(errors, [], role + " browser exceptions");
       console.log("Browser module navigation and controls verified for " + role);

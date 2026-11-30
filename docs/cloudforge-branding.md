@@ -66,3 +66,8 @@ captures the confirmation state, and verifies the new viewer can sign in
 without the administrator controls. It also checks the platform licensing
 entry when signed out, including the backend 401 and accessible alert.
 Both surfaces have seven-width screenshot assertions.
+
+The extended MFA browser case completes authenticator replacement after
+recovery-code sign-in, verifies replay denial and prior-session revocation,
+and captures enrollment and replacement confirmation at all seven widths.
+The screenshot mask covers the recovery-code field before each snapshot.
