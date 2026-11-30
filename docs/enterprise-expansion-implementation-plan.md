@@ -32,3 +32,20 @@ branches, model dependencies, per-stage acceptance and estimates.
 | Pilot scope | Begin with a bounded manufacturing and industrial US pilot or choose a different jurisdiction and workflow. | Pilot scope changes permissions, integrations and legal review. | Customer-specific implementation |
 | Sensitive data | Approve distinct roles and retention for employee, applicant, medical, identity and compensation data before real pilot records are stored. | Unapproved disclosure and retention rules create privacy and employment risks. | Sensitive-data implementation |
 | Foundation implementation | Approve the exact base, phased first slice and acceptance criteria or request revisions. | Enterprise application work remains pending approval. | Implementation |
+
+## Increment and release gates by phase
+
+| Phase | Prerequisites and dependency order | Exit evidence |
+| --- | --- | --- |
+| Foundations | Approved authority model → policy schema and audit → typed job and idempotency contracts → import and export → retry and dead-letter recovery. Integrate with existing tenant transactions and admin surfaces. | Two-tenant policy and field tests pass. Rerunning a queued operation with the same key produces one persisted effect. Restore preserves policy and audit integrity. Offline setup remains viable. |
+| Corporate administration | Foundation policies → entity, department and location relationships → document metadata and approvals → asset association. Reuse engineering storage and scanning boundaries after access review. | Create, approve, change and archive records using delegated scopes. A denied user cannot download attachments. Migrate and restore the organization hierarchy. |
+| HR and workforce | Corporate scope → effective-dated employee records → leave, scheduling and time → payroll exchange and reconciliation → employee and manager views. | Changes appear in correct periods, concurrent approvals are consistent, unauthorized sensitive values are absent, and approved provider fixtures reconcile rejects and duplicates. Employment and payroll review precede pilot use. |
+| Recruitment and hiring | Approved applicant boundary → requisition and portals → interview stages → offers and reviewed assistance. Keep applicant documents isolated from employee records. | An applicant can complete an accessible journey. Status and transitions are auditable. A recruiter cannot publish an unapproved offer or receive protected employee fields. Validate candidate retention before pilot. |
+| Employee lifecycle | Approved offer and workforce identity → idempotent conversion → onboarding and provisioning → revocation and offboarding. Connect assets, training and operational scheduling through explicit contracts. | Retry conversion without duplicate employees. Handle provisioning failures, verified revocation, asset return and reconciliation without losing history. |
+| Reporting and assistive AI | Scoped data contracts → authorized report queries and exports → asynchronous jobs and schedules → traceable optional AI and spend controls. | Two-tenant reports reconcile to source records. A revoked user cannot download a queued export. Verify cited AI sources and human approval, and verify offline behavior for locally supported functions. |
+| Enterprise acceptance | Exact release artifact covering scoped phases → fixture, browser, accessibility, recovery and load regressions → authorized staging → pilot and independent review. | Migrations and recovery rehearsed, sustained measurements disclosed with environment limits, customer workflows accepted and commercial authorization written. |
+
+The current 74–133 engineer-week preliminary program estimate remains
+subject to full requirement reconciliation. Any stage involving provider
+connectors requires an authorized test environment and contract review
+before selecting integration milestones.

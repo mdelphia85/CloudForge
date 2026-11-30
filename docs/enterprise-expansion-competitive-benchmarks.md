@@ -22,3 +22,28 @@ Official vendor pages were reviewed for product positioning. The comparisons bel
 | Oracle Fusion Cloud HCM | Enterprise HCM | Compare employment lifecycle, controls, compensation and reporting in matched jurisdictions. [HCM](https://www.oracle.com/human-capital-management/) |
 
 Capture task completion, elapsed time, role-denial results, support escalation, availability assumptions, total quoted cost and deployment options for each matched scenario. Evaluate CloudForge’s modular licensing, customer-owned data, and cloud, on-premises and offline installation paths against documented requirements.
+
+## Matched evaluation evidence
+
+Use agreed synthetic scenarios, equivalent roles and the same completion
+criteria in each matched demonstration. The linked vendor pages support
+the feature-surface descriptions. Contractual limitations and customer
+experience claims remain unverified. Record any subsequent customer
+reports with the deployment model and corroborating evidence. For pricing,
+use dated, itemized quotations in the same region and currency.
+
+- Workflow and CRM comparisons require completing and auditing an approval
+  plus one deliberately denied action. Record elapsed task time, required
+  privileges and whether changes require redeployment.
+- ERP comparisons require purchase receipt, stock adjustment and reporting
+  to reconcile exactly to persisted quantities after retry. Record export
+  and recovery prerequisites.
+- Workforce and payroll comparisons require effective-dated changes,
+  reconciled provider acceptance and rejection counts, and zero protected
+  values disclosed to unauthorized roles.
+- Recruiting comparisons require completing an accessible candidate
+  journey, preserving change history and preventing publication of an
+  unapproved offer. Record manual steps and blocked actions.
+- Provisioning comparisons require one persisted employee per accepted
+  offer after retry and verified revocation across all authorized linked
+  systems. Record the time between revocation and enforcement.
