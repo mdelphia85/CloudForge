@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:https";
 import { setTimeout } from "node:timers/promises";
+import { promisify } from "node:util";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
-const [keyPath, certificatePath, failedInstance] = process.argv.slice(2);
-assert.match(failedInstance, /^[a-f0-9]{12,64}$/);
+const [keyPath, certificatePath, failedInstance, database] = process.argv.slice(2);
+for (const container of [failedInstance, database]) assert.match(container, /^[a-f0-9]{12,64}$/);
+const execute = promisify(execFile);
+const docker = (...args) => execute("docker", args);
+let databaseStopped = false;
 const origin = "https://localhost:3443";
 const ports = [3101, 3102];
 let targetIndex = 0;
@@ -79,10 +83,68 @@ try {
     return response.headers.get("x-fixture-upstream");
   }
   assert.deepEqual(new Set(await Promise.all(Array.from({ length: 24 }, read))), new Set(["3101", "3102"]));
+
+  async function post(path, data, expected) {
+    const response = await fetch(origin + path, {
+      method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify(data), signal: AbortSignal.timeout(12_000),
+    });
+    const body = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(body));
+    return { body, backend: response.headers.get("x-fixture-upstream") };
+  }
+
+  const asset = await post("/api/operations/assets", {
+    asset_tag: "PROXY-QA", name: "Proxy maintenance fixture", customer_site: "Synthetic plant",
+  }, 201);
+  const plan = await post("/api/operations/maintenance/plans", {
+    assetId: asset.body.id, name: "Proxy scheduled inspection", triggerType: "calendar",
+    intervalDays: 1, nextDueAt: new Date(Date.now() - 60_000).toISOString(),
+  }, 201);
+  const scheduler = () => post("/api/operations/maintenance/scheduler", {}, 200);
+  const runs = await Promise.all([scheduler(), scheduler()]);
+  assert.deepEqual(new Set(runs.map(result => result.backend)), new Set(["3101", "3102"]));
+  assert.equal(runs.reduce((total, result) => total + result.body.workOrdersGenerated, 0), 1);
+  assert.equal((await scheduler()).body.workOrdersGenerated, 0);
+  const orders = await fetch(origin + "/api/operations/maintenance/work-orders", { headers: { Cookie: cookie } });
+  assert.equal(orders.status, 200);
+  const { workOrders } = await orders.json();
+  assert.equal(workOrders.filter(row => row.planId === plan.body.id).length, 1);
+  console.log("Concurrent maintenance scheduler requests across two replicas generated exactly one work order.");
   const started = performance.now();
-  execFileSync("docker", ["stop", "--time", "8", failedInstance], { stdio: "ignore" });
+  await docker("stop", "--time", "8", failedInstance);
   assert.deepEqual(new Set(await Promise.all(Array.from({ length: 24 }, read))), new Set(["3101"]));
   console.log(JSON.stringify({ fixture: "TLS reverse proxy, shared session, read failover", requests: 48, errors: 0, stopAndFirstReadWaveMs: Math.round(performance.now() - started) }));
+  const activeReads = Promise.allSettled(Array.from({ length: 24 }, read));
+  databaseStopped = true;
+  await docker("stop", "--time", "8", database);
+  const [readyWhileDown, liveWhileDown] = await Promise.all([
+    fetch(origin + "/api/health/ready", { signal: AbortSignal.timeout(12_000) }),
+    fetch(origin + "/api/health", { signal: AbortSignal.timeout(12_000) }),
+  ]);
+  assert.equal(readyWhileDown.status, 503);
+  assert.equal(liveWhileDown.status, 200);
+  await Promise.all([readyWhileDown.arrayBuffer(), liveWhileDown.arrayBuffer()]);
+  const affectedReads = (await activeReads).filter(result => result.status === "rejected").length;
+  const unavailable = await Promise.allSettled(Array.from({ length: 4 }, read));
+  assert.ok(unavailable.every(result => result.status === "rejected"));
+  const recovering = performance.now();
+  await docker("start", database);
+  databaseStopped = false;
+  assert.deepEqual(await waitForBackends(1), new Set(["3101"]));
+  assert.deepEqual(new Set(await Promise.all(Array.from({ length: 24 }, read))), new Set(["3101"]));
+  const recoveryMs = Math.round(performance.now() - recovering);
+  await docker("start", failedInstance);
+  assert.deepEqual(await waitForBackends(2), new Set(["3101", "3102"]));
+  assert.equal((await scheduler()).body.workOrdersGenerated, 0);
+  console.log(JSON.stringify({
+    fixture: "PostgreSQL interruption during authenticated reads", inFlightRequests: 24, affectedReads,
+    recoveryMs, rejectedDuringOutage: unavailable.length, recoveredRequests: 24,
+  }));
 } finally {
-  proxy.close();
+  try {
+    if (databaseStopped) await docker("start", database);
+  } finally {
+    proxy.close();
+  }
 }

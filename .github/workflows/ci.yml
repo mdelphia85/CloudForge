@@ -360,7 +360,8 @@ jobs:
             -addext subjectAltName=DNS:localhost -keyout "$scratch/key.pem" -out "$scratch/cert.pem"
           first=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3101:3000 cloudforge)
           second=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3102:3000 cloudforge)
-          NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second"
+          database=$(docker compose ps -q postgres)
+          NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second" "$database"
 
       - name: Verify browser navigation and controls by role
         run: |

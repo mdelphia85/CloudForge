@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -25,7 +25,20 @@ const records = new Map([
   ["Purchasing", { text: "Browser test stock", values: { quantity: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
   ["Field service", { text: "Browser field service job", values: { title: "Browser field service job" }, selects: { project_id: projectLabel, asset_id: assetLabel } }],
 ]);
+function authenticatorCode(uri) {
+  const secret = new URL(uri).searchParams.get("secret");
+  assert.match(secret, /^[A-Z2-7]+$/);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret].map(character => alphabet.indexOf(character).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(byte => Number.parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const hash = createHmac("sha1", key).update(counter).digest();
+  return String((hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
 const browser = await chromium.launch();
+let viewerId;
 try {
   for (const role of roles) {
     const context = await browser.newContext({
@@ -53,6 +66,8 @@ try {
             data: { email: accountRole + "@browser.example.test", displayName: "Browser " + accountRole, role: accountRole, password },
           });
           assert.equal(response.status(), 201, "Create synthetic " + accountRole);
+          const { user } = await response.json();
+          if (accountRole === "viewer") viewerId = user.id;
         }
       }
       if (role === "operator") {
@@ -120,8 +135,25 @@ try {
           await page.getByRole("button", { name: "Upload Engineering File", exact: true }).click();
           await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
         }
+        if (role === "operator" && name === "Field service") {
+          const equipment = await context.request.get(origin + "/api/operations/assets");
+          assert.equal(equipment.status(), 200);
+          const { records: assets } = await equipment.json();
+          const asset = assets.find(row => row.asset_tag === "BROWSER-ASSET");
+          assert.ok(asset && viewerId);
+          const assigned = await context.request.post(origin + "/api/operations/service", {
+            headers: { Origin: origin },
+            data: { title: "Browser assigned field service job", asset_id: asset.id, assigned_to: viewerId },
+          });
+          assert.equal(assigned.status(), 201);
+        }
         if (role === "viewer") {
-          if (fixture) await page.getByRole("row").filter({ hasText: fixture.text }).waitFor();
+          if (name === "Field service") {
+            await page.getByRole("row").filter({ hasText: "Browser assigned field service job" }).waitFor();
+            assert.equal(await page.getByRole("row").filter({ hasText: "Browser field service job" }).count(), 0);
+          } else if (fixture) {
+            await page.getByRole("row").filter({ hasText: fixture.text }).waitFor();
+          }
           if (name === "Drawing & PLC/HMI Library") {
             await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
             assert.equal(await page.getByRole("button", { name: "Upload PLC Code", exact: true }).count(), 0);
@@ -132,6 +164,38 @@ try {
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
+      const createWork = page.getByRole("button", { name: "Create work order", exact: true });
+      assert.equal(await createWork.count(), role === "viewer" ? 0 : 1);
+      if (role === "operator") {
+        const form = page.locator("form").filter({ has: createWork });
+        await form.locator('select[name="assetId"]').selectOption({ label: assetLabel });
+        await form.getByLabel("Work order title", { exact: true }).fill("Browser corrective work");
+        await form.locator('select[name="workType"]').selectOption("corrective");
+        await form.locator('textarea[name="checklist"]').fill("Inspect isolated fixture");
+        await createWork.click();
+        await page.getByText("Browser corrective work", { exact: true }).waitFor();
+
+        await page.goto(origin);
+        await page.getByRole("button", { name: "Enable MFA", exact: true }).click();
+        await page.getByLabel("Confirm your password", { exact: true }).fill(password);
+        await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
+        const uri = await page.getByRole("textbox", { name: "Authenticator setup URI", exact: true }).inputValue();
+        await page.getByLabel("Six-digit code from your authenticator", { exact: true }).fill(authenticatorCode(uri));
+        await page.getByRole("button", { name: "Verify and enable MFA", exact: true }).click();
+        const recovery = (await page.getByRole("textbox", { name: "One-time recovery codes", exact: true }).inputValue()).split("\n")[0];
+        assert.ok(recovery);
+        await page.getByRole("button", { name: "I saved my codes — sign in again", exact: true }).click();
+        await page.getByLabel("Email", { exact: true }).fill("operator@browser.example.test");
+        await page.getByLabel("Password", { exact: true }).fill(password);
+        await page.getByPlaceholder("6-digit code or recovery code").fill(recovery);
+        await page.getByRole("button", { name: "Sign in", exact: true }).click();
+        await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).waitFor();
+        const replay = await context.request.post(origin + "/api/auth/login", {
+          headers: { Origin: origin },
+          data: { email: "operator@browser.example.test", password, mfaCode: recovery },
+        });
+        assert.equal(replay.status(), 401);
+      }
       assert.deepEqual(errors, [], role + " browser exceptions");
       console.log("Browser module navigation and controls verified for " + role);
     } finally {

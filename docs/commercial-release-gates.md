@@ -849,6 +849,15 @@ its internal ClamAV service by default. The release-candidate workflow
 exercises those settings directly.
 [Intermediate CI findings](https://github.com/mdelphia85/CloudForge/actions/runs/46350085111)
 
+Run 46350492823 completed the PostgreSQL integration job. The browser
+step failed while waiting for an unassigned field-service job to appear for
+the viewer. The application's read policy only returns assigned jobs to
+viewers. The revised test requires an assigned job to be visible and an
+unassigned one to be absent. Additional tests for operator MFA enrollment,
+one-use recovery, maintenance work order creation, scheduler deduplication,
+and concurrent read recovery during a database restart await CI execution.
+[Browser failure log](https://github.com/mdelphia85/CloudForge/actions/runs/46350492823/job/141622657460)
+
 The first-release rehearsal selects development commit
 `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`. Repository tags and release
 listings supplied no supported commercial release. The development test
