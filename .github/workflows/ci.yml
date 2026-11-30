@@ -408,6 +408,8 @@ jobs:
           NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second" "$database"
 
       - name: Seed signed browser invitation license
+        env:
+          APP_ORIGIN: http://localhost:3000
         run: |
           set -euo pipefail
           node --input-type=module <<'JS'
