@@ -59,8 +59,9 @@ and restore process before bringing real engineering records onto the system.
 ## Build and test on a connected staging machine
 
 ```sh
-APP_ORIGIN=http://localhost:3000 docker compose build
-APP_ORIGIN=http://localhost:3000 docker compose up -d --no-build
+export APP_ORIGIN=http://localhost:3000
+docker compose build
+docker compose up -d --no-build
 docker compose ps
 ```
 
@@ -207,7 +208,8 @@ sha256sum cloudforge-images.tar > cloudforge-images.tar.sha256
 Transfer the archive and trusted checksum record on approved media. Verify
 the checksum before loading, then compare the imported image IDs to the
 release bill of materials. Set the scanner signature age limit to the
-site's approved policy.
+site's approved policy and export `CLOUDFORGE_CLAMAV_MAX_SIGNATURE_AGE_DAYS`
+before starting Compose.
 
 ```sh
 sha256sum -c cloudforge-images.tar.sha256

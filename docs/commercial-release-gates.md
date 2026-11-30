@@ -755,14 +755,54 @@ inventory sidebar is now rendered as a two-column mobile navigation grid.
 | Licensing, invitations, and MFA enrollment | Separate automated API and offline coverage | Separate automated API and offline coverage | Separate automated API and offline coverage | Dedicated browser tests remain open. |
 | Standalone SOP builder and predictive production AI | Outside implemented scope | Outside implemented scope | Outside implemented scope | SOP documents and maintenance checklists are represented in shipped modules. |
 
-The first-release rehearsal uses the exact earlier development commit
-`fbee83529accbdaf193eb28054bd083417ae7545`. Repository tags and release
+CI run 46348868031 on
+`0f43541df783d5107d8b2282f8716a4b31cfd704` passed all five jobs and all
+242 unit, integration, and gateway tests. Playwright passed administrator,
+operator, and mobile viewer cases. Config rendering confirmed that a
+legacy PostgreSQL image environment variable does not change the selected
+image and the air-gap configuration publishes no application port.
+
+Trivy found no vulnerabilities in the application
+(`sha256:c4c61501249fee271391518e9bbf5e927232b9035fb1e4e71f155ab4d98f2849`),
+PostgreSQL
+(`sha256:892118d9df6d42d3d751678a27a4191dbfd8d89259e683cd66f19caa4ce7b9a5`),
+or ClamAV
+(`sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56`).
+Independent security review remains required. Local dependency audits and
+Semgrep reported zero findings. Five redacted secret-scan alerts were
+reviewed and matched migration names or a synthetic fixture value.
+
+The short mixed inventory test used hosted CI, one tenant and one
+authenticated session shared by virtual clients. It sent 12,865 requests
+in six four-second waves at concurrency 1, 10, 25, 50, 100, and 200.
+There were zero unexpected failures and 647 expected duplicate
+rejections. Exactly 647 receipts committed, with stock moving from 0 to
+647. At concurrency 200 it measured 606.65 requests/s, p50 320.02 ms,
+p95 385.63 ms and p99 501.95 ms. These were engineering smoke measurements.
+The acceptance checks require no unexpected failures and exact stock
+reconciliation. Sustained multi-tenant runs, broader mixed workloads,
+capacity thresholds, and an approved commercial SLA remain open.
+
+The isolated TLS fixture passed 48 authenticated reads across two
+application instances and after stopping one instance. Measured stop and
+first read wave took 229 ms. The disposable air-gap restore to authenticated
+access took 3,687 ms, with the newest tracked fixture 19,032 ms old at
+backup start. Backup corruption rejection, scanner outage, and database
+outage readiness were verified. Production alert delivery and retries,
+backup scheduling and retention, and a separate-site recovery with
+customer-held keys remain open.
+[Acceptance CI run](https://github.com/mdelphia85/CloudForge/actions/runs/46348868031)
+[Container, browser and staging logs](https://github.com/mdelphia85/CloudForge/actions/runs/46348868031/job/141617508985)
+
+The first-release rehearsal selects development commit
+`6f5ff949139a45f853d13beffdd4e8c4091c8ad3`. Repository tags and release
 listings supplied no supported commercial release. The development test
 starts the earlier binary, creates synthetic data, snapshots its database,
 runs candidate migrations and starts the candidate binary, then launches
 the earlier binary against a separately restored pre-upgrade snapshot.
-This development baseline shares the candidate migration list. The separate
-pre-022 rehearsal covers a schema transition and failed migration handling.
+The earlier development image has 21 migrations. The candidate applies
+migration 022 and verifies forced audit RLS. A separate integration rehearsal
+exercises failed migration handling.
 The release owner must confirm first-release status or identify the exact
 previous supported artifact, configuration and migration history.
 

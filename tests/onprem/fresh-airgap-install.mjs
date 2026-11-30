@@ -83,7 +83,8 @@ try {
   await health(200);
   assert.match(exec("clamav", ["clamdscan", "--version"]).toString(), /ClamAV \S+\/\d+\//);
   const migrationCount = readdirSync("migrations").filter(file => file.endsWith(".sql")).length;
-  assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;")), migrationCount);
+  const baselineMigrationCount = baselineImage ? 21 : migrationCount;
+  assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;")), baselineMigrationCount);
   assert.equal(sql("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname='cloudforge_app';"), "f|f");
   assert.equal(sql("SELECT count(*) FROM users;"), "0");
   console.log("Fresh air-gap project applied all migrations with an internal-only network and a ready scanner.");
@@ -132,6 +133,8 @@ try {
     compose(["run", "--rm", "--no-deps", "--pull", "never", "cloudforge-migrate"]);
     compose(["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "cloudforge"]);
     await health(200);
+    assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;")), migrationCount);
+    assert.equal(sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='audit_events'::regclass;"), "t");
     app("restore", { secret, organizationId, revisionId });
     const candidate = compose(["ps", "-q", "cloudforge"]).toString().trim();
     assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", candidate]).toString().trim(), "cloudforge-onprem:local");
@@ -141,6 +144,7 @@ try {
   const restored = "cloudforge_offline_restore_test";
   db(["createdb", "-U", "cloudforge_admin", restored]);
   db(["pg_restore", "-U", "cloudforge_admin", "--exit-on-error", "-d", restored], backup);
+  assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;", restored)), baselineMigrationCount);
   assert.equal(sql("SELECT sku FROM inventory_items;", restored), "AIRGAP-BOOT");
   assert.equal(sql("SELECT count(*) FROM organization_licenses;", restored), "1");
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), "1");

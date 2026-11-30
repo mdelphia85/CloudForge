@@ -268,8 +268,24 @@ jobs:
           ')
           test "$original" = "$restored"
           echo "Disposable PostgreSQL restore validated: inventory, binary engineering revision and schema versions."
-      - name: Measure concurrent reads on the selected PostgreSQL image
-        run: node tests/onprem/inventory-load.mjs
+      - name: Measure mixed inventory concurrency and resource use
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          app=$(docker compose ps -q cloudforge)
+          database=$(docker compose ps -q postgres)
+          node tests/onprem/inventory-load.mjs &
+          load_pid=$!
+          while kill -0 "$load_pid" 2>/dev/null; do
+            docker stats --no-stream --format '{{json .}}' "$app" "$database"
+            docker compose exec -T postgres sh -ec '
+              export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+              psql -U cloudforge_admin -d cloudforge -Atc "SELECT json_build_object(\$\$appPoolConnections\$\$, count(*), \$\$active\$\$, count(*) FILTER (WHERE state = \$\$active\$\$)) FROM pg_stat_activity WHERE usename = \$\$cloudforge_app\$\$;"
+            '
+            sleep 2
+          done
+          wait "$load_pid"
       - name: Verify PostgreSQL distribution transfer using logical backups
         env:
           APP_ORIGIN: http://localhost:3000
@@ -357,7 +373,7 @@ jobs:
       - name: Build traceable development rollback binary
         run: |
           set -euo pipefail
-          baseline=fbee83529accbdaf193eb28054bd083417ae7545
+          baseline=6f5ff949139a45f853d13beffdd4e8c4091c8ad3
           git fetch --no-tags --depth=1 origin "$baseline"
           source_dir=$(mktemp -d)
           trap 'rm -rf "$source_dir"' EXIT
@@ -484,6 +500,12 @@ jobs:
             "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
               --scanners vuln --no-progress --format json --output "$scan_dir/report.json" "$image"
             "$scan_dir/trivy" convert --format table "$scan_dir/report.json"
+            jq -ec --arg image "$image" '
+              select(.Metadata.OS.Family != null and .Metadata.OS.Family != "unknown") |
+              {image: $image, os: .Metadata.OS,
+               findings: ([.Results[]?.Vulnerabilities[]?] | group_by(.Severity) |
+                 map({key: .[0].Severity, value: length}) | from_entries)}
+            ' "$scan_dir/report.json"
             jq -c '.Results[]? | .Target as $target | .Vulnerabilities[]? |
               select(.Severity == "CRITICAL" or .Severity == "HIGH") |
               {target: $target, id: .VulnerabilityID, severity: .Severity, package: .PkgName,
