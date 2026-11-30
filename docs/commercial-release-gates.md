@@ -1205,3 +1205,44 @@ include independent backup media, database collation and local access.
 Air-gapped rehearsals also need physically transferred, verified images,
 signature bundles and keys, with manual custody and transport times
 included in site-specific RTO and RPO. These are proposed objectives.
+
+### HTTP tenant context correction
+
+The dedicated PostgreSQL 19 fixture exercised two independently licensed
+tenants through a local Next.js HTTP listener and a restricted PostgreSQL
+role. Before the fix, candidate
+`f9cdc6a4b57e0731b366f795101f37b5566b0d02` returned empty scoped stock and report
+reads despite successful fixture writes. In the first wave, 187 of 204
+requests failed fixture assertions. Route bundles could instantiate their
+own request-local store while the database pool proxy was process-global.
+
+Candidate `b2b49d2ef71c9a692b8cb853500d15147c6de22a` uses one process-wide
+AsyncLocalStorage instance. Its request data remains isolated by the
+existing per-request run scope. A unit test reloads the route module
+independently and verifies the route and pool-facing accessor observe the
+same request state, then confirms the state is absent outside the request.
+Lint, type checking and all 54 unit tests passed locally. The temporary
+HTTP fixture used the existing two-tenant integration setup and substituted
+HTTP transport for the concurrent inventory and report workload.
+
+Across 1, 10, 25, 50, 100 and 200 clients, the corrected local HTTP fixture
+completed 13,460 measured requests with zero failed assertions. The 50-client
+wave ran 120 seconds and completed 11,807 requests at 98.24 requests/s
+with 447 ms p50, 772 ms p95 and 1,934 ms p99. The independent balances
+reconciled to 705 and 689 accepted receipts and duplicate replays were
+rejected. The final assertion compared per-tenant report results and stock
+values. Other waves covered four seconds each. This is a local development
+fixture with limited disk headroom. Server CPU, database utilization,
+background workloads, the 30-minute HTTP scenario and a two-to-four-hour
+soak remain open. [Candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/46432412501)
+
+### Deployment source and rollback inventory
+
+Read-only Railway service and deployment metadata confirmed CloudForge.live
+uses the CloudForge service, repository `mdelphia85/CloudForge`, branch
+`main`. The successful deployed main commit is
+`499440f14b4e58c0a72c43248ba580a630cce5f1`. GitHub lists zero releases.
+The deployed commit identifies a possible rollback source for an isolated
+rehearsal after the owner provides or approves the corresponding release
+artifact and configuration. Its formal commercial support status remains
+unconfirmed. The project's only accessible environment is production.
