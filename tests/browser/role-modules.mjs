@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { mkdir, readFile } from "node:fs/promises";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -52,7 +53,46 @@ async function signIn(page, email, accountPassword) {
 
 const browser = await chromium.launch();
 let viewerId;
+const screenshots = process.env.CLOUDFORGE_BRANDING_SCREENSHOTS;
+const widths = [320, 375, 390, 768, 1024, 1440, 1920];
+
+async function verifyBrand(page, width, variant) {
+  const logo = page.locator(`img[src="/branding/${variant}.webp"]`).first();
+  await logo.waitFor();
+  const dimensions = await logo.evaluate(async image => {
+    await image.decode();
+    const { x, width, height } = image.getBoundingClientRect();
+    return { x, width, height, ratio: image.naturalWidth / image.naturalHeight };
+  });
+  assert.ok(dimensions.x >= 0 && dimensions.x + dimensions.width <= width + 1);
+  assert.ok(Math.abs(dimensions.width / dimensions.height - dimensions.ratio) < 0.05);
+  assert.match(await logo.getAttribute("alt"), /CloudForge/);
+}
+
 try {
+  if (screenshots) {
+    await mkdir(screenshots, { recursive: true });
+    const page = await browser.newPage();
+    try {
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(origin);
+        await page.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
+        await verifyBrand(page, width, "cloudforge");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await page.screenshot({ path: join(screenshots, `login-${width}.png`), fullPage: true });
+      }
+      assert.match(await page.title(), /CloudForge/);
+      for (const path of ["/favicon.ico", "/branding/cloudforge-icon.png", "/branding/cloudforge-social.jpg"]) {
+        const response = await page.request.get(origin + path);
+        assert.equal(response.status(), 200, path);
+        assert.match(response.headers()["content-type"], /^image\//);
+      }
+      console.log("Official artwork verified at all seven login viewport widths.");
+    } finally {
+      await page.close();
+    }
+  }
   for (const role of roles) {
     const context = await browser.newContext({
       viewport: role === "viewer" ? { width: 390, height: 844 } : { width: 1280, height: 900 },
@@ -63,6 +103,16 @@ try {
       page.on("pageerror", error => errors.push(error.message));
       const nav = await signIn(page, role === "admin" ? adminEmail : role + "@browser.example.test",
         role === "admin" ? adminPassword : password);
+      if (screenshots && role === "admin") {
+        for (const width of widths) {
+          await page.setViewportSize({ width, height: 1000 });
+          await nav.getByRole("link", { name: "Operations", exact: true }).waitFor();
+          await verifyBrand(page, width, "cloudforge-wordmark");
+          await page.screenshot({ path: join(screenshots, `dashboard-${width}.png`), fullPage: true });
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+        console.log("Dashboard logo and operations navigation verified at all seven widths.");
+      }
       const add = page.getByRole("button", { name: "Add item", exact: true });
       assert.equal(await add.count(), role === "viewer" ? 0 : 1);
       assert.equal(await page.getByRole("button", { name: "Add user", exact: true }).count(), role === "admin" ? 1 : 0);

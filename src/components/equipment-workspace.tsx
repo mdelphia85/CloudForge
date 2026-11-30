@@ -1,5 +1,6 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
@@ -341,6 +342,7 @@ export default function EquipmentWorkspace() {
   if (loading) return <main className="grid min-h-screen place-items-center bg-slate-100 text-slate-600">Connecting to equipment operations…</main>;
   if (!user) return <main className="grid min-h-screen place-items-center bg-slate-100 p-5">
     <section className="max-w-md rounded-xl border bg-white p-8 text-center shadow-sm">
+      <CloudForgeBrand />
       <h1 className="text-xl font-bold">Sign in required</h1>
       <p className="my-4 text-sm text-slate-600">Sign in to view equipment, maintenance, and telemetry records.</p>
       <Link href="/" className="text-teal-700 underline">Go to sign in</Link>
@@ -352,6 +354,7 @@ export default function EquipmentWorkspace() {
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">CloudForge · Equipment operations</p>
+          <CloudForgeBrand />
           <h1 className="mt-1 text-2xl font-bold">Equipment, maintenance & monitoring</h1>
           <p className="mt-1 text-xs text-slate-300">Read-only equipment monitoring · simulator and customer gateway sources</p>
         </div>

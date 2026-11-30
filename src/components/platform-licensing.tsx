@@ -1,5 +1,6 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -142,6 +143,7 @@ export default function PlatformLicensing() {
   return <main className="min-h-screen bg-slate-100 p-6 text-slate-800">
     <div className="mx-auto max-w-3xl space-y-4 rounded-xl border bg-white p-6">
       <Link href="/" className="text-sm text-teal-700 underline">Back to CloudForge</Link>
+      <CloudForgeBrand />
       <h1 className="text-2xl font-bold">Platform license administration</h1>
       <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm">
         Commercial activation remains gated until all tenant isolation, access-control, billing, and recovery requirements pass verification. Do not onboard paying customers yet.

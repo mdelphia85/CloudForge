@@ -2,17 +2,19 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Cloud Forge | Inventory",
-  description: "Inventory control for the work ahead.",
+  title: "CloudForge | Built to Connect. Engineered to Perform.",
+  description: "CloudForge connects inventory, engineering, production, maintenance, and field service. Developed by Delphia Designs.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"),
   alternates: {
     canonical: "/",
   },
+  icons: { apple: "/branding/cloudforge-icon.png" },
   openGraph: {
-    title: "Cloud Forge | Industrial Operations",
+    title: "CloudForge | Built to Connect. Engineered to Perform.",
     description: "Inventory, engineering, production, and field service operations.",
     url: "/",
-    siteName: "Cloud Forge",
+    siteName: "CloudForge",
+    images: [{ url: "/branding/cloudforge-social.jpg", width: 1200, height: 630, alt: "CloudForge" }],
     type: "website",
   },
 };
@@ -20,7 +22,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">{children}<footer className="cloudforge-footer">Developed by Delphia Designs.</footer></body>
     </html>
   );
 }

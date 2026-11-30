@@ -1,5 +1,6 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import OrganizationSwitcher from "@/components/organization-switcher";
@@ -98,7 +99,8 @@ export default function OrganizationMembersPage() {
     <div className="max-w-5xl mx-auto space-y-5">
       <header className="rounded-xl bg-white border p-5 flex flex-wrap gap-4 justify-between items-center">
         <div><Link href="/" className="text-teal-800 text-xs font-semibold underline">Back to CloudForge</Link>
-          <h1 className="text-2xl font-bold mt-1">Organization Members</h1>
+          <CloudForgeBrand />
+      <h1 className="text-2xl font-bold mt-1">Organization Members</h1>
           <p className="text-sm text-slate-600">Manage members and secure invitations for your active organization.</p>
         </div><OrganizationSwitcher/>
       </header>

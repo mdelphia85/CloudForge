@@ -1,5 +1,6 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -49,6 +50,7 @@ export default function AcceptOrganizationInvitation() {
 
   return <main className="min-h-screen bg-slate-100 px-4 py-14 text-slate-900">
     <div className="mx-auto max-w-lg rounded-xl border bg-white p-7 space-y-5 shadow-sm">
+      <CloudForgeBrand />
       <h1 className="text-2xl font-bold">Join a CloudForge Organization</h1>
       {submitted ? <div role="status" className="space-y-3 text-sm">
         <p className="rounded-md border border-emerald-300 bg-emerald-50 p-3">

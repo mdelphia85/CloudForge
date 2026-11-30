@@ -1,11 +1,13 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
+
 import Link from "next/link";
 import EngineeringUploadPanel from "@/components/engineering-upload-panel";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
-import { Boxes, LayoutDashboard, FolderKanban, Wrench, Factory, Package,
+import { LayoutDashboard, FolderKanban, Wrench, Factory, Package,
   ClipboardList, Truck, FileCode2, RefreshCcw, Plus, CheckCircle2, ChevronRight,
   ArrowLeft, AlertCircle, Download, UploadCloud, LogOut, ShieldCheck } from "lucide-react";
 
@@ -245,8 +247,7 @@ export default function OperationsWorkspace(){
 
   return <div className="min-h-screen bg-[#f4f6f5] text-slate-800 lg:flex">
     <aside className="bg-[#16272b] text-slate-200 lg:w-64 shrink-0 p-5 flex flex-col gap-3">
-      <div className="flex items-center gap-3 mb-6"><div className="p-2 bg-teal-200 text-teal-900 rounded-lg"><Boxes size={22}/></div>
-        <div><strong className="block tracking-tight text-lg">CloudForge</strong><span className="text-[11px] text-slate-400">Industrial Operations</span></div></div>
+      <div className="mb-6"><CloudForgeBrand /></div>
       <Link href="/" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Package size={17}/> Inventory (Phase 1)</Link>
       <Link href="/operations/phase3" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Factory size={17}/> Phase 3 workflows</Link>
       <Link href="/operations/equipment" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Wrench size={17}/> Phase 4 equipment</Link>
