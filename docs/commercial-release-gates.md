@@ -1317,3 +1317,32 @@ A targeted Semgrep pass on the inventory change and its regression test
 ran 210 rules with zero findings. A Gitleaks scan of the candidate's
 optimization commit range reported zero leaks. These checks do not close
 independent security or OT/IT review.
+
+### Sustained production-mode HTTP and tenant revocation
+
+Candidate `d3431a66ea8ebe9b2cfc203fb104cd2082588960` passed an isolated
+30-minute HTTP run on the standalone Webpack production build. After a
+15-second warm-up, 50 concurrent clients completed 445,407 measured
+requests at 247.36 requests/s. P50 was 188.85 ms, p95 was 292.69 ms and p99
+was 404.70 ms. Unexpected errors and response assertion failures were zero.
+The fixture exercised inventory reads, receipts and operations overview
+against two synthetic licensed tenants. Final tenant balances reconciled
+to 18,567 and 18,574 receipts, with two duplicate replays rejected.
+Three separate unauthenticated HTTP probes each received 401.
+
+Sixty process and database samples recorded peak standalone RSS of
+377.8 MiB, about 0.67 CPU cores used by the standalone process over the
+sampled interval, 10 restricted-role connections, up to three active
+connections and up to one lock waiter. Minimum workspace free space was
+332.4 MiB. No production endpoint received load. The fixture did not
+exercise a full cross-module workload, a two-to-four-hour soak, or a
+production-equivalent topology. The raw logs, comparison, query profiles
+and fixture source are retained in the shared production verification
+evidence directory.
+
+A separate production standalone HTTP test on the same candidate signed
+in a synthetic member of two tenants, switched into the authorized
+tenant and verified its scoped inventory. An authorized membership
+removal caused the previous session's inventory and organization switch
+requests to receive 401. Fresh login recovered access to the remaining
+tenant, and a switch back to the revoked tenant received 403.
