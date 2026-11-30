@@ -45,6 +45,11 @@ def validate(matrix, register):
             errors.append("Duplicate column names.")
         rows = list(reader)
 
+    with (DOCS / "enterprise-foundation-source-extract.csv").open(newline="") as stream:
+        original = {row["ID"]: row["Original wording"] for row in csv.DictReader(stream)}
+    reviewed = 0
+    reconciled = 0
+    partial = 0
     ids = Counter(row.get("ID") for row in rows)
     counts = Counter(row.get("Classification") for row in rows)
     tests = {path.name for path in (ROOT / "tests").rglob("*") if path.is_file()}
@@ -72,6 +77,22 @@ def validate(matrix, register):
             errors.append(f"{name}: invalid implementation stage")
         if (row.get("Acceptance criteria") or "").strip() in {"", "—", "NOT APPLICABLE", "NOT YET VERIFIED"}:
             errors.append(f"{name}: missing acceptance criteria")
+        source_matches = name in original and row.get("Requirement") == original[name]
+        reconciled += source_matches
+        review = row.get("Traceability review") or ""
+        if review == "Fully enriched":
+            evidence_fields = ("Existing source files", "Models", "Endpoints", "Routes",
+                               "Automated tests", "Acceptance criteria", "Estimated effort",
+                               "Evidence / assessment boundary", "Proposed verification method")
+            evidence = [row.get(field) or "" for field in evidence_fields]
+            if (not source_matches or not all(len(item.strip()) > 10 and
+                    not item.startswith("NOT YET VERIFIED") for item in evidence) or
+                    "Exercise this requirement end to end" in evidence[5]):
+                errors.append(f"{name}: fully enriched row has missing substantive evidence")
+            else:
+                reviewed += 1
+        elif review.startswith("Targeted"):
+            partial += 1
         dependency = row.get("Dependencies") or ""
         references = set(ID.findall(dependency))
         if references - expected:
@@ -89,8 +110,7 @@ def validate(matrix, register):
 
     if sum(counts[value] for value in CLASSIFICATIONS) != len(expected_ids):
         errors.append("Approved classification totals do not reconcile with the register.")
-    reviewed = sum(row.get("Traceability review") == "Fully enriched" for row in rows)
-    return errors, counts, len(rows), reviewed
+    return errors, counts, len(rows), reviewed, reconciled, partial
 
 
 def main():
@@ -98,11 +118,13 @@ def main():
     parser.add_argument("--matrix", type=Path, default=DOCS / "enterprise-expansion-requirements-matrix.csv")
     parser.add_argument("--register", type=Path, default=DOCS / "enterprise-expansion-requirement-ids.txt")
     args = parser.parse_args()
-    errors, counts, length, reviewed = validate(args.matrix, args.register)
+    errors, counts, length, reviewed, reconciled, partial = validate(args.matrix, args.register)
     for error in errors:
         print(error)
     print(f"{length} rows, {len(errors)} structural errors")
-    print(f"{reviewed} fully enriched, {length - reviewed} incomplete")
+    print(f"{reconciled} source-reconciled, {reviewed} fully enriched, {partial} partially enriched")
+    print(f"{length - reviewed} incomplete, 0 authorized for implementation")
+    print(f"{reviewed} enriched rows await foundation approval; {counts['BLOCKED']} classified BLOCKED")
     for value in CLASSIFICATIONS:
         print(f"{value}: {counts[value]}")
     return bool(errors)

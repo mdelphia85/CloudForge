@@ -49,3 +49,33 @@ The current 74–133 engineer-week preliminary program estimate remains
 subject to full requirement reconciliation. Any stage involving provider
 connectors requires an authorized test environment and contract review
 before selecting integration milestones.
+
+### Approval baseline and recovery proposals
+
+Approve the exact candidate `d3431a66ea8ebe9b2cfc203fb104cd2082588960`
+for `feature/cloudforge-enterprise-foundation-phase-1` only once its
+required CI is green. Approve the four increments in the design together
+with delegated authority, sensitive-data rules and scoped rollback checks.
+The 13 enriched requirements are enumerated in the matrix guide. Remaining
+dependency reconciliation is an implementation planning gate.
+
+Recommend first formal commercial release treatment. Retain Railway's
+active main commit `499440f14b4e58c0a72c43248ba580a630cce5f1` as evidence
+of current production source. The matching deployment image digest and
+backup/migration compatibility require confirmation before rollback use.
+
+Propose connected RPO 15 minutes and RTO 60 minutes, with recoverable
+write capture or backups at least every 15 minutes and nightly encrypted
+full backups retained 30 days subject to policy. Propose on-premises RPO
+one hour and RTO four hours where local backup storage exists. Propose
+air-gapped RPO one operational shift and RTO one business day, including
+media movement and dual custody. Test these before accepting. Designate
+a site operations lead and security contact for alerts, and two authorized
+customer custodians for offline recovery keys.
+
+Authorize a disposable app and PostgreSQL topology matching intended
+versions, TLS termination, audited network access, approved connection
+limits, isolated scanner and backup storage. Validate synthetic load
+and restore to a separate destination. Select actual PLC/HMI equipment
+and verified offline transfer media for physical acceptance. Obtain a
+quote after selecting topology. No resources were provisioned.

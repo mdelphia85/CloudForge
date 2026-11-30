@@ -1,0 +1,14 @@
+ID,Original wording
+CF-1.10-05,Role-based access control.
+CF-1.10-06,Field-level permissions.
+CF-1.10-10,Tenant isolation.
+CF-1.10-11,Security audit logging.
+CF-1.10-12,Session management.
+CF-7-01,Tenant isolation testing.
+CF-7-04,Separation of employee and applicant permissions.
+CF-7-05,Field-level security.
+CF-7-08,Restricted medical information access.
+CF-7-09,Restricted compensation information access.
+CF-7-14,Data access audit logs.
+CF-7-15,Data modification audit logs.
+CF-7-22,Backup and recovery verification.

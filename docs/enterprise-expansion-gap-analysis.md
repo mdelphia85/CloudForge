@@ -62,8 +62,7 @@ remain open. The testing plan applies to every approved slice.
 ## Traceability verification boundary
 
 The preliminary ID register and validation script reconcile 585 rows and
-all seven classification values. Zero rows currently satisfy the full
-enrichment definition described in the matrix guide. Five rows received
-targeted acceptance and architecture review. Finish source-description
+all seven classification values. Thirteen rows now satisfy the enrichment definition. The
+remaining 572 rows retain preliminary traceability. Finish source-description
 reconciliation and per-row mappings before treating the preliminary
 74–133 engineer-week range as an implementation commitment.

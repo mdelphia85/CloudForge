@@ -1,8 +1,9 @@
 # Phase 1 first slice — authorization and audit
 
-Approval pending. Proposed branch `feature/enterprise-authorization-audit`
-from an owner-approved candidate SHA. Audited
-`f9cdc6a4b57e0731b366f795101f37b5566b0d02`. Proposed pilot is US industrial
+Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
+from an owner-approved candidate SHA. Proposed implementation base is
+`d3431a66ea8ebe9b2cfc203fb104cd2082588960`. The reviewed source traceability
+uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
 ## Current enforcement and reusable boundaries
@@ -123,7 +124,7 @@ rollback and explicit owner authorization before feature implementation.
 
 ## Proposed implementation increments
 
-Use `feature/enterprise-authorization-audit` from the owner-approved,
+Use `feature/cloudforge-enterprise-foundation-phase-1` from the owner-approved,
 exact-SHA candidate. Each increment must leave the legacy application
 and offline deployment smoke tests passing.
 
@@ -220,3 +221,26 @@ correlation ID. The audit list endpoint exposes only bounded metadata
 under tenant-scoped authorization and is ordered by timestamp and event
 ID. Existing pages and endpoints keep their current authorization
 semantics until explicitly onboarded to the new policy.
+
+### Release branch integration
+
+Create the implementation branch only after confirming the latest green
+commercial candidate and obtaining approval for the exact base. Use the
+candidate as the base for backend increments. After separate branding
+approval, integrate the already-verified branding changes on the foundation
+branch and rerun unit, integration, browser and offline smoke tests there.
+Keep both draft release PRs separate from enterprise application work.
+
+### Traditional estimate by increment
+
+| Increment | Estimate | Review condition |
+| --- | --- | --- |
+| Additive schema and baseline roles | 1–1.5 weeks | Review policy scopes, migrations and composite tenant constraints. |
+| Evaluator and revocation checks | 1–2 weeks | Test conflict handling and membership changes against restricted connections. |
+| Field policy and append-only audit | 1–2 weeks | Verify projections, denied writes, minimized audit and restored grants. |
+| Administration and offline acceptance | 1–1.5 weeks | Check delegated admin, revision conflicts, offline and existing role regressions. |
+
+Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
+payroll or employment reviews are outside this estimate. The first policy
+subset has 13 detailed rows. The full first-slice dependency review remains
+open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
