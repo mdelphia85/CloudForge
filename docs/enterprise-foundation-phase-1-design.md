@@ -191,3 +191,32 @@ increments and regression. AI-assisted effort has no measured baseline.
 Estimate it after the first approved increment using actual review and
 rework time. Authorization scopes, retention and custody decisions, and
 independent review timing remain external dependencies.
+
+### Schema and administrative bootstrap contract
+
+Use UUID primary keys on policy roles, rules and bindings, and a unique
+`(organization_id, id)` constraint on tenant-owned referenced records.
+Use a single row per organization in `enterprise_policy_revisions` and
+lock that row while publishing a revision. Index bindings by tenant and
+membership, and rules by tenant, role, resource and action. Rule action
+and effect are checked enumerations. Nullable scope predicates mean no
+additional restriction for that dimension and are only writable by a
+delegator authorized for the complete affected scope. The first migration
+does not grant protected data access to existing roles.
+
+Propose a one-time, audited, enterprise policy administrator binding for
+an owner-approved active tenant administrator. Use the existing owner
+authorization and recovery boundary. Require a narrow delegation scope,
+record the actor and approved target membership, and reject repeats.
+The same procedure must run locally for an air-gapped tenant. Rehearse
+recovery with two authorized local operators and encrypted backup custody.
+After initialization, policy administration uses only explicit delegated
+enterprise grants and current tenant membership.
+
+The policy write endpoint accepts one change set with an expected
+revision. Validate full IDs, resource and action enums, field names and
+scope ownership before publishing. Return the new revision and a
+correlation ID. The audit list endpoint exposes only bounded metadata
+under tenant-scoped authorization and is ordered by timestamp and event
+ID. Existing pages and endpoints keep their current authorization
+semantics until explicitly onboarded to the new policy.
