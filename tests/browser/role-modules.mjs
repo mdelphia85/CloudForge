@@ -192,7 +192,18 @@ try {
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       const createWork = page.getByRole("button", { name: "Create work order", exact: true });
       assert.equal(await createWork.count(), role === "viewer" ? 0 : 1);
+      await page.getByRole("heading", { name: "Reliability and failure history" }).waitFor();
+      const simulate = page.getByRole("button", { name: "Generate simulated sample", exact: true });
+      if (role !== "admin") {
+        await page.getByRole("combobox", { name: /^Selected equipment/ }).selectOption({ label: assetLabel });
+        await page.getByRole("combobox", { name: /^Window/ }).selectOption("7");
+        await page.getByText(/started in the 7-day window/).waitFor();
+        assert.equal(await simulate.count(), role === "viewer" ? 0 : 1);
+      }
       if (role === "operator") {
+        await page.getByRole("combobox", { name: /^Simulated scenario/ }).selectOption("stopped");
+        await simulate.click();
+        await page.getByText("Simulated stopped telemetry recorded.", { exact: true }).waitFor();
         const form = page.locator("form").filter({ has: createWork });
         await form.locator('select[name="assetId"]').selectOption({ label: assetLabel });
         await form.locator('input[name="title"]').fill("Browser corrective work");

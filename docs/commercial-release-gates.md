@@ -937,6 +937,102 @@ database into a separate volume and verifying access, tenant isolation, audits
 and file integrity. Review writes after the backup before any promotion.
 Use the documented recovery procedure if no previous application release exists.
 
+## Current acceptance disposition
+
+Engineering SHA `ee8707b2143da437f066f61918ff587a67de1ad5` passed all
+five hosted jobs with **246 passed, 0 failed, 0 skipped** across 53 app unit,
+187 PostgreSQL integration, and six gateway tests. Additional browser and
+container scenarios are logged separately. The exact branch head and final
+checks are linked from the draft PR. [Verified engineering run](https://github.com/mdelphia85/CloudForge/actions/runs/46352347533)
+[Current candidate checks](https://github.com/mdelphia85/CloudForge/pull/24/checks)
+
+| Hosted verification | Evidence |
+| --- | --- |
+| Lint, typecheck, application unit and gateway | [Job log](https://github.com/mdelphia85/CloudForge/actions/runs/46352347533/job/141628508504) |
+| PostgreSQL 18, migrations and real ClamAV integration tests | [Job log](https://github.com/mdelphia85/CloudForge/actions/runs/46352347533/job/141628508162) |
+| Production standalone build | [Job log](https://github.com/mdelphia85/CloudForge/actions/runs/46352347533/job/141628508472) |
+| App and gateway production dependency audits | [Job log](https://github.com/mdelphia85/CloudForge/actions/runs/46352347533/job/141628508465) |
+| Secure default, browser roles, backups, staged outages, development rollback and image scans | [Job log](https://github.com/mdelphia85/CloudForge/actions/runs/46352347533/job/141628508402) |
+
+The on-premises transfer checked 24 migrations, UTF-8, matching
+`plpgsql:1.0`, the stock and engineering fixture, audit data, restored
+constraints and tenant-scoped reads. The database reported the same
+`en_US.utf8` label across both distributions, but the sample's default
+order differed (Debian `a,e,é,Z`, Alpine `Z,a,e,é`). Explicit `C` ordering
+matched. A site migrating existing data must accept or configure its
+required collation behavior after a logical restore with its own sample
+data. Test migrations 023 and 024 on representative table sizes to plan
+the downtime for creating their new unique constraints.
+
+The 200-client hosted inventory wave completed 3,000 requests at
+718.60 requests/s, with p50 272.16 ms, p95 311.21 ms and p99 334.79 ms.
+There were no unexpected failures. Across the six waves 729 receipts
+committed, matching the final balance exactly. Docker samples reached
+112.39% of one CPU and 318.3 MiB memory for the app, and 192.77% of one
+CPU and 91.8 MiB for PostgreSQL. Separate TLS staging recovered all
+24 reads after PostgreSQL restart in 782 ms. Authenticated snapshot
+restore took 3,634 ms, with the newest tracked fixture 18,892 ms old
+when backup began. These test values establish no production capacity
+or commercial recovery objectives.
+
+### Sustained two-tenant workload
+
+Ran the disposable integration fixture introduced in `20d2e97` with
+`CLOUDFORGE_TENANT_LOAD_SECONDS=600 npm run test:integration -- --silent=false tests/integration/commercial-two-tenant-e2e.test.ts`.
+The local environment used two licensed organizations, two authenticated
+sessions, the restricted database role and disposable PostgreSQL 19
+prerelease. It exercised authenticated route handlers directly. The
+workflow used receipt writes, inventory reads, and tenant-filtered operations
+reports. Some independent local regression tests shared the machine during
+the first wave. Hosted PostgreSQL 18 HTTP results are recorded separately above.
+
+| Concurrent clients | Seconds | Requests | Requests/s | p50 ms | p95 ms | p99 ms | App RSS MiB at wave end |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 600 | 153,703 | 256.12 | 33.02 | 80.25 | 113.05 | 247.51 |
+| 25 | 600 | 168,684 | 281.10 | 78.51 | 160.19 | 246.21 | 255.94 |
+| 50 | 600 | 175,440 | 292.28 | 146.14 | 303.96 | 447.29 | 268.48 |
+
+**497,827 requests, zero unexpected errors.** Each tenant's final stock
+matched its committed receipts (21,043 and 20,484). Same-tenant duplicate
+keys were rejected and the other tenant's stock and project report rows
+stayed isolated. The process used an average of 49.5%, 53.3%, and 54.2%
+of one CPU core by wave. The nine-case fixture passed. These runs establish
+the stated engineering checks. Approval of production-equivalent load,
+higher sustained concurrency, workload breadth, and a longer soak remains
+open.
+
+Trivy reported zero findings across the application
+(`sha256:7e8c3f0e1fdf332baee6480728a0871d7868f087ba93b7003b1fa9b073c226a1`),
+the PostgreSQL image
+(`sha256:be5a46e72f024d73dcb613a80acf7604f64c2fee57a5fb874dfafa72a534da8f`),
+and ClamAV
+(`sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56`).
+Semgrep ran 74 JavaScript and TypeScript rules on 141 targets, including
+application, gateway, deployment and migration code, and reported zero
+findings. Full npm audits reported zero vulnerabilities. Five redacted
+secret scanner alerts were traced to migration names or a synthetic
+test value. Production and customer settings remain subject to independent
+security review.
+
+| Gate | Current engineering evidence and acceptance still needed |
+| --- | --- |
+| 1. Offline licensing | Automated activation, renewal and persistence passed. Site owner must witness physical disconnection and key custody. |
+| 2. Offline antivirus | Real signature scanning, offline update and fail-closed behavior passed in isolation. Site owner must validate approved archives and signature transfer. |
+| 3. Air-gapped installation | Secure default built and launched from preloaded images with empty volumes. Site owner must demonstrate installation and outbound isolation on physical infrastructure. |
+| 4. Account and MFA recovery | Automated and browser recovery cases passed. Identity owner must approve identity proofing and complete lost-key exercises. |
+| 5. Staging | TLS, two replicas, shared sessions, database pool sampling, maintenance deduplication and outage retry passed in a disposable fixture. Release owner must provide the intended infrastructure, scheduler, and operational defaults for acceptance. |
+| 6. Tenant isolation | Restricted PostgreSQL roles, RLS, audit isolation and same-key transactions for separate tenants passed. Platform owner must verify managed pool and load-balancer settings. |
+| 7. Modules | Core linked Playwright flows and role controls passed. QA still needs complete browser lifecycle and error-state coverage by role. Planned product capabilities remain outside the tests. |
+| 8. Cross-module integration | Linked UI and API scenarios, transactional rollback and duplicate handling passed for the exercised workflows. Pilot operators must sign real operational workflows. |
+| 9. Performance | 30-minute two-tenant route-handler run and 1–200-client hosted HTTP waves passed. Release owner must approve representative data volumes, sustained HTTP workload, saturation and longer-soak coverage, and thresholds for production-equivalent staging. |
+| 10. Security | High, medium and low findings from the scoped image scans were remediated on the secure default and rescanned. Independent security, recovery-key custody, and OT/IT review remain required. |
+| 11. Disaster recovery | Wrong-key, corrupted backup, interrupted backup, retry, outage and authenticated restore cases passed. Operations owner must verify alert delivery and retry, backup scheduling and retention, recovery objectives and a physical separate-site drill. |
+| 12. Upgrade and rollback | Engineering binary rehearsal from 21 to 24 migrations and rollback to the earlier snapshot passed. An interrupted transaction and concurrent migration recovery also passed. Release owner must confirm first-release status or identify the formally supported previous release for rehearsal. |
+
+**Technical production readiness remains NO-GO. Commercial release remains
+NO-GO.** The pilot, legal terms and explicit production authorization remain
+with the release owner.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:

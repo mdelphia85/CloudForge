@@ -108,6 +108,17 @@ The Debian listing includes operating-system utilities and libraries. The Go lis
 | gosu (Go) | HIGH | stdlib | CVE-2026-78669 | v1.24.6 | — |
 | gosu (Go) | HIGH | stdlib | CVE-2026-97031 | v1.24.6 | — |
 
+## Debian remediation availability check
+
+The Debian amd64 Trixie package index still lists libxml2
+`2.12.7+dfsg+really2.9.14-2.1+deb13u3`, the version reported for
+CVE-2026-6653 in the baseline. The security index lists
+`2.12.7+dfsg+really2.9.14-2.1+deb13u1`. Those indexes did not supply a
+newer libxml2 package for this Debian baseline. The candidate selects
+the validated Alpine image for fresh on-premises deployments. Existing
+Debian data can originate a logical migration rehearsal. [Debian package index](https://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.xz)
+[Debian security package index](https://security.debian.org/debian-security/dists/trixie-security/main/binary-amd64/Packages.xz)
+
 ## Low and medium findings from the baseline Alpine images
 
 Trivy reported the OpenSSL rows for both `libcrypto3` and `libssl3`
