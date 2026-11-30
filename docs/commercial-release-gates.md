@@ -1146,3 +1146,62 @@ files. All 41 tests passed against the same isolated PostgreSQL 19 fixture.
 The two targeted runs total 79 integration tests. These exercise lifecycle
 behavior at the route-handler and database boundary. Browser lifecycle
 completion and the sustained multi-tenant HTTP workload remain open.
+
+### Advanced workflow regression and execution boundary
+
+The tested candidate was `f9cdc6a4b57e0731b366f795101f37b5566b0d02`.
+Using the dedicated local PostgreSQL 19 fixture and repository integration
+harness, the following eight files passed all 32 tests without failures or skips.
+
+```sh
+npm run test:integration -- tests/integration/commercial-activation.test.ts tests/integration/customer-suspension.test.ts tests/integration/inventory-auto-reorder.test.ts tests/integration/phase2.test.ts tests/integration/phase3-workflows.test.ts tests/integration/phase4-workflows.test.ts tests/integration/phase5-alarms.test.ts tests/integration/phase5-program-regression.test.ts
+```
+
+The fixture verified commercial activation and suspension, automatic reorder,
+operational workflows, alarms and program regressions against persisted data.
+It emitted a node-postgres warning about overlapping client queries. The
+run completed successfully. No reproducible candidate product defect was
+confirmed. The local Docker daemon returned permission denied on its Unix
+socket in the earlier verification. Hosted GitHub Actions remains the
+container and authenticated-browser environment. The fixture tests exercise
+route handlers and PostgreSQL. A hosted container run exercises packaged
+services with isolated dependencies. CloudForge's authorized Railway
+project lists only production. Production-equivalent staging has no
+authorized target in that project. No production test or deployment was
+performed.
+
+### Recovery procedures pending owner acceptance
+
+**Scenario A, first commercial release.** Hold the activation and stop all
+writers and scheduled jobs. Record the app digest, migration count,
+database version, timestamps and what writes occurred. If the release
+never accepted writes, return to the pre-activation infrastructure
+configuration. If it accepted writes, preserve a protected copy for
+reconciliation, then restore the verified pre-cutover encrypted backup into
+a fresh isolated destination. Verify hash, file bytes, authentication,
+MFA, licenses, membership, audit grants and tenant isolation before any
+promotion. When no supported earlier commercial binary exists, keep
+service paused pending owner approval of a corrected candidate and
+reconciliation.
+
+**Scenario B, prior supported release.** Require a named supported
+release, exact signed or trusted app digest, PostgreSQL and scanner
+versions, required configuration and migration range. Verify an app-only
+rollback against the post-upgrade schema before selecting it. Otherwise,
+restore an encrypted snapshot compatible with the prior artifact into a
+clean environment. Check restored identities, entitlements, files,
+constraints and tenant isolation. Reconcile accepted writes since the
+snapshot and obtain owner approval before promotion. An earlier
+development binary is available for rehearsal. The commercial predecessor
+has not been established.
+
+For connected deployments, propose **RPO 15 minutes and RTO 60 minutes**.
+Measure the age of the most recent recoverable committed record and the
+elapsed time from declared interruption to authenticated service with
+verified file and tenant integrity. The existing fixture measures local
+restore, with separate-site transfer, customer keys, DNS cutover and
+production data volumes still unmeasured. On-premises rehearsals must
+include independent backup media, database collation and local access.
+Air-gapped rehearsals also need physically transferred, verified images,
+signature bundles and keys, with manual custody and transport times
+included in site-specific RTO and RPO. These are proposed objectives.

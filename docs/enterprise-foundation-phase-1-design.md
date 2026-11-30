@@ -120,3 +120,74 @@ rollback and explicit owner authorization before feature implementation.
 | Field read and update | `src/server/tenant-context.ts` establishes the request context. Reuse the protected route conventions and add explicit response and write projections at the enterprise resource boundary. | Check API responses for restricted sentinels and verify a mixed permitted/denied write leaves the entire record unchanged. |
 | Audit preservation | `audit_events` and the forced RLS policies in `migrations/022_tenant_audit_visibility.sql`. Use `tests/integration/audit-constraints.test.ts` as the existing constraint fixture. | Verify the restricted role can append the authorized event but cannot mutate or remove it. Restore a verified encrypted backup and repeat both tenant and append-only assertions. |
 | Offline policy administration | Existing app, migration image, and preloaded-air-gap fixture. Keep authorization evaluation and audit writes within the local app and PostgreSQL. | With outbound networking disabled, install from preloaded images, apply the migration, grant and revoke a role, and verify the resulting audit events and policy decisions after restart. |
+
+## Proposed implementation increments
+
+Use `feature/enterprise-authorization-audit` from the owner-approved,
+exact-SHA candidate. Each increment must leave the legacy application
+and offline deployment smoke tests passing.
+
+| Increment | Deliverable | Acceptance before continuing |
+| --- | --- | --- |
+| 1. Additive policy schema | Migration 025 adds `enterprise_roles`, `enterprise_role_bindings`, `enterprise_policy_rules` and `enterprise_policy_revisions`. Bindings reference the existing tenant membership and a role from the same tenant. Use composite foreign keys and FORCE RLS. | Restricted-role tests prove cross-tenant binding and policy writes are rejected. Existing membership writes and the legacy app pass against the new schema. |
+| 2. Authorization evaluator | Add `src/server/authorization.ts`. Resolve published revision and membership on the current tenant transaction. Reuse database and session helpers. Implement action, resource, record, department, location and field checks. | Two-tenant fixtures verify defaults, deny precedence, invalid scope and revocation while a session is open. |
+| 3. Audit writer and field boundaries | Add `src/server/audit.ts` with a typed event envelope. Protect append-only events using grants and existing constraints. Integrate explicit read projections and atomic write rejection with one bounded pilot resource. | Seed restricted sentinel values and confirm they are absent from unauthorized API, export, jobs, notifications, cache and audit output. Restore the database and repeat permit and deny checks. |
+| 4. Administrative API and UI | Add policy read/write routes and member UI on the existing organization administration surface. Add audit list endpoint with pagination. Keep enterprise routes disabled until schema and role checks pass. | Verify a delegated admin can manage approved scopes, cannot self-escalate, and cannot overwrite a concurrent revision. Run authenticated browser and offline installation checks. |
+
+### API and consistency rules
+
+GET policy results are tenant-scoped and return a revision. Writes require
+the expected revision and return HTTP 409 on mismatch. Unauthorized fields
+in an otherwise valid write return HTTP 403 and leave the row unchanged.
+Missing tenant resources and resources hidden from the caller return HTTP 404.
+Policy mutations, revision changes and their success events share one
+transaction. Any protected write with a concurrent revocation verifies its
+policy revision again at the write boundary. If revision or membership
+validation cannot complete, deny the enterprise action.
+
+Deny wins when any applicable rule denies the requested action or field.
+An explicit grant must match tenant, module, resource and all applicable
+scope predicates. No match denies. Read projections omit denied fields.
+Cache keys include tenant, membership and published revision. Resolve the
+current active membership and revision from PostgreSQL before cache reuse.
+A revoked membership cannot become active through tenant switching. The
+user can switch to an organization where membership is still active.
+
+### Data and audit threat review
+
+Use distinct grants for employee, applicant, identity document, compensation,
+payroll, benefits, medical, interview, performance, disciplinary, emergency
+contact and confidential corporate records. Department and location grants
+require matching trusted persisted scope. Protect sensitive fields in
+separate tables when the same restricted database role otherwise sees more
+columns than the approved resource boundary. The runtime role is not the
+table owner and receives only necessary SELECT and INSERT on protected audit
+tables, with REVOKE on UPDATE, DELETE, TRUNCATE and schema changes.
+Administrative policy bypass, cross-tenant references, stale revisions,
+indirect disclosures through reporting and AI, and secrets in audit data are
+mandatory negative test scenarios.
+
+Use event names `policy.published`, `membership.revoked`,
+`record.sensitive_read`, `record.changed`, `export.requested`,
+`export.delivered`, `approval.resolved` and `recovery.completed`.
+Record correlation, outcome and changed field names only where approved.
+Never include underlying protected values. Recheck active access before
+delivering queued exports. Apply the same rule to search, cached results,
+notifications and subsequent AI retrieval.
+
+### Connected and disconnected acceptance
+
+Use the same code and PostgreSQL policy state offline. An authorized local
+administrator can publish and revoke policy without external identity or
+audit services. Keep existing license entitlement checks. Export an
+encrypted backup, restore in a fresh isolated installation, and verify
+policy revision, audit grants and revocation persist after restart.
+Verify that the previous application binary tolerates the additive schema
+before enabling enterprise writes. Snapshot recovery requires a write
+freeze and reconciliation of post-snapshot activity.
+
+Traditional estimate remains **4–7 engineer-weeks** for the four
+increments and regression. AI-assisted effort has no measured baseline.
+Estimate it after the first approved increment using actual review and
+rework time. Authorization scopes, retention and custody decisions, and
+independent review timing remain external dependencies.
