@@ -54,7 +54,7 @@ async function handlePOST(request:Request,{params}:Context) {
       }>(
         "SELECT e.id,e.job_id,e.kind,e.quantity::text,e.location,e.bin,e.notes,i.sku " +
         "FROM production_events e LEFT JOIN inventory_items i ON i.id=e.item_id " +
-        "WHERE e.idempotency_key=$1",[key],
+        "WHERE e.idempotency_key=$1 AND e.organization_id=$2",[key,user.organizationId],
       );
       if(previous.rowCount) {
         const row=previous.rows[0];

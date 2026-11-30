@@ -170,8 +170,8 @@ export async function receivePurchaseOrderLine(
       id: string; purchase_order_line_id: string; purchase_order_id: string; location: string; bin: string;
     }>(
       "SELECT r.id,r.purchase_order_line_id,l.purchase_order_id,r.location,r.bin " +
-        "FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id WHERE r.idempotency_key=$1",
-      [key],
+        "FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id WHERE r.idempotency_key=$1 AND r.organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];

@@ -396,8 +396,8 @@ export async function recordMaintenancePart(
     const previous = await client.query<{
       id: string; work_order_id: string; item_id: string; action: string; location: string; bin: string; notes: string; unit_cost: string;
     }>(
-      "SELECT id,work_order_id,item_id,action,location,bin,notes,unit_cost::text FROM maintenance_work_order_parts WHERE idempotency_key=$1",
-      [key],
+      "SELECT id,work_order_id,item_id,action,location,bin,notes,unit_cost::text FROM maintenance_work_order_parts WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];
@@ -499,8 +499,8 @@ export async function recordMaintenanceCost(
     const order = await requireWorkOrder(client,workOrderId,user,true);
     const existing = await client.query<{ id: string; work_order_id: string; cost_type: string; description: string; matches_amount: boolean }>(
       "SELECT id,work_order_id,cost_type,description,amount=$1::numeric AS matches_amount " +
-        "FROM maintenance_work_order_cost_events WHERE idempotency_key=$2",
-      [amount,key],
+        "FROM maintenance_work_order_cost_events WHERE idempotency_key=$2 AND organization_id=$3",
+      [amount,key,user.organizationId],
     );
     if (existing.rowCount) {
       const row = existing.rows[0];

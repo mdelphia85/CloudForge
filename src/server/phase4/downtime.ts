@@ -118,8 +118,8 @@ export async function recordEquipmentDowntime(
       production_downtime_id: string | null; maintenance_work_order_id: string | null; notes: string;
     }>(
       "SELECT id,asset_id,source,reason,started_at,ended_at,production_downtime_id,maintenance_work_order_id,notes " +
-        "FROM asset_downtime_events WHERE idempotency_key=$1",
-      [key],
+        "FROM asset_downtime_events WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];

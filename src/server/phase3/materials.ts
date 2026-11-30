@@ -51,8 +51,8 @@ export async function createReservation(body: Record<string, unknown>, user: Aut
       project_id: string | null; production_job_id: string | null; field_service_job_id: string | null;
     }>(
       "SELECT id,item_id,location,bin,quantity::text,project_id,production_job_id,field_service_job_id " +
-        "FROM inventory_reservations WHERE idempotency_key=$1",
-      [key],
+        "FROM inventory_reservations WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];

@@ -184,6 +184,8 @@ describe("migrations", () => {
       "020_totp_mfa_recovery.sql",
       "021_mfa_device_recovery.sql",
       "022_tenant_audit_visibility.sql",
+      "023_inventory_movement_tenant_keys.sql",
+      "024_operational_tenant_idempotency.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);

@@ -139,7 +139,7 @@ export default function EngineeringUploadPanel({
 
       <div className="grid md:grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">Project
-          <select value={projectId} onChange={(event) => {
+          <select aria-label="Engineering upload project" value={projectId} onChange={(event) => {
             setProjectId(event.target.value);
             setAssetId("");
           }} className={inputClass}>

@@ -101,8 +101,8 @@ export async function recordServicePart(jobId: string, body: Record<string, unkn
     const previous = await client.query<{
       id: string; service_job_id: string; item_id: string; action: string; location: string; bin: string; notes: string;
     }>(
-      "SELECT id,service_job_id,item_id,action,location,bin,notes FROM field_service_parts WHERE idempotency_key=$1",
-      [key],
+      "SELECT id,service_job_id,item_id,action,location,bin,notes FROM field_service_parts WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];

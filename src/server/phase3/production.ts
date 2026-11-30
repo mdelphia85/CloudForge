@@ -145,8 +145,8 @@ export async function recordDowntime(body: Record<string, unknown>, user: Authen
       throw new HttpError(403, "FORBIDDEN", "Only the assigned operator can record downtime.");
     }
     const previous = await client.query<{ id: string; production_job_id: string; work_center_id: string; reason: string; started_at: string; ended_at: string; notes: string }>(
-      "SELECT id,production_job_id,work_center_id,reason,started_at::text,ended_at::text,notes FROM production_downtime WHERE idempotency_key=$1",
-      [key],
+      "SELECT id,production_job_id,work_center_id,reason,started_at::text,ended_at::text,notes FROM production_downtime WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];

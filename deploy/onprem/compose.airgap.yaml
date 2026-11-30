@@ -4,6 +4,11 @@ services:
   cloudforge-migrate:
     pull_policy: never
   cloudforge:
+    environment:
+      CLOUDFORGE_MFA_REQUIRED: "true"
+      CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED: "true"
+      CLOUDFORGE_ENGINEERING_MALWARE_SCAN_REQUIRED: "true"
+      CLOUDFORGE_CLAMAV_HOST: clamav
     pull_policy: never
     ports: !reset []
 

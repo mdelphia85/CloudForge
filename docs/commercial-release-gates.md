@@ -800,10 +800,14 @@ key. The original uniqueness constraint was global. Migration 023 adds
 uniqueness on `(organization_id, idempotency_key)`, and readiness requires
 that migration. The focused retest passed 30 tests, including both tenants'
 same-key writes, same-tenant duplicate rejection, exact balance reconciliation,
-the existing movement regression, and the failed-upgrade test. Similar
-constraints still need a route-by-route review in purchasing, production,
-field service and maintenance. Their individual key handling and supported
-replay behavior were outside this inventory fix.
+the existing movement regression, and the failed-upgrade test. The follow-up regression reproduced the collision on a purchase receipt.
+Migration 024 scopes caller-supplied keys for purchasing, reservations,
+production, field service, maintenance and equipment downtime to the owning
+organization. Replay lookups also constrain the organization. Simulator and
+gateway telemetry use keys generated with the asset or gateway identity.
+The focused two-tenant purchasing and production test verified distinct
+receipts and start events plus safe same-tenant replay. Phase 3, Phase 4
+and upgrade regression also passed in that focused run.
 
 The two-tenant route-handler workload is reproducible with
 `CLOUDFORGE_TENANT_LOAD_SECONDS` set to the per-wave duration (1–600
@@ -835,6 +839,15 @@ in 3,668 ms on that fixture. The candidate with migration 023 must rerun
 the same procedure.
 [Follow-up CI run](https://github.com/mdelphia85/CloudForge/actions/runs/46349451372)
 [Resource, rollback and scan logs](https://github.com/mdelphia85/CloudForge/actions/runs/46349451372/job/141619351164)
+
+Exact-sha CI first exposed two retest failures after migration 023 and
+expanded browser coverage. The audit test's explicit migration list needed
+023 and 024. The engineering project selector needed an explicit accessible
+name for unambiguous Playwright and assistive-technology access. The air-gap
+profile also now enforces MFA, licensing and malware scanning through
+its internal ClamAV service by default. The release-candidate workflow
+exercises those settings directly.
+[Intermediate CI findings](https://github.com/mdelphia85/CloudForge/actions/runs/46350085111)
 
 The first-release rehearsal selects development commit
 `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`. Repository tags and release

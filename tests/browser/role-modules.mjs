@@ -112,7 +112,7 @@ try {
         }
         if (role === "operator" && name === "Drawing & PLC/HMI Library") {
           await page.getByRole("button", { name: "Upload PLC Code", exact: true }).click();
-          await page.getByLabel("Project", { exact: true }).selectOption({ label: projectLabel });
+          await page.getByRole("combobox", { name: "Engineering upload project", exact: true }).selectOption({ label: projectLabel });
           await page.getByLabel(/Program \/ Drawing Title/).fill("Browser PLC program");
           await page.getByLabel(/Actual Engineering File/).setInputFiles({
             name: "browser-program.acd", mimeType: "application/octet-stream", buffer: Buffer.from([1, 2, 3, 254]),

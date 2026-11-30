@@ -20,6 +20,11 @@ import * as revision from "@/app/api/engineering/revisions/[id]/route";
 import * as releases from "@/app/api/engineering/releases/route";
 import * as organization from "@/app/api/auth/organization/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
+import * as suppliers from "@/app/api/operations/suppliers/route";
+import * as purchaseOrders from "@/app/api/operations/purchase-orders/route";
+import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/status/route";
+import * as purchaseReceive from "@/app/api/operations/purchase-orders/[id]/receive/route";
+import * as productionEvents from "@/app/api/operations/production/[id]/events/route";
 import { getPool } from "@/server/db";
 
 const root=fileURLToPath(new URL("../../",import.meta.url));
@@ -488,3 +493,54 @@ it("reconciles concurrent receipts and isolates stock and reports across two lic
   }
   console.log(JSON.stringify({ committedTenantReceipts: tenants.map(tenant => tenant.receipts) }));
 }, Number.isFinite(tenantLoadWindow) ? 3 * tenantLoadWindow * 1000 + 30_000 : 30_000);
+
+it("keeps purchase receipts and production event keys independent across organizations", async () => {
+  const post = (handler: Parameters<typeof call>[0], cookie: string, path: string, body: object) =>
+    call(handler, { method: "POST", cookie, path, body });
+  const order = async (cookie: string) => {
+    const supplier = await post(suppliers.POST, cookie, "/api/operations/suppliers", { code: "SHARED-SUP", name: "Fixture supplier" });
+    expect(supplier.status, JSON.stringify(supplier.body)).toBe(201);
+    const result = await post(purchaseOrders.POST, cookie, "/api/operations/purchase-orders", {
+      poNumber: "SHARED-PO", supplierId: supplier.body.id,
+      lines: [{ sku: sameSku, quantity: "1", unitPrice: "1" }],
+    });
+    expect(result.status, JSON.stringify(result.body)).toBe(201);
+    const id = String(result.body.id);
+    for (const status of ["submitted", "ordered"]) {
+      const changed = await post(request => purchaseStatus.POST(request, { params: Promise.resolve({ id }) }),
+        cookie, "/api/operations/purchase-orders/" + id + "/status", { status });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    }
+    const line = await testPool().query<{id:string}>(
+      "SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1", [id],
+    );
+    return { id, lineId: line.rows[0].id, cookie };
+  };
+  const orders = await Promise.all([order(a.admin.cookie), order(bCookie)]);
+  const receipt = (row: typeof orders[number]) =>
+    post(request => purchaseReceive.POST(request, { params: Promise.resolve({ id: row.id }) }),
+      row.cookie, "/api/operations/purchase-orders/" + row.id + "/receive",
+      { lineId: row.lineId, quantity: "1", location: "Shared receiving", bin: "A", idempotencyKey: "shared-receipt-key" });
+  const receipts = await Promise.all(orders.map(receipt));
+  expect(receipts.map(result => result.status), JSON.stringify(receipts.map(result => result.body))).toEqual([201, 201]);
+  expect(receipts[0].body.id).not.toEqual(receipts[1].body.id);
+  for (const row of orders) expect((await receipt(row)).status).toBe(200);
+
+  const job = async (cookie: string) => {
+    const project = await post(request => resources.POST(request, { params: Promise.resolve({ resource: "projects" }) }),
+      cookie, "/api/operations/projects", { code: "SHARED-PROD", name: "Production fixture", customer: "Synthetic" });
+    expect(project.status, JSON.stringify(project.body)).toBe(201);
+    const result = await post(request => resources.POST(request, { params: Promise.resolve({ resource: "production" }) }),
+      cookie, "/api/operations/production", { project_id: project.body.id, job_code: "SHARED-WO", title: "Fixture production job", planned_qty: "2" });
+    expect(result.status, JSON.stringify(result.body)).toBe(201);
+    return { id: String(result.body.id), cookie };
+  };
+  const jobs = await Promise.all([job(a.admin.cookie), job(bCookie)]);
+  const event = (row: typeof jobs[number]) =>
+    post(request => productionEvents.POST(request, { params: Promise.resolve({ id: row.id }) }),
+      row.cookie, "/api/operations/production/" + row.id + "/events", { kind: "start", idempotencyKey: "shared-production-key" });
+  const events = await Promise.all(jobs.map(event));
+  expect(events.map(result => result.status), JSON.stringify(events.map(result => result.body))).toEqual([201, 201]);
+  expect(events[0].body.id).not.toEqual(events[1].body.id);
+  for (const row of jobs) expect((await event(row)).status).toBe(200);
+});

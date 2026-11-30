@@ -124,8 +124,8 @@ For the disconnected deployment configuration, also pass
 `-f deploy/onprem/compose.airgap.yaml` after the base Compose file. This
 configuration removes host port publication and puts the services on an
 internal-only Docker network. Load all three prepared images before running
-`up --no-build --pull never`. Set `CLOUDFORGE_CLAMAV_HOST=clamav` and enable
-the site's MFA and license enforcement settings. Provide access through an
+`up --no-build --pull never`. The air-gap override requires MFA, license enforcement, and malware scanning
+through the internal ClamAV service. Provide access through an
 approved internal proxy on the same isolated network. The automated smoke
 test uses Docker's network isolation and empty project volumes. Verify
 physical disconnection, image custody, and internal proxy access on the
@@ -214,7 +214,7 @@ before starting Compose.
 ```sh
 sha256sum -c cloudforge-images.tar.sha256
 docker image load -i cloudforge-images.tar
-APP_ORIGIN=https://cloudforge.internal.example CLOUDFORGE_CLAMAV_HOST=clamav \
+APP_ORIGIN=https://cloudforge.internal.example \
   docker compose -f compose.yaml -f deploy/onprem/compose.airgap.yaml \
   -f deploy/onprem/compose.offline-scanner.yaml --profile commercial up -d --no-build --pull never
 ```

@@ -49,8 +49,8 @@ async function handlePOST(request:Request,{params}:Context) {
       const previous=await client.query<{
         id:string;service_job_id:string;revision_id:string;result:string;notes:string;
       }>(
-        "SELECT id,service_job_id,revision_id,result,notes FROM field_program_installs WHERE idempotency_key=$1",
-        [idempotencyKey],
+        "SELECT id,service_job_id,revision_id,result,notes FROM field_program_installs WHERE idempotency_key=$1 AND organization_id=$2",
+        [idempotencyKey,user.organizationId],
       );
       if(previous.rowCount) {
         const row=previous.rows[0];
