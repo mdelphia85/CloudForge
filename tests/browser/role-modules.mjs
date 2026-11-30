@@ -56,6 +56,12 @@ let viewerId;
 const screenshots = process.env.CLOUDFORGE_BRANDING_SCREENSHOTS;
 const widths = [320, 375, 390, 768, 1024, 1440, 1920];
 
+async function verifyFooter(page) {
+  const footer = page.getByRole("contentinfo");
+  await footer.getByText("Built to Connect. Engineered to Perform.", { exact: true }).waitFor();
+  await footer.getByText("Developed by Delphia Designs.", { exact: true }).waitFor();
+}
+
 async function verifyBrand(page, width, variant) {
   const logo = page.locator(`img[src="/branding/${variant}.webp"]`).first();
   await logo.waitFor();
@@ -79,10 +85,18 @@ try {
         await page.goto(origin);
         await page.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
         await verifyBrand(page, width, "cloudforge");
+        await verifyFooter(page);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         await page.screenshot({ path: join(screenshots, `login-${width}.png`), fullPage: true });
       }
-      assert.match(await page.title(), /CloudForge/);
+      assert.equal(await page.title(), "CloudForge | Built to Connect. Engineered to Perform.");
+      assert.equal(await page.locator('meta[property="og:title"]').getAttribute("content"), await page.title());
+      await page.route("**/branding/cloudforge.webp", route => route.abort());
+      const failedLogo = page.waitForEvent("requestfailed", request => request.url().endsWith("/branding/cloudforge.webp"));
+      await page.reload();
+      await failedLogo;
+      await verifyFooter(page);
+      await page.screenshot({ path: join(screenshots, "login-image-unavailable.png"), fullPage: true });
       for (const path of ["/favicon.ico", "/branding/cloudforge-icon.png", "/branding/cloudforge-social.jpg"]) {
         const response = await page.request.get(origin + path);
         assert.equal(response.status(), 200, path);
@@ -108,6 +122,7 @@ try {
           await page.setViewportSize({ width, height: 1000 });
           await nav.getByRole("link", { name: "Operations", exact: true }).waitFor();
           await verifyBrand(page, width, "cloudforge-wordmark");
+          await verifyFooter(page);
           await page.screenshot({ path: join(screenshots, `dashboard-${width}.png`), fullPage: true });
         }
         await page.setViewportSize({ width: 1280, height: 900 });

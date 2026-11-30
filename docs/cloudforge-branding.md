@@ -18,3 +18,14 @@ captures login and dashboard screenshots at 320, 375, 390, 768, 1024,
 1440 and 1920 pixels. Review the cloudforge-branding artifact and browser
 logs for the exact proposed commit. The artwork is bundled locally and
 requires no image-optimization service at runtime.
+
+The shared footer displays “Built to Connect. Engineered to Perform.” above
+“Developed by Delphia Designs.” as HTML text. Chromium verified the login and
+invitation entry pages at all seven widths, with the full and compact artwork
+respectively. At 320 pixels the tagline remained visible after Chromium blocked
+the full artwork request. The local run used the Next.js development server
+without PostgreSQL and covered the public rendering only. The exact-commit
+CI artifact contains screenshots from the disposable authenticated environment.
+
+Use [draft PR #25 checks](https://github.com/mdelphia85/CloudForge/pull/25/checks)
+to select the CI run for the commit being reviewed.
