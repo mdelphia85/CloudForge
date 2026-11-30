@@ -131,6 +131,12 @@ try {
       assert.ok(await passwordInput.evaluate(input => input === document.activeElement &&
         input.matches(":focus-visible")));
       await captureCompactBrand(page, "invitation-entry", "Join a CloudForge Organization", passwordInput);
+      const denied = page.waitForResponse(response => response.url() === origin + "/api/platform/organizations");
+      await page.goto(origin + "/platform");
+      assert.equal((await denied).status(), 401);
+      await page.getByRole("alert").filter({ hasText: "Sign in to continue." }).waitFor();
+      await captureCompactBrand(page, "platform-sign-in-required", "Platform license administration",
+        page.getByRole("link", { name: "Back to CloudForge", exact: true }));
     } finally {
       await page.close();
     }
@@ -343,6 +349,31 @@ try {
   try {
     const page = await adminContext.newPage();
     const navigation = await signIn(page, adminEmail, adminPassword);
+
+    const invitedEmail = "browser-invitation-" + randomUUID() + "@example.test";
+    const invitation = await page.request.post(origin + "/api/organizations/invitations", {
+      headers: { Origin: origin },
+      data: { email: invitedEmail, role: "viewer" },
+    });
+    assert.equal(invitation.status(), 201);
+    const { inviteLink } = await invitation.json();
+    const invitedContext = await browser.newContext();
+    try {
+      const invitedPage = await invitedContext.newPage();
+      await invitedPage.goto(inviteLink);
+      await invitedPage.getByLabel("Display name (new accounts)", { exact: true }).fill("Browser invited viewer");
+      await invitedPage.getByLabel("Account password", { exact: true }).fill(password);
+      const submit = invitedPage.getByRole("button", { name: "Accept Invitation", exact: true });
+      await submit.click();
+      await invitedPage.getByRole("status").filter({ hasText: "Invitation accepted." }).waitFor();
+      if (screenshots) await captureCompactBrand(invitedPage, "invitation-accepted", "Join a CloudForge Organization",
+        invitedPage.getByRole("link", { name: "Return to sign in", exact: true }));
+      await signIn(invitedPage, invitedEmail, password);
+      assert.equal(await invitedPage.getByRole("button", { name: "Add user", exact: true }).count(), 0);
+      console.log("Invitation accepted in browser and invited viewer signed in.");
+    } finally {
+      await invitedContext.close();
+    }
     if (screenshots) {
       await page.goto(origin + "/organization/members");
       await captureCompactBrand(page, "member-administration", "Organization Members",

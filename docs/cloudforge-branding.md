@@ -59,3 +59,10 @@ exercised rendering with a development server. Hosted CI covers actual
 authenticated browser workflows in an isolated production-mode stack.
 Manual assistive-technology evaluation and full lifecycle coverage remain
 open.
+
+The browser lifecycle suite issues a viewer invitation through the isolated
+organization API. It accepts the invitation in a fresh browser context,
+captures the confirmation state, and verifies the new viewer can sign in
+without the administrator controls. It also checks the platform licensing
+entry when signed out, including the backend 401 and accessible alert.
+Both surfaces have seven-width screenshot assertions.
