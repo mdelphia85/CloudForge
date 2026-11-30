@@ -16,7 +16,7 @@ export function errorResponse(error: unknown): NextResponse {
     return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
   }
 
-  console.error("Unhandled API error.", error);
+  console.error("Unhandled API error.");
   return NextResponse.json(
     { error: "The request could not be completed.", code: "INTERNAL_ERROR" },
     { status: 500 },

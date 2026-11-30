@@ -39,6 +39,7 @@ if (input.phase === "bootstrap") {
     email, password: input.password, displayName: "Offline QA administrator",
     bootstrapToken: readFileSync(process.env.BOOTSTRAP_ADMIN_TOKEN_FILE, "utf8").trim(),
   });
+  await request("/api/inventory", 403, undefined, cookie);
   const { data: setup } = await request("/api/auth/mfa/setup", 200, { password: input.password }, cookie);
   const { data: enrollment } = await request("/api/auth/mfa/verify", 200, { code: totp(setup.secret) }, cookie);
   assert.ok(enrollment.recoveryCodes.length > 1);

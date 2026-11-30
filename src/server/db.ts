@@ -82,8 +82,8 @@ export async function inTransaction<T>(work: (client: PoolClient) => Promise<T>)
   } catch (error) {
     try {
       await client.query("ROLLBACK");
-    } catch (rollbackError) {
-      console.error("Database rollback failed.", rollbackError);
+    } catch {
+      console.error("Database rollback failed.");
     }
     throw error;
   } finally {

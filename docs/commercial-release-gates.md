@@ -858,6 +858,21 @@ one-use recovery, maintenance work order creation, scheduler deduplication,
 and concurrent read recovery during a database restart await CI execution.
 [Browser failure log](https://github.com/mdelphia85/CloudForge/actions/runs/46350492823/job/141622657460)
 
+The next staging run completed scheduler deduplication across two
+application instances. A PostgreSQL interruption affected all 24 in-flight
+reads. Readiness returned 503, liveness remained 200, and all 24 recovery
+reads succeeded after 2,670 ms. Browser execution later stopped on an exact
+label selector for a required work-order field. The revised test locates
+that field by its form name. [Staging and browser job](https://github.com/mdelphia85/CloudForge/actions/runs/46350984036/job/141624209337)
+
+The restore workflow now authenticates an encrypted archive before it
+allocates a recovery database. The new fault tests cover a wrong recovery
+key, a truncated legacy archive without a checksum sidecar, and a failed
+backup attempt during PostgreSQL downtime. The operator-facing HTTP error
+format remains generic, and unexpected API exceptions and failed DB
+rollbacks use bounded log messages. A red-to-green unit test demonstrated
+that a controlled internal exception is excluded from the application log.
+
 The first-release rehearsal selects development commit
 `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`. Repository tags and release
 listings supplied no supported commercial release. The development test

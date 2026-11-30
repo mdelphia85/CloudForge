@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -9,6 +10,7 @@ const password = "Browser9!" + randomUUID();
 const adminEmail = "ci-owner@example.test";
 const adminPassword = "Strong-CI-Account-2026!";
 const roles = ["admin", "operator", "viewer"];
+const program = Buffer.from([1, 2, 3, 254]);
 const tabs = [
   "Projects", "Tasks & milestones", "Equipment & engineering", "Engineering BOM",
   "Drawing & PLC/HMI Library", "Production floor", "Purchasing", "Field service",
@@ -37,6 +39,17 @@ function authenticatorCode(uri) {
   return String((hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
+async function signIn(page, email, accountPassword) {
+  await page.goto(origin);
+  await page.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(accountPassword);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const navigation = page.getByRole("navigation", { name: "Main navigation" });
+  await navigation.waitFor();
+  return navigation;
+}
+
 const browser = await chromium.launch();
 let viewerId;
 try {
@@ -48,13 +61,8 @@ try {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
-      await page.goto(origin);
-      await page.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
-      await page.getByLabel("Email", { exact: true }).fill(role === "admin" ? adminEmail : role + "@browser.example.test");
-      await page.getByLabel("Password", { exact: true }).fill(role === "admin" ? adminPassword : password);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      const nav = page.getByRole("navigation", { name: "Main navigation" });
-      await nav.waitFor();
+      const nav = await signIn(page, role === "admin" ? adminEmail : role + "@browser.example.test",
+        role === "admin" ? adminPassword : password);
       const add = page.getByRole("button", { name: "Add item", exact: true });
       assert.equal(await add.count(), role === "viewer" ? 0 : 1);
       assert.equal(await page.getByRole("button", { name: "Add user", exact: true }).count(), role === "admin" ? 1 : 0);
@@ -130,10 +138,12 @@ try {
           await page.getByRole("combobox", { name: "Engineering upload project", exact: true }).selectOption({ label: projectLabel });
           await page.getByLabel(/Program \/ Drawing Title/).fill("Browser PLC program");
           await page.getByLabel(/Actual Engineering File/).setInputFiles({
-            name: "browser-program.acd", mimeType: "application/octet-stream", buffer: Buffer.from([1, 2, 3, 254]),
+            name: "browser-program.acd", mimeType: "application/octet-stream", buffer: program,
           });
           await page.getByRole("button", { name: "Upload Engineering File", exact: true }).click();
-          await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
+          await page.getByRole("heading", { name: "Browser PLC program · revisions", exact: true }).waitFor();
+          assert.equal(await page.getByRole("button", { name: "Approve release", exact: true }).count(), 0);
+          assert.equal(await page.getByRole("link", { name: "Download", exact: true }).count(), 0);
         }
         if (role === "operator" && name === "Field service") {
           const equipment = await context.request.get(origin + "/api/operations/assets");
@@ -169,7 +179,7 @@ try {
       if (role === "operator") {
         const form = page.locator("form").filter({ has: createWork });
         await form.locator('select[name="assetId"]').selectOption({ label: assetLabel });
-        await form.getByLabel("Work order title", { exact: true }).fill("Browser corrective work");
+        await form.locator('input[name="title"]').fill("Browser corrective work");
         await form.locator('select[name="workType"]').selectOption("corrective");
         await form.locator('textarea[name="checklist"]').fill("Inspect isolated fixture");
         await createWork.click();
@@ -201,6 +211,25 @@ try {
     } finally {
       await context.close();
     }
+  }
+  const adminContext = await browser.newContext({ acceptDownloads: true });
+  try {
+    const page = await adminContext.newPage();
+    const navigation = await signIn(page, adminEmail, adminPassword);
+    await navigation.getByRole("link", { name: "Operations", exact: true }).click();
+    await page.getByRole("button", { name: "Drawing & PLC/HMI Library", exact: true }).click();
+    const document = page.getByRole("row").filter({ hasText: "Browser PLC program" });
+    await document.getByRole("button", { name: "Revisions", exact: true }).click();
+    await page.getByRole("button", { name: "Approve release", exact: true }).click();
+    await page.getByText(/Revision 1 · Approved/).waitFor();
+    const expected = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download", exact: true }).click();
+    const download = await expected;
+    assert.equal(download.suggestedFilename(), "browser-program.acd");
+    assert.deepEqual(await readFile(await download.path()), program);
+    console.log("Browser administrator approved a PLC revision and downloaded the exact uploaded bytes.");
+  } finally {
+    await adminContext.close();
   }
 } finally {
   await browser.close();

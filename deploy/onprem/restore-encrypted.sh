@@ -29,6 +29,13 @@ if [[ -e "${archive}.sha256" ]]; then
   fi
 fi
 
+# Authenticate the whole ciphertext before allocating a recovery database.
+# This also protects old archives that predate checksum sidecars.
+if ! age -d -i "$identity" "$archive" > /dev/null; then
+  echo "Encrypted backup authentication failed." >&2
+  exit 1
+fi
+
 # createdb refuses an existing database: no accidental production data loss.
 docker compose exec -T postgres sh -ec '
   export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"

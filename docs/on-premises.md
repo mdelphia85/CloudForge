@@ -166,9 +166,10 @@ bash deploy/onprem/restore-encrypted.sh \
   /secure/offline/age-recovery-identity.txt
 ```
 
-Restore checks a supplied sidecar before attempting to create the **new**
-`cloudforge_restore_*` database. Age authenticates the encrypted stream,
-including older archives. Verify recovered inventory,
+Restore checks a supplied sidecar and authenticates the complete age archive
+before creating the **new** `cloudforge_restore_*` database. This preflight
+also covers older archives without a sidecar. The restore then streams a
+second decryption directly to PostgreSQL. Verify recovered inventory,
 organization IDs, audit events, engineering SHA-256 values, approved revision
 downloads, signed licenses, MFA logins, and end-to-end user workflows.
 Only an authorized, documented customer disaster-recovery process may

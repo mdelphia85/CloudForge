@@ -159,6 +159,7 @@ jobs:
           set -euo pipefail
           docker compose build postgres
           test "$(docker compose config --images postgres)" = "$POSTGRES_IMAGE_UNDER_TEST"
+          test "$(CLOUDFORGE_POSTGRES_IMAGE=postgres:18 docker compose config --images postgres)" = "$POSTGRES_IMAGE_UNDER_TEST"
           docker run --rm --entrypoint sh "$POSTGRES_IMAGE_UNDER_TEST" -ec '
             test ! -e /usr/local/bin/gosu
             test "$(su-exec postgres id -un)" = postgres
@@ -323,6 +324,27 @@ jobs:
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             test "$(psql -U cloudforge_admin -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname=\$\$cloudforge_restore_corrupt_ci\$\$")" = 0
           '
+          age-keygen -o /tmp/cloudforge-ci-wrong-recovery.key
+          if bash deploy/onprem/restore-encrypted.sh \
+            "$archive" cloudforge_restore_wrong_key_ci /tmp/cloudforge-ci-wrong-recovery.key 2> /tmp/cloudforge-ci-wrong-key.log; then
+            echo "Wrong recovery key was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Encrypted backup authentication failed.' /tmp/cloudforge-ci-wrong-key.log
+          rm /tmp/cloudforge-ci-wrong-recovery.key
+          legacy_corrupt="${archive}.legacy-corrupted"
+          cp -- "$archive" "$legacy_corrupt"
+          truncate -s -1 "$legacy_corrupt"
+          if bash deploy/onprem/restore-encrypted.sh \
+            "$legacy_corrupt" cloudforge_restore_legacy_corrupt_ci /tmp/cloudforge-ci-recovery.key 2> /tmp/cloudforge-ci-legacy-corrupt.log; then
+            echo "Corrupted legacy archive was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Encrypted backup authentication failed.' /tmp/cloudforge-ci-legacy-corrupt.log
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            test "$(psql -U cloudforge_admin -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname IN (\$\$cloudforge_restore_wrong_key_ci\$\$,\$\$cloudforge_restore_legacy_corrupt_ci\$\$)")" = 0
+          '
           if grep -a -q 'RESTORE-BOLT' "$archive"; then
             echo 'Backup unexpectedly contained plaintext records' >&2
             exit 1
@@ -340,6 +362,28 @@ jobs:
             psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atc "SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),chr(104)||chr(101)||chr(120)) AND byte_size=octet_length(file_data)"
           ')
           test "$integrity" = "1"
+          database=$(docker compose ps -q postgres)
+          faildir=$(mktemp -d)
+          trap 'docker start "$database" >/dev/null; rm -rf "$faildir"' EXIT
+          docker stop --time 8 "$database" >/dev/null
+          if CLOUDFORGE_BACKUP_DIR="$faildir" CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+            bash deploy/onprem/backup-encrypted.sh > /tmp/cloudforge-ci-failed-backup.log 2>&1; then
+            echo "Backup reported success while PostgreSQL was stopped" >&2
+            exit 1
+          fi
+          test -z "$(find "$faildir" -type f -print)"
+          docker start "$database" >/dev/null
+          trap 'rm -rf "$faildir"' EXIT
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T postgres pg_isready -h 127.0.0.1 -U cloudforge_admin -d cloudforge; then
+              break
+            fi
+            sleep 1
+          done
+          CLOUDFORGE_BACKUP_DIR="$faildir" CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+            bash deploy/onprem/backup-encrypted.sh
+          test "$(find "$faildir" -type f -name '*.pgdump.age' | wc -l)" -eq 1
+          echo "Backup failure left no artifact, and retry succeeded after PostgreSQL recovery."
           rm -rf -- /tmp/cloudforge-ci-encrypted /tmp/cloudforge-ci-recovery.key
           echo "Encrypted backup and clean-room restore accepted."
       - name: Exercise TLS load balancing and application instance failure

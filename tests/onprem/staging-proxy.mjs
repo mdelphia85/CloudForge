@@ -111,6 +111,10 @@ try {
   const { workOrders } = await orders.json();
   assert.equal(workOrders.filter(row => row.planId === plan.body.id).length, 1);
   console.log("Concurrent maintenance scheduler requests across two replicas generated exactly one work order.");
+  await post("/api/operations/maintenance/plans", {
+    assetId: asset.body.id, name: "Proxy retry inspection", triggerType: "calendar",
+    intervalDays: 1, nextDueAt: new Date(Date.now() - 60_000).toISOString(),
+  }, 201);
   const started = performance.now();
   await docker("stop", "--time", "8", failedInstance);
   assert.deepEqual(new Set(await Promise.all(Array.from({ length: 24 }, read))), new Set(["3101"]));
@@ -128,6 +132,15 @@ try {
   const affectedReads = (await activeReads).filter(result => result.status === "rejected").length;
   const unavailable = await Promise.allSettled(Array.from({ length: 4 }, read));
   assert.ok(unavailable.every(result => result.status === "rejected"));
+  const interruptedSchedule = await Promise.all(Array.from({ length: 2 }, () => fetch(
+    origin + "/api/operations/maintenance/scheduler", {
+      method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" },
+      body: "{}", signal: AbortSignal.timeout(12_000),
+    },
+  )));
+  assert.ok(interruptedSchedule.every(response => !response.ok));
+  assert.ok(interruptedSchedule.some(response => response.headers.get("x-fixture-upstream") === "3101"));
+  await Promise.all(interruptedSchedule.map(response => response.arrayBuffer()));
   const recovering = performance.now();
   await docker("start", database);
   databaseStopped = false;
@@ -136,7 +149,9 @@ try {
   const recoveryMs = Math.round(performance.now() - recovering);
   await docker("start", failedInstance);
   assert.deepEqual(await waitForBackends(2), new Set(["3101", "3102"]));
+  assert.equal((await scheduler()).body.workOrdersGenerated, 1);
   assert.equal((await scheduler()).body.workOrdersGenerated, 0);
+  console.log("A maintenance scheduler request retried after a database outage generated its due order exactly once.");
   console.log(JSON.stringify({
     fixture: "PostgreSQL interruption during authenticated reads", inFlightRequests: 24, affectedReads,
     recoveryMs, rejectedDuringOutage: unavailable.length, recoveredRequests: 24,
