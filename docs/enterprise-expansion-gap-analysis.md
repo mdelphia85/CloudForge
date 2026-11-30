@@ -58,3 +58,12 @@ text, attach requirement-specific evidence and size the owner-selected slices.
 The competitive benchmark document records official product sources for all
 16 peers. Matched demonstrations, quote validation and competitive claims
 remain open. The testing plan applies to every approved slice.
+
+## Traceability verification boundary
+
+The preliminary ID register and validation script reconcile 585 rows and
+all seven classification values. Zero rows currently satisfy the full
+enrichment definition described in the matrix guide. Five rows received
+targeted acceptance and architecture review. Finish source-description
+reconciliation and per-row mappings before treating the preliminary
+74–133 engineer-week range as an implementation commitment.
