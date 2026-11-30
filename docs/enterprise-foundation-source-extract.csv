@@ -4,17 +4,22 @@ CF-1.10-03,Air-gapped deployment.
 CF-1.10-05,Role-based access control.
 CF-1.10-06,Field-level permissions.
 CF-1.10-07,Multi-factor authentication.
+CF-1.10-09,Encryption in transit and at rest.
 CF-1.10-10,Tenant isolation.
 CF-1.10-11,Security audit logging.
 CF-1.10-12,Session management.
 CF-1.10-13,Backup verification.
+CF-1.10-15,Configurable data retention.
 CF-7-01,Tenant isolation testing.
 CF-7-02,Employee record access restrictions.
 CF-7-03,Applicant record access restrictions.
 CF-7-04,Separation of employee and applicant permissions.
 CF-7-05,Field-level security.
+CF-7-06,Encryption of sensitive information.
+CF-7-07,Secure document storage.
 CF-7-08,Restricted medical information access.
 CF-7-09,Restricted compensation information access.
+CF-7-11,Configurable retention and deletion policies.
 CF-7-14,Data access audit logs.
 CF-7-15,Data modification audit logs.
 CF-7-22,Backup and recovery verification.

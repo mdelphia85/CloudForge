@@ -1300,3 +1300,20 @@ a verified last-good bundle, then recover and repeat scanning and restart.
 Demonstrate encrypted backup, restoration and dual customer key custody.
 Record timings and evidence without capturing private keys or customer
 records. Hosted internal networks verify software setup only.
+
+A separate local SQL rehearsal archived the 11 migration files from
+Railway's deployed source `499440f14b4e58c0a72c43248ba580a630cce5f1`.
+The candidate preserved a synthetic 7.125-unit stock balance and project
+reference while upgrading to 24 migrations and backfilling the existing
+admin membership. A cloned pre-upgrade database retained the 11-migration
+schema and the same balance. This establishes source-schema compatibility
+in a disposable PostgreSQL 19 instance. The production PostgreSQL service
+is configured for `ghcr.io/railwayapp-templates/postgres-ssl:18`. The
+exact production patch, applied migration state, application image digest,
+backup compatibility and artifact custody are unverified. No live database
+was queried.
+
+A targeted Semgrep pass on the inventory change and its regression test
+ran 210 rules with zero findings. A Gitleaks scan of the candidate's
+optimization commit range reported zero leaks. These checks do not close
+independent security or OT/IT review.

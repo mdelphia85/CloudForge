@@ -242,5 +242,5 @@ Keep both draft release PRs separate from enterprise application work.
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
 payroll or employment reviews are outside this estimate. The first policy
-subset has 22 detailed rows. The full first-slice dependency review remains
+subset has 27 detailed rows. The full first-slice dependency review remains
 open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
