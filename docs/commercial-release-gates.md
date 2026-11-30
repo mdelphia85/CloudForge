@@ -1097,3 +1097,34 @@ These items cannot be asserted merely from an automated repository test:
 
 Until these checks are explicitly signed off: **NO MERGE, NO PRODUCTION
 ACTIVATION, NO CUSTOMER LICENSING AS A FINISHED PRODUCT.**
+
+### Production-mode performance verification
+
+The baseline was `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Used
+`npm run build -- --webpack` and the generated standalone server, Node
+24.22.3, a loopback PostgreSQL 19.0 fixture, a restricted application
+role, two synthetic licensed tenants, application pool size 10, database
+max_connections 100, and a shared 2-CPU/8-GiB environment. The default
+Turbopack build attempted to bind a worker port in the local sandbox and
+failed with EPERM. Hosted CI tests the default build configuration.
+No production service received load.
+
+The baseline exercised authenticated inventory reads and receipts and
+tenant-scoped operational reports in 1, 10, 25, 50, 100 and 200-client
+waves. The 120-second, 50-client wave delivered 212.31 requests/s, 210 ms
+p50, 378 ms p95 and 502 ms p99. The other waves ran for 8 seconds each.
+The 33,250 measured requests had zero unexpected failures and both
+tenant balances reconciled to 1,486 and 1,412 receipts.
+
+On the same restricted PostgreSQL role and tenant scope, an alternating
+five-run query profile with 15,002 stock rows returned identical records
+before and after a window aggregate replaced the correlated stock-total
+subquery. Median SQL execution moved from 154.274 ms to 53.688 ms.
+The previous plan ran the aggregate 15,002 times and touched 120,299
+shared buffer hits. The alternative used a window aggregate with 293
+shared buffer hits. Explicit tenant filtering, tenant-partitioned totals,
+decimal output and record ordering are preserved. A new two-bin test
+checks totals and per-bin balances. All 55 focused integration tests
+passed, including the 32 prior workflows and the two-tenant fixture.
+Full performance qualification, sustained and endurance evidence and
+broader production-like workload coverage remain separate requirements.

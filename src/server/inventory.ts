@@ -121,8 +121,7 @@ export async function listInventory(user: AuthenticatedUser): Promise<InventoryI
             s.on_hand::text AS "onHand", i.reorder_point::text AS reorder, i.unit,
             i.auto_reorder_enabled AS "autoReorderEnabled",
             i.auto_reorder_quantity::text AS "autoReorderQuantity",
-            (SELECT COALESCE(SUM(s2.on_hand),0)::text FROM inventory_stock s2
-              WHERE s2.item_id=i.id AND s2.organization_id=i.organization_id) AS "totalOnHand",
+            COALESCE(SUM(s.on_hand) OVER (PARTITION BY i.organization_id, i.id),0)::text AS "totalOnHand",
             CASE WHEN s.on_hand = 0 THEN 'Out of stock'
                  WHEN s.on_hand <= i.reorder_point THEN 'Low stock'
                  ELSE 'Healthy' END AS state,
