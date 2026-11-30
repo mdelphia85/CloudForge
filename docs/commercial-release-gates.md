@@ -873,6 +873,50 @@ format remains generic, and unexpected API exceptions and failed DB
 rollbacks use bounded log messages. A red-to-green unit test demonstrated
 that a controlled internal exception is excluded from the application log.
 
+The Debian-to-Alpine restore test now checks actual locale and extension
+metadata. It removes public connection permission on its disposable
+recovered database, runs the real on-premises migrator, and checks the
+restricted role both before and after tenant context is set. A local
+red-to-green test reproduced the hard-coded grant on the wrong database.
+The grant now targets the configured recovery database.
+
+The migration runner takes its advisory lock before creating migration
+history and logs the migration name plus SQLSTATE on SQL failure. The
+new disposable interruption test terminates the migration connection
+during a transaction. The staged DDL and history row are absent afterward.
+Two concurrent retry processes then both exit successfully and exactly
+one applies the migration. The focused interrupted-migration and
+candidate rollback tests both passed locally.
+
+Run 46351512291 on
+`925309d` passed all five jobs and 245 framework tests (53 application
+unit, 186 PostgreSQL integration, six gateway), with no failures or
+skips. Hosted Playwright passed the administrator, operator and mobile
+viewer paths, including cross-module record creation, field-service
+assignment visibility, operator MFA and one-use recovery, and
+administrator PLC approval and byte-exact download. Backup returned a
+failure while PostgreSQL was stopped, published no artifact, and passed
+its retry after recovery. A wrong key and a truncated legacy archive
+both failed before creating a recovery database. The staging fixture
+recovered 24 authenticated reads in 885 ms after database restart,
+then generated the overdue maintenance occurrence exactly once.
+
+The hosted development rehearsal upgraded from 21 to 24 migrations,
+confirmed the authenticated candidate, restored the pre-upgrade database
+in isolation, and authenticated on the earlier binary. It checked MFA,
+licensing, inventory, audit retention, project data and engineering
+bytes. Restore to authenticated completion was 4,732 ms, and the newest
+tracked fixture was 23,162 ms old when backup started.
+
+| Image in run 46351512291 | Digest | Trivy findings |
+| --- | --- | --- |
+| Application | `sha256:3852e75e8bd458578a99d419b267b29a33544a786439722952e2b64ac2e1397c` | 0 |
+| PostgreSQL 18.7 Alpine | `sha256:1c051168b20ecc3bb663110284d5ceda00289daed1673cbee12dd482e47b9507` | 0 |
+| ClamAV | `sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56` | 0 |
+
+[Passing acceptance CI run](https://github.com/mdelphia85/CloudForge/actions/runs/46351512291)
+[Browser, recovery, rollback and scan logs](https://github.com/mdelphia85/CloudForge/actions/runs/46351512291/job/141625900608)
+
 The first-release rehearsal selects development commit
 `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`. Repository tags and release
 listings supplied no supported commercial release. The development test

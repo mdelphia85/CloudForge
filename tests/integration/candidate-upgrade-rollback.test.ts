@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { expect, it, vi } from "vitest";
 import * as setup from "@/app/api/auth/mfa/setup/route";
@@ -103,7 +105,8 @@ it("upgrades a populated pre-022 schema and restores the pre-upgrade database sn
     await writeFile(join(previousMigrations, auditMigration), "CREATE TABLE upgrade_probe(value integer); SELECT 1 / 0;");
     const failed = runMigrations(temporary);
     expect(failed.status).not.toBe(0);
-    expect(failed.output).toContain("division by zero");
+    expect(failed.output).toContain(`Migration ${auditMigration} failed (SQLSTATE 22012).`);
+    expect(failed.output).not.toContain("division by zero");
     const rolledBack = await testPool().query(
       "SELECT to_regclass('upgrade_probe') AS probe, EXISTS(SELECT FROM schema_migrations WHERE name=$1) AS applied",
       [auditMigration],
@@ -179,3 +182,75 @@ it("upgrades a populated pre-022 schema and restores the pre-upgrade database sn
     }
   }
 }, 60_000);
+
+it("recovers a disconnected migration and serializes fresh schema bootstrap", async () => {
+  const connection = new URL(assertSafeTestDatabaseUrl({ TEST_DATABASE_URL: process.env.TEST_DATABASE_URL }));
+  const target = new URL(connection);
+  const database = "cloudforge_interrupt_test_" + randomUUID().replaceAll("-", "");
+  target.pathname = "/" + database;
+  assertSafeTestDatabaseUrl({ TEST_DATABASE_URL: target.href, DATABASE_URL: connection.href });
+  connection.pathname = "/postgres";
+  const controller = new pg.Client({ connectionString: connection.href });
+  const temporary = await mkdtemp(join(tmpdir(), "cloudforge-interrupt-test-"));
+  const directory = join(temporary, "migrations");
+  const fixtures = new pg.Client({ connectionString: target.href });
+  const migration = join(directory, "001_interrupt_fixture.sql");
+  const runner = (name: string) => {
+    const url = new URL(target);
+    url.searchParams.set("application_name", name);
+    const child = spawn(process.execPath, [join(process.cwd(), "scripts/migrate.mjs")], {
+      cwd: temporary, env: { ...process.env, DATABASE_URL: url.href, NODE_ENV: "test" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", chunk => { output += String(chunk); });
+    child.stderr.on("data", chunk => { output += String(chunk); });
+    return new Promise<{status: number | null; output: string}>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", status => resolve({ status, output }));
+    });
+  };
+
+  let created = false;
+  try {
+    await controller.connect();
+    await controller.query("CREATE DATABASE " + controller.escapeIdentifier(database));
+    created = true;
+    await fixtures.connect();
+    await mkdir(directory);
+    await writeFile(migration, "CREATE TABLE interrupted_probe(marker text); SELECT pg_sleep(10);");
+    const interrupted = runner("cf_interrupted_migration");
+    let disconnected = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const result = await controller.query<{terminated: boolean}>(
+        "SELECT pg_terminate_backend(pid) AS terminated FROM pg_stat_activity " +
+        "WHERE datname=$1 AND application_name='cf_interrupted_migration' AND wait_event='PgSleep'", [database],
+      );
+      if (result.rows[0]?.terminated) {
+        disconnected = true;
+        break;
+      }
+      await setTimeout(75);
+    }
+    expect(await interrupted).toMatchObject({ status: 1 });
+    expect(disconnected).toBe(true);
+    expect((await fixtures.query(
+      "SELECT to_regclass('interrupted_probe') AS probe, (SELECT count(*)::int FROM schema_migrations) AS applied",
+    )).rows).toEqual([{ probe: null, applied: 0 }]);
+
+    await fixtures.query("DROP TABLE schema_migrations");
+    await writeFile(migration, "CREATE TABLE interrupted_probe(marker text); SELECT pg_sleep(0.2);");
+    const retries = await Promise.all([runner("cf_migrate_first"), runner("cf_migrate_second")]);
+    expect(retries.map(result => result.status), retries.map(result => result.output).join("\n")).toEqual([0, 0]);
+    expect(retries.filter(result => result.output.includes("Applied 001_interrupt_fixture.sql"))).toHaveLength(1);
+    expect((await fixtures.query("SELECT name FROM schema_migrations")).rows).toEqual([{ name: "001_interrupt_fixture.sql" }]);
+  } finally {
+    try {
+      await fixtures.end();
+      if (created) await controller.query("DROP DATABASE " + controller.escapeIdentifier(database) + " WITH (FORCE)");
+    } finally {
+      await controller.end();
+      await rm(temporary, { recursive: true, force: true });
+    }
+  }
+}, 40_000);

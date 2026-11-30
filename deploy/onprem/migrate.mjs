@@ -43,7 +43,7 @@ try {
       END IF;
     END $$`);
   await client.query("ALTER ROLE cloudforge_app NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION");
-  await client.query("GRANT CONNECT ON DATABASE cloudforge TO cloudforge_app");
+  await client.query("GRANT CONNECT ON DATABASE " + client.escapeIdentifier(database) + " TO cloudforge_app");
   await client.query("GRANT USAGE ON SCHEMA public TO cloudforge_app");
   await client.query("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO cloudforge_app");
   await client.query("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO cloudforge_app");

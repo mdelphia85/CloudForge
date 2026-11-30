@@ -69,12 +69,18 @@ try {
 
       if (role === "admin") {
         for (const accountRole of ["operator", "viewer"]) {
-          const response = await context.request.post(origin + "/api/users", {
-            headers: { Origin: origin },
-            data: { email: accountRole + "@browser.example.test", displayName: "Browser " + accountRole, role: accountRole, password },
-          });
+          await page.getByRole("button", { name: "Add user", exact: true }).click();
+          const accountForm = page.getByRole("dialog");
+          await accountForm.locator('input[name="displayName"]').fill("Browser " + accountRole);
+          await accountForm.locator('input[name="email"]').fill(accountRole + "@browser.example.test");
+          await accountForm.locator('select[name="role"]').selectOption(accountRole);
+          await accountForm.locator('input[name="password"]').fill(password);
+          const created = page.waitForResponse(response => response.url() === origin + "/api/users" && response.request().method() === "POST");
+          await accountForm.getByRole("button", { name: "Save", exact: true }).click();
+          const response = await created;
           assert.equal(response.status(), 201, "Create synthetic " + accountRole);
           const { user } = await response.json();
+          await accountForm.waitFor({ state: "hidden" });
           if (accountRole === "viewer") viewerId = user.id;
         }
       }
@@ -144,6 +150,15 @@ try {
           await page.getByRole("heading", { name: "Browser PLC program · revisions", exact: true }).waitFor();
           assert.equal(await page.getByRole("button", { name: "Approve release", exact: true }).count(), 0);
           assert.equal(await page.getByRole("link", { name: "Download", exact: true }).count(), 0);
+
+          await page.getByRole("button", { name: "Other Document Record", exact: true }).click();
+          const saveProcedure = page.getByRole("button", { name: "Save record", exact: true });
+          const procedure = page.locator("form").filter({ has: saveProcedure });
+          await procedure.locator('select[name="project_id"]').selectOption({ label: projectLabel });
+          await procedure.locator('input[name="title"]').fill("Browser operating procedure");
+          await procedure.locator('select[name="kind"]').selectOption("sop");
+          await saveProcedure.click();
+          await page.getByRole("row").filter({ hasText: "Browser operating procedure" }).waitFor();
         }
         if (role === "operator" && name === "Field service") {
           const equipment = await context.request.get(origin + "/api/operations/assets");
@@ -166,6 +181,7 @@ try {
           }
           if (name === "Drawing & PLC/HMI Library") {
             await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
+            await page.getByRole("row").filter({ hasText: "Browser operating procedure" }).waitFor();
             assert.equal(await page.getByRole("button", { name: "Upload PLC Code", exact: true }).count(), 0);
           }
         }
