@@ -666,6 +666,44 @@ gateway reported zero vulnerabilities. Semgrep reported zero findings.
 The five redacted secret-scan alerts were migration filenames and a
 synthetic test hash, confirmed in source.
 
+### Verified PostgreSQL remediation build
+
+Engineering SHA `18dcb83e980ff166332b7f1766e2fb7dfa087499` passed all five
+jobs against the exact SHA. The evidence-only follow-up is validated by
+the branch's current PR checks. [Engineering CI run](https://github.com/mdelphia85/CloudForge/actions/runs/46342421457)
+[Current candidate SHA and checks](https://github.com/mdelphia85/CloudForge/pull/24/checks)
+
+| Job | Result |
+| --- | --- |
+| [Lint, TypeScript, unit and gateway](https://github.com/mdelphia85/CloudForge/actions/runs/46342421457/job/141596923227) | Passed. 52 application unit and 6 gateway tests. Existing navigation lint warning. |
+| [PostgreSQL integration](https://github.com/mdelphia85/CloudForge/actions/runs/46342421457/job/141596923630) | Passed. 184 tests with patched PostgreSQL 18.7 and real ClamAV. |
+| [Production build](https://github.com/mdelphia85/CloudForge/actions/runs/46342421457/job/141596923680) | Passed. |
+| [Production dependency audit](https://github.com/mdelphia85/CloudForge/actions/runs/46342421457/job/141596923523) | Passed. Zero application and gateway findings. |
+| [On-premises stack and Trivy](https://github.com/mdelphia85/CloudForge/actions/runs/46342421457/job/141596923649) | Passed. Restricted roles, logical distribution transfer, encrypted backup, corrupt archive rejection, fresh offline startup and offline license persistence. |
+
+Total framework counts were **242 passed, 0 failed, 0 skipped**. The
+container job separately exercised the on-premises smoke checks.
+
+| Scanned image | CI image digest | Low | Medium | High | Critical |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Application | `sha256:6cd7f863377cbb164b4017885de8830c98f8d9ab9413e16a71b18baea4265bdd` | 4 | 7 | 0 | 0 |
+| PostgreSQL 18.7, Alpine 3.24, patched | `sha256:797d4a9edf43ede0ad5c78f8f2325e297dd1b8b252e92816802a0ffafb40d6c2` | 4 | 6 | 0 | 0 |
+| ClamAV | `sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56` | 0 | 0 | 0 | 0 |
+
+Trivy 0.76.2 scanned all packages with the default vulnerability sources.
+The image test confirmed the absence of the old Go helper, correct
+privilege transition and the expected PostgreSQL and patched packages.
+The default Debian profile retains the legacy risk. Selecting the
+validated profile and rehearsing a logical restore with site-specific
+data, collations and extensions remain release requirements.
+
+On the GitHub-hosted on-premises fixture, the final engineering build
+completed 256 reads at concurrency 64 with zero errors, 338.50 requests/s,
+p50 158.94 ms, p95 342.22 ms and p99 406.47 ms. Simulated disconnected
+restore to authenticated access took 3,187 ms. The newest tracked fixture
+was 18,875 ms old at backup start. These are bounded test measurements
+and establish no production SLA, capacity or recovery target.
+
 ### Gate closure review
 
 | Gate | Technical evidence and state | Remaining evidence and owner |
