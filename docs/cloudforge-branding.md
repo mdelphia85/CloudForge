@@ -29,3 +29,16 @@ CI artifact contains screenshots from the disposable authenticated environment.
 
 Use [draft PR #25 checks](https://github.com/mdelphia85/CloudForge/pull/25/checks)
 to select the CI run for the commit being reviewed.
+
+## CloudForge.live source
+
+Read-only Railway metadata maps the custom domain to the CloudForge
+production service. Its GitHub source is `mdelphia85/CloudForge`, branch
+`main`. The main source tree exposes the application root, operations and
+equipment routes. The inspected production project lists CloudForge and
+Postgres services. No separate marketing service was identified in that
+project. The branding draft remains a separate branch.
+
+The authenticated screenshot suite also exercises the MFA enrollment
+entry, recovery entry and member administration at all seven viewport
+widths. Screenshots precede display of MFA secrets and recovery codes.

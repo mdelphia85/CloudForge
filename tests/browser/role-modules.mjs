@@ -75,6 +75,25 @@ async function verifyBrand(page, width, variant) {
   assert.match(await logo.getAttribute("alt"), /CloudForge/);
 }
 
+
+async function captureCompactBrand(page, surface, heading, control) {
+  const viewport = page.viewportSize();
+  try {
+    await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1000 });
+      await verifyBrand(page, width, "cloudforge-wordmark");
+      await verifyFooter(page);
+      const bounds = await control.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, surface);
+      await page.screenshot({ path: join(screenshots, `${surface}-${width}.png`), fullPage: true });
+    }
+    console.log(surface + " branding verified at all seven widths.");
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
 try {
   if (screenshots) {
     await mkdir(screenshots, { recursive: true });
@@ -279,6 +298,8 @@ try {
 
         await page.goto(origin);
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();
+        if (screenshots) await captureCompactBrand(page, "mfa-enrollment", "Set up multi-factor authentication",
+          page.getByRole("button", { name: "Start authenticator setup", exact: true }));
         await page.getByLabel("Confirm your password", { exact: true }).fill(password);
         await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
         const uri = await page.getByRole("textbox", { name: "Authenticator setup URI", exact: true }).inputValue();
@@ -292,6 +313,8 @@ try {
         await page.getByPlaceholder("6-digit code or recovery code").fill(recovery);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).waitFor();
+        if (screenshots) await captureCompactBrand(page, "mfa-recovery", "Replace lost authenticator",
+          page.getByRole("button", { name: "Replace lost authenticator", exact: true }));
         const replay = await context.request.post(origin + "/api/auth/login", {
           headers: { Origin: origin },
           data: { email: "operator@browser.example.test", password, mfaCode: recovery },
@@ -308,6 +331,12 @@ try {
   try {
     const page = await adminContext.newPage();
     const navigation = await signIn(page, adminEmail, adminPassword);
+    if (screenshots) {
+      await page.goto(origin + "/organization/members");
+      await captureCompactBrand(page, "member-administration", "Organization Members",
+        page.getByRole("link", { name: "Back to CloudForge", exact: true }));
+      await page.goto(origin);
+    }
     await navigation.getByRole("link", { name: "Operations", exact: true }).click();
     await page.getByRole("button", { name: "Drawing & PLC/HMI Library", exact: true }).click();
     const document = page.getByRole("row").filter({ hasText: "Browser PLC program" });
