@@ -10,7 +10,14 @@ export type OrganizationContext = {
   organizationId: string;
   userId: string;
 };
-const context = new AsyncLocalStorage<OrganizationContext>();
+declare global {
+  var cloudForgeOrganizationContext: AsyncLocalStorage<OrganizationContext> | undefined;
+}
+
+// Next.js can bundle API routes separately in the same process. The shared
+// connection pool and every route must consult the same request-local store.
+const context = globalThis.cloudForgeOrganizationContext ??=
+  new AsyncLocalStorage<OrganizationContext>();
 
 export function activeOrganizationContext(): OrganizationContext | undefined {
   return context.getStore();
