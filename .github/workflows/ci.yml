@@ -158,6 +158,13 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f deploy/onprem/postgres.Dockerfile -t "$CLOUDFORGE_POSTGRES_IMAGE" deploy/onprem
+          docker run --rm --entrypoint sh "$CLOUDFORGE_POSTGRES_IMAGE" -ec '
+            test ! -e /usr/local/bin/gosu
+            test "$(su-exec postgres id -un)" = postgres
+            apk info -e libxml2=2.13.9-r5
+            apk info -e su-exec=0.3-r0
+            postgres --version
+          '
           docker compose build
           docker compose up -d --no-build --pull missing
           for attempt in $(seq 1 60); do
@@ -424,6 +431,7 @@ jobs:
             -o "$scanner" https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
           printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf "$scanner" | sha256sum -c -
           tar -xzf "$scanner" -C "$scan_dir" trivy
+          blocking_images=0
           for image in cloudforge-onprem:local "$CLOUDFORGE_POSTGRES_IMAGE" clamav/clamav:stable; do
             docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
             "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
@@ -431,9 +439,14 @@ jobs:
             "$scan_dir/trivy" convert --format table "$scan_dir/report.json"
             jq -c '.Results[]? | .Target as $target | .Vulnerabilities[]? |
               select(.Severity == "CRITICAL" or .Severity == "HIGH") |
-              {target: $target, id: .VulnerabilityID, package: .PkgName, installed: .InstalledVersion,
-               fixed: .FixedVersion, status: .Status, advisory: .PrimaryURL}' "$scan_dir/report.json"
+              {target: $target, id: .VulnerabilityID, severity: .Severity, package: .PkgName,
+               installed: .InstalledVersion, fixed: .FixedVersion, status: .Status, advisory: .PrimaryURL}' "$scan_dir/report.json"
+            if jq -e 'any(.Results[]?.Vulnerabilities[]?; .Severity == "CRITICAL" or .Severity == "HIGH")' "$scan_dir/report.json" >/dev/null; then
+              echo "High or critical vulnerabilities were reported for $image."
+              blocking_images=$((blocking_images + 1))
+            fi
           done
+          test "$blocking_images" -eq 0
 
       - name: Diagnostic logs on failure
         if: failure()

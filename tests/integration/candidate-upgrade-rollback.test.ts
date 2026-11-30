@@ -153,6 +153,21 @@ it("upgrades a populated pre-022 schema and restores the pre-upgrade database sn
     vi.stubEnv("DATABASE_URL", snapshot.href);
     expect((await call(h.ready.GET)).status).toBe(503);
     await verifyApplication();
+
+    // Simulate a database error in the disposable restored snapshot.
+    const restoredDatabase = new pg.Client({ connectionString: snapshot.href });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await restoredDatabase.connect();
+      await restoredDatabase.query("ALTER TABLE schema_migrations RENAME TO unavailable_migration_history");
+      expect(await call(h.ready.GET)).toMatchObject({
+        status: 503, body: { status: "not_ready", service: "cloud-forge" },
+      });
+      expect(log.mock.calls).toEqual([["Readiness check failed."]]);
+    } finally {
+      log.mockRestore();
+      await restoredDatabase.end();
+    }
   } finally {
     try {
       await closeDatabases();

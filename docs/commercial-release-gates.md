@@ -640,6 +640,32 @@ from the stock image to building the same patched recipe as the on-premises
 job, so the complete suite exercises the proposed database runtime.
 [First patched-image run](https://github.com/mdelphia85/CloudForge/actions/runs/46289189660)
 
+The next run passed all five jobs and all 242 tests on the patched image.
+The on-premises fixture completed 256 inventory reads at concurrency 64,
+with zero errors, 237.34 requests/s, p50 224.06 ms, p95 462.45 ms and
+p99 510.09 ms. The logical distribution transfer and encrypted and offline
+restore checks passed. Authenticated restore took 4,401 ms, with a
+23,313 ms age for the newest tracked fixture at backup start.
+Trivy recorded zero high and zero critical application or Alpine package
+findings. It still found the original gosu in the database image's lower
+layers (25 high and one critical). That scan did not close the database
+security finding. The revised recipe ships only the patched filesystem to
+exclude the old binary from the distributed layers, preserves the upstream
+runtime settings, and makes a high or critical finding fail the CI job.
+[CI run on `31f3fe76352709b27c14aa47e86419db10329a1e`](https://github.com/mdelphia85/CloudForge/actions/runs/46289515461)
+[Container evidence](https://github.com/mdelphia85/CloudForge/actions/runs/46289515461/job/141429671466)
+
+A second upgrade regression reproduced raw PostgreSQL exception details in
+readiness logs when migration history was inaccessible. The handler now
+logs a fixed event. The focused retest and full 184-test local integration
+run passed with real ClamAV and disposable PostgreSQL. Local Node failed
+three gateway worker processes at a native assertion. The unmodified
+gateway suite then passed six tests on the standard Node 24 distribution,
+and the hosted CI also passed it. Full npm audits of the main app and
+gateway reported zero vulnerabilities. Semgrep reported zero findings.
+The five redacted secret-scan alerts were migration filenames and a
+synthetic test hash, confirmed in source.
+
 ### Gate closure review
 
 | Gate | Technical evidence and state | Remaining evidence and owner |

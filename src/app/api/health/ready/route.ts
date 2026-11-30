@@ -85,8 +85,8 @@ export async function GET() {
       }
     }
     return NextResponse.json({ status: "ready", service: "cloud-forge" });
-  } catch (error) {
-    console.error("Readiness check failed.", error);
+  } catch {
+    console.error("Readiness check failed.");
     return NextResponse.json(
       { status: "not_ready", service: "cloud-forge" },
       { status: 503 },

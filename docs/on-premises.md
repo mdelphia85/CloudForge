@@ -180,21 +180,43 @@ encrypted backup and restore, but it is not a substitute for such a drill.
 
 ## Air-gapped installation
 
-Build and validate the exact application image on a controlled staging machine
-with a documented bill of materials and integrity hashes. Transfer images using
-a trusted, malware-scanned removable medium as permitted by site policy.
+Build and validate the application and selected PostgreSQL image on a
+controlled packaging machine. The example uses the patched PostgreSQL
+candidate for a fresh installation. For an existing Debian PostgreSQL
+volume, use the approved Debian image or rehearse a logical backup and
+restore into a fresh Alpine volume, including site-specific collation and
+extension checks. Physical data-directory reuse across distributions is
+outside the tested upgrade path.
+
+On the connected packaging host, assemble the image bundle and record its
+checksum and image IDs with the release bill of materials.
 
 ```sh
-docker save cloudforge-onprem:local postgres:18 clamav/clamav:stable -o cloudforge-images.tar
-# Copy tar to approved offline site, check its hash, then:
-docker load -i cloudforge-images.tar
-# Set CLOUDFORGE_CLAMAV_MAX_SIGNATURE_AGE_DAYS to the site's approved limit.
+docker compose build
+docker build -f deploy/onprem/postgres.Dockerfile \
+  -t cloudforge-postgres:18.7-alpine3.24-offline deploy/onprem
+docker pull clamav/clamav:stable
+docker image inspect --format '{{.Id}} {{json .RepoDigests}}' \
+  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24-offline clamav/clamav:stable
+docker image save -o cloudforge-images.tar \
+  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24-offline clamav/clamav:stable
+sha256sum cloudforge-images.tar > cloudforge-images.tar.sha256
+```
+
+Transfer the archive and trusted checksum record on approved media. Verify
+the checksum before loading, then compare the imported image IDs to the
+release bill of materials. Set the scanner signature age limit to the
+site's approved policy.
+
+```sh
+sha256sum -c cloudforge-images.tar.sha256
+docker image load -i cloudforge-images.tar
+export CLOUDFORGE_POSTGRES_IMAGE=cloudforge-postgres:18.7-alpine3.24-offline
 APP_ORIGIN=https://cloudforge.internal.example CLOUDFORGE_CLAMAV_HOST=clamav \
   docker compose -f compose.yaml -f deploy/onprem/compose.airgap.yaml \
   -f deploy/onprem/compose.offline-scanner.yaml --profile commercial up -d --no-build --pull never
 ```
 
-The site must already have the trusted app and PostgreSQL images locally.
 Application migrations and license signature verification do not need an online
 license service. If outbound networking is prohibited, enforce that requirement
 at the physical firewall/host network policy. Merely being called "air-gapped"
