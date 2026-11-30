@@ -1118,3 +1118,24 @@ role journeys, authorized alert delivery and retention, site collation
 and rollback acceptance, physical equipment and air-gap checks, and
 independent security and commercial approval. Both release decisions
 remain NO-GO.
+### 2026-11-30 targeted candidate regression
+
+The tested application commit was
+`f9cdc6a4b57e0731b366f795101f37b5566b0d02`. Actual job logs for
+[run 46353266359](https://github.com/mdelphia85/CloudForge/actions/runs/46353266359)
+confirmed 53 unit, 187 PostgreSQL integration and six gateway tests passed,
+along with the production build and the three container scans.
+
+- `npm test` passed 53 of 53 locally.
+- `npm test --prefix gateway` passed six of six with network access and an
+  isolated writable `XDG_CONFIG_HOME`. Initial runs encountered a Node
+  runtime assertion with network restrictions and an OPC UA PKI directory
+  creation error. The test configuration was corrected without changing code.
+- `npm run test:integration -- tests/integration/row-level-security.test.ts tests/integration/audit-constraints.test.ts tests/integration/commercial-two-tenant-e2e.test.ts tests/integration/mfa-security.test.ts tests/integration/licensing-foundation.test.ts`
+  passed 38 of 38 against a fresh local PostgreSQL 19 fixture. The initial
+  invocation was stopped by the database guard before executing tests. The
+  retest used a dedicated test role and database. This local two-tenant suite
+  uses a scanner protocol fixture and does not extend the real ClamAV evidence.
+- The sustained mixed-workload HTTP test, full browser lifecycles and
+  monitoring delivery tests remain open. Local Docker daemon access was
+  denied. Physical and external acceptance requirements remain open.
