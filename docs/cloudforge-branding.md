@@ -48,3 +48,14 @@ context correction. The hosted browser suite covers invitation entry at all
 seven widths, verifies the missing-token alert and disabled submit action,
 and checks keyboard focus on the named password field. The screenshot test
 does not submit an invitation or expose an invitation token.
+
+The branch also incorporates the candidate's tenant-partitioned inventory
+query improvement. Chromium with axe-core 4.10.3 flagged contrast in the
+login subtitle and security note at 320 px. A scoped color correction
+cleared those findings. The local retest had zero automated violations
+or incomplete findings in 14 scans covering both the login and missing
+invitation-token screens at all seven viewport widths. The local run
+exercised rendering with a development server. Hosted CI covers actual
+authenticated browser workflows in an isolated production-mode stack.
+Manual assistive-technology evaluation and full lifecycle coverage remain
+open.
