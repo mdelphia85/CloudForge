@@ -13,6 +13,18 @@ const tabs = [
   "Projects", "Tasks & milestones", "Equipment & engineering", "Engineering BOM",
   "Drawing & PLC/HMI Library", "Production floor", "Purchasing", "Field service",
 ];
+const projectLabel = "BROWSER · Browser integration project";
+const assetLabel = "BROWSER-ASSET · Browser workcell";
+const stockLabel = "BROWSER-STOCK · Browser test stock";
+const records = new Map([
+  ["Projects", { text: "Browser integration project", values: { code: "BROWSER", name: "Browser integration project", customer: "Synthetic customer" } }],
+  ["Tasks & milestones", { text: "Browser handoff task", values: { title: "Browser handoff task" }, selects: { project_id: projectLabel, discipline: "Engineering" } }],
+  ["Equipment & engineering", { text: "Browser workcell", values: { asset_tag: "BROWSER-ASSET", name: "Browser workcell", customer_site: "Synthetic plant" }, selects: { project_id: projectLabel } }],
+  ["Engineering BOM", { text: "BROWSER-STOCK", values: { required_qty: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
+  ["Production floor", { text: "Browser production job", values: { job_code: "BROWSER-JOB", title: "Browser production job", planned_qty: "5" }, selects: { project_id: projectLabel, asset_id: assetLabel } }],
+  ["Purchasing", { text: "Browser test stock", values: { quantity: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
+  ["Field service", { text: "Browser field service job", values: { title: "Browser field service job" }, selects: { project_id: projectLabel, asset_id: assetLabel } }],
+]);
 const browser = await chromium.launch();
 try {
   for (const role of roles) {
@@ -60,6 +72,13 @@ try {
       }
       if (role === "viewer") {
         await page.getByText("Browser test stock", { exact: true }).waitFor();
+        const search = page.getByRole("textbox", { name: "Search inventory" });
+        await search.fill("NO-MATCH-BROWSER");
+        await page.getByText("No items found", { exact: true }).waitFor();
+        await search.fill("BROWSER-STOCK");
+        await page.getByText("Browser test stock", { exact: true }).waitFor();
+        await page.getByRole("combobox", { name: "Filter by location" }).selectOption("Warehouse");
+        assert.equal(await page.getByText("Browser test stock", { exact: true }).count(), 1);
         const blocked = await context.request.post(origin + "/api/inventory", { headers: { Origin: origin }, data: {} });
         assert.equal(blocked.status(), 403);
       }
@@ -72,6 +91,42 @@ try {
         await page.getByRole("heading", { name, exact: true }).waitFor();
         const control = name === "Drawing & PLC/HMI Library" ? "Other Document Record" : "New record";
         assert.equal(await page.getByRole("button", { name: control, exact: true }).count(), role === "viewer" ? 0 : 1, role + " " + name);
+        const fixture = records.get(name);
+        if (role === "operator" && fixture) {
+          await page.getByRole("button", { name: control, exact: true }).click();
+          const save = page.getByRole("button", { name: "Save record", exact: true });
+          const form = page.locator("form").filter({ has: save });
+          for (const [field, value] of Object.entries(fixture.values)) {
+            await form.locator(`input[name="${field}"]`).fill(value);
+          }
+          for (const [field, label] of Object.entries(fixture.selects ?? {})) {
+            await form.locator(`select[name="${field}"]`).selectOption({ label });
+          }
+          await save.click();
+          const row = page.getByRole("row").filter({ hasText: fixture.text });
+          await row.waitFor();
+          if (name === "Projects") {
+            await row.getByRole("button", { name: "Active", exact: true }).click();
+            await row.getByRole("cell", { name: "active", exact: true }).waitFor();
+          }
+        }
+        if (role === "operator" && name === "Drawing & PLC/HMI Library") {
+          await page.getByRole("button", { name: "Upload PLC Code", exact: true }).click();
+          await page.getByLabel("Project", { exact: true }).selectOption({ label: projectLabel });
+          await page.getByLabel(/Program \/ Drawing Title/).fill("Browser PLC program");
+          await page.getByLabel(/Actual Engineering File/).setInputFiles({
+            name: "browser-program.acd", mimeType: "application/octet-stream", buffer: Buffer.from([1, 2, 3, 254]),
+          });
+          await page.getByRole("button", { name: "Upload Engineering File", exact: true }).click();
+          await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
+        }
+        if (role === "viewer") {
+          if (fixture) await page.getByRole("row").filter({ hasText: fixture.text }).waitFor();
+          if (name === "Drawing & PLC/HMI Library") {
+            await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
+            assert.equal(await page.getByRole("button", { name: "Upload PLC Code", exact: true }).count(), 0);
+          }
+        }
       }
       await page.goto(origin + "/operations/phase3");
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();

@@ -794,6 +794,48 @@ customer-held keys remain open.
 [Acceptance CI run](https://github.com/mdelphia85/CloudForge/actions/runs/46348868031)
 [Container, browser and staging logs](https://github.com/mdelphia85/CloudForge/actions/runs/46348868031/job/141617508985)
 
+A new two-tenant timed integration test produced HTTP 409 when both
+organizations submitted an otherwise valid receipt with the same idempotency
+key. The original uniqueness constraint was global. Migration 023 adds
+uniqueness on `(organization_id, idempotency_key)`, and readiness requires
+that migration. The focused retest passed 30 tests, including both tenants'
+same-key writes, same-tenant duplicate rejection, exact balance reconciliation,
+the existing movement regression, and the failed-upgrade test. Similar
+constraints still need a route-by-route review in purchasing, production,
+field service and maintenance. Their individual key handling and supported
+replay behavior were outside this inventory fix.
+
+The two-tenant route-handler workload is reproducible with
+`CLOUDFORGE_TENANT_LOAD_SECONDS` set to the per-wave duration (1–600
+seconds) and the guarded disposable integration database. It runs at
+10, 25, and 50 concurrent clients under the restricted application DB role.
+The default regression uses two seconds per wave. A 600-second per-wave
+run is the 30-minute route-handler target. Production-equivalent HTTP
+load, job cadence, and a longer soak remain separate checks.
+
+A three-minute local retest on disposable PostgreSQL 19 prerelease exercised
+the two organization fixture under the restricted app role. Three
+60-second waves completed 49,062 requests with zero unexpected failures
+and committed exactly 2,092 and 2,028 receipts in the two organizations.
+The test uses in-process route handlers and two authenticated sessions.
+A separate hosted CI fixture used patched PostgreSQL 18 and real HTTP.
+
+| Concurrent clients | Requests | Requests/s | p50 ms | p95 ms | p99 ms | App RSS MiB at wave end |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 18,239 | 303.88 | 29.70 | 60.37 | 81.05 | 203.92 |
+| 25 | 18,344 | 305.45 | 74.59 | 133.64 | 187.68 | 203.62 |
+| 50 | 12,479 | 207.53 | 213.62 | 458.52 | 683.48 | 225.98 |
+
+In the hosted single-tenant load run, the app pool held 10 connections
+with up to five sampled active. The TLS fixture completed its stop-and-first-read
+wave in 233 ms. CI also exercised development binary rollback from
+the traceable 21-migration baseline to the 22-migration candidate and back.
+It restored authentication, MFA, license, inventory and engineering bytes
+in 3,668 ms on that fixture. The candidate with migration 023 must rerun
+the same procedure.
+[Follow-up CI run](https://github.com/mdelphia85/CloudForge/actions/runs/46349451372)
+[Resource, rollback and scan logs](https://github.com/mdelphia85/CloudForge/actions/runs/46349451372/job/141619351164)
+
 The first-release rehearsal selects development commit
 `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`. Repository tags and release
 listings supplied no supported commercial release. The development test

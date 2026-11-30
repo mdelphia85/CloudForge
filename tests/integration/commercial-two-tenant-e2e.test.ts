@@ -11,6 +11,7 @@ import {
 } from "./harness";
 import { hashPassword } from "@/server/password";
 import * as inventory from "@/app/api/inventory/route";
+import * as movements from "@/app/api/inventory/movements/route";
 import * as reorder from "@/app/api/inventory/reorder/route";
 import * as resources from "@/app/api/operations/[resource]/route";
 import * as overview from "@/app/api/operations/overview/route";
@@ -405,3 +406,85 @@ it("rejects a malware-positive PLC upload and never stores it",async()=>{
   );
   expect(count.rowCount).toBe(0);
 });
+
+const tenantLoadWindow = Number(process.env.CLOUDFORGE_TENANT_LOAD_SECONDS ?? 2);
+
+it("reconciles concurrent receipts and isolates stock and reports across two licensed tenants", async () => {
+  expect(Number.isInteger(tenantLoadWindow) && tenantLoadWindow > 0 && tenantLoadWindow <= 600).toBe(true);
+  const sku = "TENANT-LOAD";
+  const tenants = [
+    { cookie: a.admin.cookie, name: "Load A", location: "Plant A", receipts: 0 },
+    { cookie: bCookie, name: "Load B", location: "Plant B", receipts: 0 },
+  ];
+  for (const tenant of tenants) {
+    const created = await call(inventory.POST, {
+      method: "POST", cookie: tenant.cookie, path: "/api/inventory",
+      body: { sku, name: tenant.name, category: "Parts", unit: "ea", reorder: "0", onHand: "0", location: tenant.location, bin: "Q" },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+  }
+  const readStock = async (tenant: typeof tenants[number]) => {
+    const result = await call(inventory.GET, { cookie: tenant.cookie, path: "/api/inventory" });
+    expect(result.status).toBe(200);
+    const matching = result.body.items.filter((item: {sku:string}) => item.sku === sku);
+    expect(matching).toHaveLength(1);
+    expect(matching[0]).toMatchObject({ name: tenant.name, location: tenant.location });
+    return Number(matching[0].onHand);
+  };
+  for (const clients of [10, 25, 50]) {
+    const samples: number[] = [];
+    const failures: string[] = [];
+    const start = performance.now();
+    const startUsage = process.cpuUsage();
+    const deadline = start + tenantLoadWindow * 1000;
+    await Promise.all(Array.from({ length: clients }, async (_, index) => {
+      const tenant = tenants[index % tenants.length];
+      for (let round = 0; performance.now() < deadline; round++) {
+        const began = performance.now();
+        try {
+          if (round % 12 === 0) {
+            const response = await call(movements.POST, {
+              method: "POST", cookie: tenant.cookie, path: "/api/inventory/movements",
+              body: { sku, type: "receipt", quantity: "1", location: tenant.location, bin: "Q",
+                idempotencyKey: `tenant-load-${clients}-${Math.floor(index / 2)}-${round}` },
+            });
+            expect(response.status, JSON.stringify(response.body)).toBe(200);
+            tenant.receipts++;
+          } else if (round % 12 === 1) {
+            const result = await call(overview.GET, { cookie: tenant.cookie, path: "/api/operations/overview" });
+            expect(result.status).toBe(200);
+            expect(result.body.projects.map((project: {code:string}) => project.code)).toEqual(
+              tenant === tenants[0] ? [projectCode] : [],
+            );
+          } else {
+            await readStock(tenant);
+          }
+          samples.push(performance.now() - began);
+        } catch (error) {
+          failures.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+    }));
+    samples.sort((left, right) => left - right);
+    const at = (p: number) => samples[Math.ceil(p * samples.length) - 1] ?? null;
+    console.log(JSON.stringify({
+      fixture: "two licensed tenants, restricted PostgreSQL role, route handlers", clients,
+      seconds: tenantLoadWindow, requests: samples.length + failures.length, errors: failures.length,
+      requestsPerSecond: (samples.length + failures.length) / ((performance.now() - start) / 1000),
+      p50Ms: at(0.50), p95Ms: at(0.95), p99Ms: at(0.99),
+      rssMiB: process.memoryUsage().rss / 1024 / 1024, applicationCpuMicros: process.cpuUsage(startUsage),
+    }));
+    expect(failures.slice(0, 5)).toEqual([]);
+  }
+  for (const tenant of tenants) {
+    const replay = await call(movements.POST, {
+      method: "POST", cookie: tenant.cookie, path: "/api/inventory/movements",
+      body: { sku, type: "receipt", quantity: "1", location: tenant.location, bin: "Q",
+        idempotencyKey: "tenant-load-10-0-0" },
+    });
+    expect(replay).toMatchObject({status: 409, body: {code: "DUPLICATE_MOVEMENT"}});
+    expect(tenant.receipts).toBeGreaterThan(0);
+    expect(await readStock(tenant)).toBe(tenant.receipts);
+  }
+  console.log(JSON.stringify({ committedTenantReceipts: tenants.map(tenant => tenant.receipts) }));
+}, Number.isFinite(tenantLoadWindow) ? 3 * tenantLoadWindow * 1000 + 30_000 : 30_000);
