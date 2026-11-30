@@ -1097,3 +1097,24 @@ These items cannot be asserted merely from an automated repository test:
 
 Until these checks are explicitly signed off: **NO MERGE, NO PRODUCTION
 ACTIVATION, NO CUSTOMER LICENSING AS A FINISHED PRODUCT.**
+
+## Reverification and branch separation
+
+Re-read the five execution logs for PR #24 run 46353266359. Each log
+recorded the exact checkout of `f9cdc6a4b57e0731b366f795101f37b5566b0d02`.
+Confirmed 53 unit, 187 PostgreSQL integration and six gateway tests
+(246 passed), successful production compilation and dependency audits,
+and empty Trivy findings for all three scanned images. PR #24 was open
+and draft at the same head. This is an independent reading of existing
+logs, with the tested disposable CI environment and procedure unchanged.
+[Candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/46353266359)
+
+The candidate was preserved. Branding uses separate draft PR #25 and
+requires its own CI and browser results. The 30-minute test in this
+register used route handlers directly. The hosted HTTP test used short
+waves. A 30-minute authenticated mixed-workload multi-tenant HTTP test
+and the two-to-four-hour soak remain open. So do exhaustive module and
+role journeys, authorized alert delivery and retention, site collation
+and rollback acceptance, physical equipment and air-gap checks, and
+independent security and commercial approval. Both release decisions
+remain NO-GO.
