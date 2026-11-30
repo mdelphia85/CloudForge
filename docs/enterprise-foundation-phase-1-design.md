@@ -111,3 +111,12 @@ Estimate **4–7 engineer-weeks** within the foundation program, subject to
 policy-design review and pilot choices. Release requires exact-SHA CI,
 approved scopes, independent security review where applicable, a rehearsed
 rollback and explicit owner authorization before feature implementation.
+
+## Proposed rollout checks
+
+| Check | Existing code to reuse | Evidence required |
+| --- | --- | --- |
+| Session and tenant switch | `src/server/auth.ts` reads `organization_memberships` against the active session. `src/server/db.ts` applies transaction-local `cloudforge.organization_id`. | Switch between two seeded organizations, then revoke the active membership. Verify the next API request uses the new tenant or denies access and pooled connections retain no tenant scope. |
+| Field read and update | `src/server/tenant-context.ts` establishes the request context. Reuse the protected route conventions and add explicit response and write projections at the enterprise resource boundary. | Check API responses for restricted sentinels and verify a mixed permitted/denied write leaves the entire record unchanged. |
+| Audit preservation | `audit_events` and the forced RLS policies in `migrations/022_tenant_audit_visibility.sql`. Use `tests/integration/audit-constraints.test.ts` as the existing constraint fixture. | Verify the restricted role can append the authorized event but cannot mutate or remove it. Restore a verified encrypted backup and repeat both tenant and append-only assertions. |
+| Offline policy administration | Existing app, migration image, and preloaded-air-gap fixture. Keep authorization evaluation and audit writes within the local app and PostgreSQL. | With outbound networking disabled, install from preloaded images, apply the migration, grant and revoke a role, and verify the resulting audit events and policy decisions after restart. |
