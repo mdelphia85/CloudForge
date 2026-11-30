@@ -17,7 +17,7 @@ FROM alpine:3.24 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
-RUN apk add --no-cache ca-certificates libstdc++ \
+RUN apk add --no-cache ca-certificates libstdc++ 'libcrypto3=3.5.9-r1' 'libssl3=3.5.9-r1' 'zlib=1.4-r0' \
     && addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 COPY --from=base /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /app/public ./public

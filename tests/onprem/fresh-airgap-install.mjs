@@ -98,7 +98,7 @@ try {
   const issuedAt = new Date(now - 60_000).toISOString();
   const claims = {
     version: 1, licenseId: randomUUID(), organizationId, licenseType: "air_gapped", tier: "test",
-    seatLimit: 2, modules: ["inventory"], issuedAt, activatedAt: issuedAt,
+    seatLimit: 2, modules: ["inventory", "projects", "engineering"], issuedAt, activatedAt: issuedAt,
     expiresAt: new Date(now + 86_400_000).toISOString(),
   };
   const bytes = Buffer.from(JSON.stringify(claims));
@@ -106,10 +106,10 @@ try {
     organizationId, payload: bytes.toString("base64url"),
     signature: sign(null, bytes, readFileSync(keyPath)).toString("base64url"),
   };
-  app("activate", { recoveryCode: recoveryCodes[0], license });
+  const { revisionId } = JSON.parse(app("activate", { recoveryCode: recoveryCodes[0], license }));
   compose(["restart", "cloudforge"]);
   await health(200);
-  app("verify", { recoveryCode: recoveryCodes[1] });
+  app("verify", { recoveryCode: recoveryCodes[1], revisionId });
   console.log("Administrator enrollment, MFA login, offline license activation, and licensed inventory persistence verified.");
 
   compose(["stop", "clamav"]);
@@ -132,7 +132,7 @@ try {
     compose(["run", "--rm", "--no-deps", "--pull", "never", "cloudforge-migrate"]);
     compose(["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "cloudforge"]);
     await health(200);
-    app("restore", { secret, organizationId });
+    app("restore", { secret, organizationId, revisionId });
     const candidate = compose(["ps", "-q", "cloudforge"]).toString().trim();
     assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", candidate]).toString().trim(), "cloudforge-onprem:local");
     console.log("Candidate binary verified authenticated access to the development baseline data after migrations.");
@@ -145,11 +145,14 @@ try {
   assert.equal(sql("SELECT count(*) FROM organization_licenses;", restored), "1");
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), "1");
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
+  assert.equal(sql("SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),'hex');", restored), "1");
+  assert.equal(sql("SELECT count(*) FROM projects WHERE code='AIRGAP';", restored), "1");
+  assert.ok(Number(sql("SELECT count(*) FROM audit_events;", restored)) > 0);
   const restoredAt = Number(sql("SELECT (extract(epoch FROM created_at)*1000)::bigint FROM inventory_items WHERE sku='AIRGAP-BOOT';", restored));
   const restoreApp = baseline(["run", "-d", "--no-deps", "-e", "DB_NAME=" + restored, "cloudforge"]).toString().trim();
   try {
     await health(200, args => docker(["exec", "-i", restoreApp, ...args]));
-    docker(["exec", "-i", restoreApp, ...clientArgs("restore", { secret, organizationId })], clientScript);
+    docker(["exec", "-i", restoreApp, ...clientArgs("restore", { secret, organizationId, revisionId })], clientScript);
     if (baselineImage) {
       assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", restoreApp]).toString().trim(), baselineImage);
       console.log("Development baseline binary verified on a restored pre-upgrade database.");

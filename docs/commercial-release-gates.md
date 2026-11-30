@@ -721,6 +721,59 @@ and establish no production SLA, capacity or recovery target.
 | 11. Monitoring and recovery | Verified simulated outages, backup integrity and recovery of authenticated access and fixture data. | Operations owner must verify alert delivery and retention, approve RTO/RPO and conduct a separate-site drill with customer-held keys. |
 | 12. Upgrade and rollback | Verified schema-failure handling and snapshot recovery using the current binary. | Release owner must supply an earlier supported application SHA or digest and its deployment artifact for a binary rehearsal. |
 
+## Secure-default and first-release acceptance follow-up
+
+The prior verified SHA is `fbee83529accbdaf193eb28054bd083417ae7545`.
+On-premises Compose now builds the patched Alpine recipe as the sole database
+image. It uses the same local tag for connected builds and preloaded offline
+archives. A storage marker written during initialization rejects unmarked
+clusters before startup. Keep existing data directories intact and rehearse
+logical restoration into a separately initialized volume. The candidate
+does not ship a Debian fallback. The isolated Debian fixture remains solely
+for logical-transfer regression. The last Debian scan did not report a
+supported fixed version for its critical libxml2 finding.
+[Previous baseline](https://github.com/mdelphia85/CloudForge/actions/runs/46342851457)
+
+The first secure-default CI run proved that the storage guard rejected an
+unmarked cluster, then failed because Compose was asked to build the web
+service, which consumes the migration service's image without a build stanza.
+The workflow now builds the migration service explicitly.
+[First secure-default run](https://github.com/mdelphia85/CloudForge/actions/runs/46348141678)
+
+The browser test passed administrator and operator navigation on its first
+run and exposed missing mobile navigation before the viewer checks. The
+inventory sidebar is now rendered as a two-column mobile navigation grid.
+[First browser run](https://github.com/mdelphia85/CloudForge/actions/runs/46348444326/job/141616172316)
+
+| Surface | Administrator | Operator | Viewer | Coverage boundary |
+| --- | --- | --- | --- | --- |
+| Authentication and inventory | Sign-in and write control | Sign-in, required-field validation, item creation and refresh | Sign-in, persisted item at mobile viewport, disabled write path and denied API write | MFA paths remain covered by separate offline and integration tests. |
+| Accounts and organization | Create fixture users and list accounts | Account controls absent and API list denied | Account controls absent and API list denied | Membership changes, tenant switching, and recovery still need browser automation. |
+| Projects, tasks, equipment, BOM, engineering documents and PLC/HMI library | Tab renders and create control visible | Same | Tab renders and create control absent | Domain CRUD, approvals, and downloads have separate API evidence. |
+| Production, purchasing, and field service | Tab renders and create control visible | Same | Tab renders and create control absent | Full browser workflow and editing behavior remain open. |
+| Equipment, maintenance, reports and monitoring | Dedicated workspace renders | Same | Same | Detailed role, persistence, and telemetry browser matrix remains open. |
+| Licensing, invitations, and MFA enrollment | Separate automated API and offline coverage | Separate automated API and offline coverage | Separate automated API and offline coverage | Dedicated browser tests remain open. |
+| Standalone SOP builder and predictive production AI | Outside implemented scope | Outside implemented scope | Outside implemented scope | SOP documents and maintenance checklists are represented in shipped modules. |
+
+The first-release rehearsal uses the exact earlier development commit
+`fbee83529accbdaf193eb28054bd083417ae7545`. Repository tags and release
+listings supplied no supported commercial release. The development test
+starts the earlier binary, creates synthetic data, snapshots its database,
+runs candidate migrations and starts the candidate binary, then launches
+the earlier binary against a separately restored pre-upgrade snapshot.
+This development baseline shares the candidate migration list. The separate
+pre-022 rehearsal covers a schema transition and failed migration handling.
+The release owner must confirm first-release status or identify the exact
+previous supported artifact, configuration and migration history.
+
+For the first commercial cutover, retain the previously authorized deployment
+artifact and configuration, take a validated encrypted pre-cutover backup, and
+verify the candidate on an isolated restored copy. If cutover fails, direct
+traffic to the previous authorized binary only after restoring its compatible
+database into a separate volume and verifying access, tenant isolation, audits
+and file integrity. Review writes after the backup before any promotion.
+Use the documented recovery procedure if no previous application release exists.
+
 ## Mandatory human and environment acceptance
 
 These items cannot be asserted merely from an automated repository test:

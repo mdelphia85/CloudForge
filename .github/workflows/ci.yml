@@ -326,6 +326,26 @@ jobs:
           test "$integrity" = "1"
           rm -rf -- /tmp/cloudforge-ci-encrypted /tmp/cloudforge-ci-recovery.key
           echo "Encrypted backup and clean-room restore accepted."
+      - name: Exercise TLS load balancing and application instance failure
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          first=
+          second=
+          cleanup() {
+            if [ -n "$first" ]; then docker rm -f "$first" >/dev/null; fi
+            if [ -n "$second" ]; then docker rm -f "$second" >/dev/null; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout "$scratch/key.pem" -out "$scratch/cert.pem"
+          first=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3101:3000 cloudforge)
+          second=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3102:3000 cloudforge)
+          NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second"
+
       - name: Verify browser navigation and controls by role
         run: |
           set -euo pipefail

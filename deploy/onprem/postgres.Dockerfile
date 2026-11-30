@@ -2,6 +2,7 @@ FROM postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb715
 
 # The upstream entrypoint uses gosu to switch to the postgres user.
 RUN apk add --no-cache 'libxml2=2.13.9-r5' 'su-exec=0.3-r0' \
+      'libcrypto3=3.5.9-r1' 'libssl3=3.5.9-r1' \
     && sed -i 's/exec gosu postgres/exec su-exec postgres/' /usr/local/bin/docker-entrypoint.sh \
     && grep -Fq 'exec su-exec postgres' /usr/local/bin/docker-entrypoint.sh \
     && rm /usr/local/bin/gosu

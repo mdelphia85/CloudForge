@@ -107,3 +107,26 @@ The Debian listing includes operating-system utilities and libraries. The Go lis
 | gosu (Go) | HIGH | stdlib | CVE-2026-78667 | v1.24.6 | 1.26.9, 1.27.2 |
 | gosu (Go) | HIGH | stdlib | CVE-2026-78669 | v1.24.6 | — |
 | gosu (Go) | HIGH | stdlib | CVE-2026-97031 | v1.24.6 | — |
+
+## Low and medium findings from the baseline Alpine images
+
+Trivy reported the OpenSSL rows for both `libcrypto3` and `libssl3`
+in the app and database images, and the zlib row for the application
+image. The Alpine 3.24 package index supplies the fixed versions below.
+Exposure notes describe affected library features. Application reachability
+and exploitability have not been demonstrated.
+
+| Advisory | Package | Baseline | Alpine fix | Runtime exposure and potential impact |
+| --- | --- | --- | --- | --- |
+| CVE-2026-107496 | libcrypto3, libssl3 | 3.5.9-r0 | 3.5.9-r1 | CMS certificate processing can cause denial of service. No CloudForge CMS workflow was identified. |
+| CVE-2026-95691 | libcrypto3, libssl3 | 3.5.9-r0 | 3.5.9-r1 | OpenSSL QUIC processing can cause denial of service. The supplied application and database listeners use TCP. |
+| CVE-2026-95692 | libcrypto3, libssl3 | 3.5.9-r0 | 3.5.9-r1 | OpenSSL out-of-bounds read can deny service in the affected code path. Runtime reachability was not established. |
+| CVE-2026-88822 | libcrypto3, libssl3 | 3.5.9-r0 | 3.5.9-r1 | The advisory describes possible disclosure from uninitialized memory in affected cryptographic processing. Runtime reachability was not established. |
+| CVE-2026-88823 | libcrypto3, libssl3 | 3.5.9-r0 | 3.5.9-r1 | Affected OpenSSL processing may bypass message authentication. Runtime reachability was not established. |
+| CVE-2026-4738 | zlib | 1.3.2-r1 | 1.4-r0 | The advisory describes a memory-buffer bounds defect. The affected dependency is present in the application image. Runtime reachability was not established. |
+
+The image recipes install those Alpine revisions from the distribution
+repository. The container rescan determines closure. Findings that remain
+after rescanning require explicit residual-risk review by the security and
+release owners.
+[Baseline vulnerability table](https://github.com/mdelphia85/CloudForge/actions/runs/46342851457/job/141598287753)
