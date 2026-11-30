@@ -313,8 +313,11 @@ try {
         await page.getByPlaceholder("6-digit code or recovery code").fill(recovery);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).waitFor();
-        if (screenshots) await captureCompactBrand(page, "mfa-recovery", "Replace lost authenticator",
-          page.getByRole("button", { name: "Replace lost authenticator", exact: true }));
+        if (screenshots) {
+          await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).click();
+          await captureCompactBrand(page, "mfa-recovery", "Replace lost authenticator",
+            page.getByRole("button", { name: "Start authenticator setup", exact: true }));
+        }
         const replay = await context.request.post(origin + "/api/auth/login", {
           headers: { Origin: origin },
           data: { email: "operator@browser.example.test", password, mfaCode: recovery },
