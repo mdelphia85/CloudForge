@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID, sign } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
-const keyPath = process.argv[2];
+const [keyPath, baselineImage] = process.argv.slice(2);
 assert.ok(keyPath, "Pass the path to the disposable fixture signing key.");
 const project = "cloudforge-airgap-test-" + randomBytes(5).toString("hex");
 const password = "Airgap9!" + randomBytes(18).toString("hex");
@@ -31,6 +33,17 @@ const composeArgs = [
   "-f", "deploy/onprem/compose.offline-scanner.yaml", "--profile", "commercial",
 ];
 const compose = (args, input) => docker([...composeArgs, ...args], input);
+const temporary = mkdtempSync(join(tmpdir(), "cloudforge-binary-test-"));
+const override = join(temporary, "baseline.yaml");
+if (baselineImage) {
+  assert.equal(baselineImage, "cloudforge-rollback-fixture:development");
+  writeFileSync(override, JSON.stringify({
+    services: { cloudforge: { image: baselineImage }, "cloudforge-migrate": { image: baselineImage } },
+  }));
+}
+const baseline = (args, input) => baselineImage
+  ? docker([ ...composeArgs.slice(0, -2), "-f", override, ...composeArgs.slice(-2), ...args ], input)
+  : compose(args, input);
 const exec = (service, args, input) => compose(["exec", "-T", service, ...args], input);
 const clientArgs = (phase, data = {}) => [
   "node", "--input-type=module", "-", JSON.stringify({ phase, password, ...data }),
@@ -58,7 +71,7 @@ async function health(expected, run = args => exec("cloudforge", args), path = "
 }
 
 try {
-  compose(["up", "-d", "--no-build", "--pull", "never"]);
+  baseline(["up", "-d", "--no-build", "--pull", "never"]);
   assert.equal(docker(["network", "inspect", project + "_internal", "--format", "{{.Internal}}"]).toString().trim(), "true");
   for (const service of ["cloudforge", "postgres", "clamav"]) {
     const container = compose(["ps", "-q", service]).toString().trim();
@@ -115,6 +128,15 @@ try {
   const backupStarted = Date.now();
   const backup = db(["pg_dump", "-U", "cloudforge_admin", "-Fc", "cloudforge"]);
   assert.ok(backup.length > 0);
+  if (baselineImage) {
+    compose(["run", "--rm", "--no-deps", "--pull", "never", "cloudforge-migrate"]);
+    compose(["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "cloudforge"]);
+    await health(200);
+    app("restore", { secret, organizationId });
+    const candidate = compose(["ps", "-q", "cloudforge"]).toString().trim();
+    assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", candidate]).toString().trim(), "cloudforge-onprem:local");
+    console.log("Candidate binary verified authenticated access to the development baseline data after migrations.");
+  }
   const restoreStarted = Date.now();
   const restored = "cloudforge_offline_restore_test";
   db(["createdb", "-U", "cloudforge_admin", restored]);
@@ -124,10 +146,14 @@ try {
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), "1");
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
   const restoredAt = Number(sql("SELECT (extract(epoch FROM created_at)*1000)::bigint FROM inventory_items WHERE sku='AIRGAP-BOOT';", restored));
-  const restoreApp = compose(["run", "-d", "--no-deps", "-e", "DB_NAME=" + restored, "cloudforge"]).toString().trim();
+  const restoreApp = baseline(["run", "-d", "--no-deps", "-e", "DB_NAME=" + restored, "cloudforge"]).toString().trim();
   try {
     await health(200, args => docker(["exec", "-i", restoreApp, ...args]));
     docker(["exec", "-i", restoreApp, ...clientArgs("restore", { secret, organizationId })], clientScript);
+    if (baselineImage) {
+      assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", restoreApp]).toString().trim(), baselineImage);
+      console.log("Development baseline binary verified on a restored pre-upgrade database.");
+    }
     console.log("Restored app verified authenticator login, organization membership, active license, and retained inventory.");
     console.log(JSON.stringify({ recoveryTimeMs: Date.now() - restoreStarted, newestFixtureAgeAtBackupMs: backupStarted - restoredAt }));
   } finally {
@@ -137,5 +163,5 @@ try {
   console.error(compose(["logs", "--tail=40"]).toString());
   throw error;
 } finally {
-  compose(["down", "-v", "--remove-orphans"]);
+  try { compose(["down", "-v", "--remove-orphans"]); } finally { rmSync(temporary, { recursive: true, force: true }); }
 }

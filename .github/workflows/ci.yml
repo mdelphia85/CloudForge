@@ -175,7 +175,7 @@ jobs:
           fi
           grep -Fx 'Existing data directory has no CloudForge Alpine storage marker. Use a logical restore into a fresh volume.' "$legacy.log"
           rm "$legacy.log"
-          docker compose build cloudforge
+          docker compose build cloudforge-migrate
           docker compose up -d --no-build --pull missing
           for attempt in $(seq 1 60); do
             if curl --fail --silent http://127.0.0.1:3000/api/health/ready >/dev/null; then
@@ -326,6 +326,24 @@ jobs:
           test "$integrity" = "1"
           rm -rf -- /tmp/cloudforge-ci-encrypted /tmp/cloudforge-ci-recovery.key
           echo "Encrypted backup and clean-room restore accepted."
+      - name: Verify browser navigation and controls by role
+        run: |
+          set -euo pipefail
+          browser_tools="$RUNNER_TEMP/cloudforge-browser"
+          npm install --prefix "$browser_tools" playwright@1.65.1
+          "$browser_tools/node_modules/.bin/playwright" install chromium
+          CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
+
+      - name: Build traceable development rollback binary
+        run: |
+          set -euo pipefail
+          baseline=fbee83529accbdaf193eb28054bd083417ae7545
+          git fetch --no-tags --depth=1 origin "$baseline"
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          git archive "$baseline" | tar -x -C "$source_dir"
+          docker build --label "org.opencontainers.image.revision=$baseline" -t cloudforge-rollback-fixture:development "$source_dir"
+          test "$(docker image inspect --format '{{.Id}}' cloudforge-rollback-fixture:development)" != "$(docker image inspect --format '{{.Id}}' cloudforge-onprem:local)"
       - name: Verify fresh air-gapped installation from preloaded images
         run: |
           set -euo pipefail
@@ -339,7 +357,7 @@ jobs:
           docker image load -i "$archive"
           test "$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")" = "$expected"
           docker image rm cloudforge-postgres:ci-retain
-          node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
+          node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
 
       - name: Verify offline restart on an isolated Docker network
         env:
