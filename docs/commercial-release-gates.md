@@ -1139,3 +1139,10 @@ along with the production build and the three container scans.
 - The sustained mixed-workload HTTP test, full browser lifecycles and
   monitoring delivery tests remain open. Local Docker daemon access was
   denied. Physical and external acceptance requirements remain open.
+
+A second targeted regression ran the candidate's organization invitation,
+organization session, license enforcement, and authentication integration
+files. All 41 tests passed against the same isolated PostgreSQL 19 fixture.
+The two targeted runs total 79 integration tests. These exercise lifecycle
+behavior at the route-handler and database boundary. Browser lifecycle
+completion and the sustained multi-tenant HTTP workload remain open.
