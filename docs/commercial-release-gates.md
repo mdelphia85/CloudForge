@@ -1246,3 +1246,20 @@ The deployed commit identifies a possible rollback source for an isolated
 rehearsal after the owner provides or approves the corresponding release
 artifact and configuration. Its formal commercial support status remains
 unconfirmed. The project's only accessible environment is production.
+
+The [corrected candidate run](https://github.com/mdelphia85/CloudForge/actions/runs/46432412501)
+passed all five jobs against `b2b49d2ef71c9a692b8cb853500d15147c6de22a`.
+Actual job logs confirmed 54 unit, 187 PostgreSQL and six gateway tests
+passed, with successful build, lint, type checking and production
+dependency audits. The [on-premises job](https://github.com/mdelphia85/CloudForge/actions/runs/46432412501/job/141895359300)
+exercised three browser roles, a preloaded internal network deployment,
+offline license renewal and development binary rollback. Authenticated
+recovery took 4.828 seconds in the fixture. Trivy reported zero findings
+for all three scanned images.
+
+Existing offline antivirus logs show disconnected signature versions 28184
+and 28191, known clean and EICAR classification, stale signature rejection
+and malformed CVD startup rejection. The final candidate CI verified the
+scanner was ready with a database version on its internal network. A
+customer archive transfer, corrupted archive recovery drill and physical
+air-gap acceptance remain open.
