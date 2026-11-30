@@ -56,7 +56,7 @@ Approve the exact candidate `d3431a66ea8ebe9b2cfc203fb104cd2082588960`
 for `feature/cloudforge-enterprise-foundation-phase-1` only once its
 required CI is green. Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
-The 13 enriched requirements are enumerated in the matrix guide. Remaining
+The 22 enriched requirements are enumerated in the matrix guide. Remaining
 dependency reconciliation is an implementation planning gate.
 
 Recommend first formal commercial release treatment. Retain Railway's

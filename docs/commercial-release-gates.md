@@ -1263,3 +1263,40 @@ and malformed CVD startup rejection. The final candidate CI verified the
 scanner was ready with a database version on its internal network. A
 customer archive transfer, corrupted archive recovery drill and physical
 air-gap acceptance remain open.
+
+### Exact candidate verification and customer-site acceptance
+
+The production query change at
+`d3431a66ea8ebe9b2cfc203fb104cd2082588960` passed all five jobs in
+[run 46437103778](https://github.com/mdelphia85/CloudForge/actions/runs/46437103778).
+Logs show 54 unit, 188 PostgreSQL integration and six gateway tests
+passed. Build, lint, type checking, dependency audits, browser smoke
+tests and scans succeeded. Trivy reported zero findings across the
+application, PostgreSQL and ClamAV images. The on-premises job exercised
+duplicate scheduler handling across two replicas and retry after a
+database outage, and reported 3.118 seconds of authenticated development
+rollback fixture recovery.
+
+The optimized production-mode HTTP comparison completed 33,698 measured
+requests with zero unexpected errors from the same six-wave workload.
+The 120-second 50-client wave reached 214.97 requests/s with 211.47 ms
+p50, 359.57 ms p95 and 451.57 ms p99. The two tenants reconciled 1,494 and
+1,426 accepted receipts. The 200-client short wave's p95 was 1,395 ms
+versus 1,307 ms at baseline, so the inventory SQL improvement does not
+establish a general improvement at saturation. One snapshot during the
+optimized run reported 10 restricted-role PostgreSQL connections,
+three active and zero lock waiters, and about 325 MiB standalone RSS.
+The raw comparison and plans are in the shared production verification
+evidence directory. These are local fixture results.
+
+For physical air-gap acceptance, a site operator and witness should verify
+the external link is disconnected and only approved internal routes exist.
+Record pre-transfer digests for images, signing keys' public references,
+and scanner signature media. Boot a clean installation using preloaded
+images, verify database migrations and readiness, then activate and renew
+a synthetic offline license. Record scanner version and clean/EICAR
+results. Test rejection of corrupted signature media while preserving
+a verified last-good bundle, then recover and repeat scanning and restart.
+Demonstrate encrypted backup, restoration and dual customer key custody.
+Record timings and evidence without capturing private keys or customer
+records. Hosted internal networks verify software setup only.

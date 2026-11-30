@@ -28,7 +28,7 @@ that baseline. It does not prove that the preliminary extraction captured
 every sentence of the owner-supplied specification. Compare against the
 owner's complete specification before approving traceability.
 
-The validator reports 585 structural rows, 13 source-reconciled and fully
+The validator reports 585 structural rows, 22 source-reconciled and fully
 enriched rows. The wording in
 `enterprise-foundation-source-extract.csv` is transcribed from the
 owner-supplied eight-phase specification in the conversation. This extract
@@ -36,8 +36,10 @@ covers the reviewed rows only. The retained preliminary IDs and
 classifications remain intact. Full specification reconciliation and
 the wider first-slice dependency review remain open.
 
-The reviewed IDs are CF-1.10-05, CF-1.10-06, CF-1.10-10, CF-1.10-11,
-CF-1.10-12, CF-7-01, CF-7-04, CF-7-05, CF-7-08, CF-7-09, CF-7-14,
-CF-7-15 and CF-7-22. The medical and
-compensation rows define the policy contract now and leave HR integration
-for a later phase. None of the proposed implementation is authorized yet.
+The [source extract](enterprise-foundation-source-extract.csv) lists all 22
+reconciled requirement IDs. The subset covers role and session reuse,
+field and tenant policies, employee and applicant domain boundaries, audit,
+backup, MFA and disconnected deployment prerequisites, and the acceptance
+checks for tenant, role and field permissions. The medical and compensation
+rows define policy contracts now and leave HR integration for a later phase.
+None of the proposed implementation is authorized.
