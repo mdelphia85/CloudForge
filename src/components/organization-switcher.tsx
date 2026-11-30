@@ -43,7 +43,7 @@ export default function OrganizationSwitcher() {
         throw new Error(result.error ?? "Organization switch was rejected.");
       }
       // Clear workspace-local state and reload all modules under the new membership.
-      window.location.assign("/");
+      window.location.assign(new URL("/", window.location.origin));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to switch organizations.");
     } finally {

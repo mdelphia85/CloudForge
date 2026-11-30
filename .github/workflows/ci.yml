@@ -133,7 +133,7 @@ jobs:
     name: On-premises container and database-role smoke test
     runs-on: ubuntu-latest
     env:
-      CLOUDFORGE_POSTGRES_IMAGE: cloudforge-postgres:18.7-alpine3.24-ci
+      POSTGRES_IMAGE_UNDER_TEST: cloudforge-postgres:18.7-alpine3.24
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -157,15 +157,25 @@ jobs:
           APP_ORIGIN: http://localhost:3000
         run: |
           set -euo pipefail
-          docker build -f deploy/onprem/postgres.Dockerfile -t "$CLOUDFORGE_POSTGRES_IMAGE" deploy/onprem
-          docker run --rm --entrypoint sh "$CLOUDFORGE_POSTGRES_IMAGE" -ec '
+          docker compose build postgres
+          test "$(docker compose config --images postgres)" = "$POSTGRES_IMAGE_UNDER_TEST"
+          docker run --rm --entrypoint sh "$POSTGRES_IMAGE_UNDER_TEST" -ec '
             test ! -e /usr/local/bin/gosu
             test "$(su-exec postgres id -un)" = postgres
             apk info -e libxml2=2.13.9-r5
             apk info -e su-exec=0.3-r0
             postgres --version
           '
-          docker compose build
+          legacy="$(mktemp -d)"
+          trap 'rm -rf "$legacy"' EXIT
+          printf '18\n' > "$legacy/PG_VERSION"
+          if docker run --rm --network none -v "$legacy:$legacy:ro" -e PGDATA="$legacy" "$POSTGRES_IMAGE_UNDER_TEST" > "$legacy.log" 2>&1; then
+            echo "Unmarked cluster was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Existing data directory has no CloudForge Alpine storage marker. Use a logical restore into a fresh volume.' "$legacy.log"
+          rm "$legacy.log"
+          docker compose build cloudforge
           docker compose up -d --no-build --pull missing
           for attempt in $(seq 1 60); do
             if curl --fail --silent http://127.0.0.1:3000/api/health/ready >/dev/null; then
@@ -320,16 +330,15 @@ jobs:
         run: |
           set -euo pipefail
           docker pull clamav/clamav:stable
-          expected=$(docker image inspect --format '{{.Id}}' "$CLOUDFORGE_POSTGRES_IMAGE")
-          offline_tag=cloudforge-postgres:18.7-alpine3.24-offline
-          docker tag "$CLOUDFORGE_POSTGRES_IMAGE" "$offline_tag"
+          expected=$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")
           archive=$(mktemp /tmp/cloudforge-images-XXXXXX.tar)
           trap 'rm -f "$archive"' EXIT
-          docker image save -o "$archive" cloudforge-onprem:local "$offline_tag" clamav/clamav:stable
-          docker image rm "$offline_tag"
+          docker image save -o "$archive" cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" clamav/clamav:stable
+          docker tag "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-postgres:ci-retain
+          docker image rm "$POSTGRES_IMAGE_UNDER_TEST"
           docker image load -i "$archive"
-          test "$(docker image inspect --format '{{.Id}}' "$offline_tag")" = "$expected"
-          export CLOUDFORGE_POSTGRES_IMAGE="$offline_tag"
+          test "$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")" = "$expected"
+          docker image rm cloudforge-postgres:ci-retain
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
 
       - name: Verify offline restart on an isolated Docker network
@@ -432,7 +441,7 @@ jobs:
           printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf "$scanner" | sha256sum -c -
           tar -xzf "$scanner" -C "$scan_dir" trivy
           blocking_images=0
-          for image in cloudforge-onprem:local "$CLOUDFORGE_POSTGRES_IMAGE" clamav/clamav:stable; do
+          for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" clamav/clamav:stable; do
             docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
             "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
               --scanners vuln --no-progress --format json --output "$scan_dir/report.json" "$image"

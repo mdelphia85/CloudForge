@@ -18,5 +18,7 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 VOLUME ["/var/lib/postgresql"]
 EXPOSE 5432
 STOPSIGNAL SIGINT
-ENTRYPOINT ["docker-entrypoint.sh"]
+COPY --chmod=755 postgres-entrypoint.sh /usr/local/bin/cloudforge-postgres-entrypoint
+COPY --chmod=755 postgres-init-marker.sh /docker-entrypoint-initdb.d/90-cloudforge-storage-profile.sh
+ENTRYPOINT ["cloudforge-postgres-entrypoint"]
 CMD ["postgres"]

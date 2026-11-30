@@ -35,9 +35,13 @@ assertions="SELECT current_setting('server_version_num')::int / 10000,
   (SELECT count(*) FROM engineering_revisions WHERE sha256 = encode(sha256(file_data),'hex')
     AND byte_size = octet_length(file_data)),
   (SELECT count(*) FROM pg_extension),
+  (SELECT count(*) FROM audit_events),
+  (SELECT count(*) FROM pg_constraint WHERE connamespace='public'::regnamespace AND convalidated),
+  (SELECT string_agg(label, ',' ORDER BY label COLLATE \"C\") FROM (VALUES ('a'), ('Z'), ('e'), ('é')) AS corpus(label)),
   (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'audit_events'::regclass);"
 expected=$(alpine psql -XAt -v ON_ERROR_STOP=1 -U cloudforge_admin -d cloudforge -c "$assertions")
 [[ "$expected" == 18\|UTF8\|*\|1\|1\|1\|*\|t ]]
+[[ "$expected" == *"|Z,a,e,é|t" ]]
 alpine pg_dump -U cloudforge_admin -d cloudforge -Fc --no-owner --no-acl > "$scratch/alpine.dump"
 docker exec -i "$debian" pg_restore -U cloudforge_admin -d cloudforge \
   --no-owner --no-acl --single-transaction --exit-on-error < "$scratch/alpine.dump"

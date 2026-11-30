@@ -180,26 +180,27 @@ encrypted backup and restore, but it is not a substitute for such a drill.
 
 ## Air-gapped installation
 
-Build and validate the application and selected PostgreSQL image on a
-controlled packaging machine. The example uses the patched PostgreSQL
-candidate for a fresh installation. For an existing Debian PostgreSQL
-volume, use the approved Debian image or rehearse a logical backup and
-restore into a fresh Alpine volume, including site-specific collation and
-extension checks. Physical data-directory reuse across distributions is
-outside the tested upgrade path.
+Compose builds the patched PostgreSQL image for fresh installations. It uses
+the fixed local name `cloudforge-postgres:18.7-alpine3.24` and does not pull
+a database image. The image checks that an initialized data directory was
+created by this storage profile before starting PostgreSQL.
+
+Existing unmarked clusters, including Debian installations and earlier Alpine
+development fixtures, require a validated logical backup restored into a fresh,
+separate volume. Preserve the original volume and deployment files. Rehearse
+the move in isolation with the actual database roles, collations, extensions
+and application checks before scheduling an authorized customer cutover.
 
 On the connected packaging host, assemble the image bundle and record its
 checksum and image IDs with the release bill of materials.
 
 ```sh
-docker compose build
-docker build -f deploy/onprem/postgres.Dockerfile \
-  -t cloudforge-postgres:18.7-alpine3.24-offline deploy/onprem
+APP_ORIGIN=http://localhost:3000 docker compose build
 docker pull clamav/clamav:stable
 docker image inspect --format '{{.Id}} {{json .RepoDigests}}' \
-  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24-offline clamav/clamav:stable
+  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24 clamav/clamav:stable
 docker image save -o cloudforge-images.tar \
-  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24-offline clamav/clamav:stable
+  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24 clamav/clamav:stable
 sha256sum cloudforge-images.tar > cloudforge-images.tar.sha256
 ```
 
@@ -211,7 +212,6 @@ site's approved policy.
 ```sh
 sha256sum -c cloudforge-images.tar.sha256
 docker image load -i cloudforge-images.tar
-export CLOUDFORGE_POSTGRES_IMAGE=cloudforge-postgres:18.7-alpine3.24-offline
 APP_ORIGIN=https://cloudforge.internal.example CLOUDFORGE_CLAMAV_HOST=clamav \
   docker compose -f compose.yaml -f deploy/onprem/compose.airgap.yaml \
   -f deploy/onprem/compose.offline-scanner.yaml --profile commercial up -d --no-build --pull never
