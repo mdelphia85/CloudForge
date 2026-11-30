@@ -122,6 +122,15 @@ try {
         assert.match(response.headers()["content-type"], /^image\//);
       }
       console.log("Official artwork verified at all seven login viewport widths.");
+      await page.goto(origin + "/join");
+      const passwordInput = page.getByLabel("Account password", { exact: true });
+      await page.getByRole("alert").filter({ hasText: /invitation token is missing/ }).waitFor();
+      assert.ok(await page.getByRole("button", { name: "Accept Invitation", exact: true }).isDisabled());
+      await page.getByLabel("Display name (new accounts)", { exact: true }).focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await passwordInput.evaluate(input => input === document.activeElement &&
+        input.matches(":focus-visible")));
+      await captureCompactBrand(page, "invitation-entry", "Join a CloudForge Organization", passwordInput);
     } finally {
       await page.close();
     }

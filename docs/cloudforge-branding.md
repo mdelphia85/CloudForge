@@ -42,3 +42,9 @@ project. The branding draft remains a separate branch.
 The authenticated screenshot suite also exercises the MFA enrollment
 entry, recovery entry and member administration at all seven viewport
 widths. Screenshots precede display of MFA secrets and recovery codes.
+
+The branding branch incorporates the candidate's shared request-local tenant
+context correction. The hosted browser suite covers invitation entry at all
+seven widths, verifies the missing-token alert and disabled submit action,
+and checks keyboard focus on the named password field. The screenshot test
+does not submit an invitation or expose an invitation token.
