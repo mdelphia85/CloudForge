@@ -440,6 +440,11 @@ jobs:
           docker image rm cloudforge-postgres:ci-retain
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
 
+      - name: Verify offline signature archive recovery
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/signature-archive.test.py
+          bash tests/onprem/signature-archive-recovery.sh
+
       - name: Verify offline restart on an isolated Docker network
         env:
           APP_ORIGIN: http://localhost:3000
