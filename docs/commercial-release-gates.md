@@ -1128,3 +1128,17 @@ checks totals and per-bin balances. All 55 focused integration tests
 passed, including the 32 prior workflows and the two-tenant fixture.
 Full performance qualification, sustained and endurance evidence and
 broader production-like workload coverage remain separate requirements.
+
+### Managed offline ClamAV recovery
+
+The optional managed-signatures installation path validates an independently
+approved ZIP digest, strict member allowlist, and per-file manifest before
+asking a preloaded ClamAV scanner to validate the staged databases with
+networking disabled. A successful validation publishes the active directory
+with an atomic pointer change. Invalid archives and a pre-publication
+interruption preserve the last approved generation. Local regression tests
+exercise corrupt and incomplete inputs, invalid manifests, disallowed paths,
+non-regular entries, scanner rejection and recovery from an interrupted
+validation. Real ClamAV and persistence are covered by the dedicated hosted
+on-premises job step. Physical transfer and site key custody remain subject
+to customer acceptance. See [on-premises deployment](on-premises.md).

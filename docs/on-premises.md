@@ -291,3 +291,37 @@ license information required for a restored installation.
   encrypted backup/restore, and offline upgrade/rollback exercises.
 
 These are release gates, not optional improvements.
+
+### Managed offline signature transfer
+
+On a trusted connected preparation machine, produce an uncompressed ZIP with
+exactly one vendor-signed file for each of `main`, `daily`, and `bytecode`
+(`.cvd` or `.cld`) and a `manifest.json` object mapping each filename to
+its lowercase SHA-256. Record the SHA-256 of the completed ZIP in the site's
+approved independent digest channel. Restrict access to the database
+directory and keep the prior approved transfer media according to site policy.
+
+On the disconnected Docker host with Python 3.11 or newer, run:
+
+```sh
+python3 deploy/onprem/import-clamav-signatures.py archive.zip APPROVED_SHA256 \
+  /srv/cloudforge-signatures PRELOADED_CLAMAV_IMAGE_DIGEST
+```
+
+The importer records a JSON outcome, verifies the archive and file digests,
+and runs vendor signature and clean-file checks in preloaded ClamAV with
+`--network none --pull never`. It publishes `current` only after validation.
+Failed imports preserve the current target. Interrupted imports before
+publication can be retried. Keep the management directory on one local
+filesystem and budget space for the private archive, staging files, and
+retained generations.
+
+Set `CLOUDFORGE_CLAMAV_DATABASE_DIR=/srv/cloudforge-signatures/current` and
+append `-f deploy/onprem/compose.managed-signatures.yaml` after the offline
+scanner override. Recreate the scanner with `--force-recreate --no-build
+--pull never` after a successful import so Docker resolves the new bind
+source. The volume is read-only and refuses to create a missing directory.
+Check `clamdscan --version`, readiness, and clean/EICAR fixture behavior.
+If a generation later fails scanner startup, re-import the last approved
+archive and recreate the container. Signature age restrictions still apply.
+No generation is pruned automatically.
