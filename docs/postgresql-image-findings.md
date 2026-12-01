@@ -148,3 +148,7 @@ artifacts. The build now fetches those pinned packages from Alpine and
 lets APK verify their signatures against the base-image trust store.
 It checks both installed versions before packaging. The security revision
 and vulnerability gates remain unchanged.
+
+The same stale-index error affected the application runtime base. Both image
+builds now use one signed-package installation script with the same pinned
+revision and post-install checks.
