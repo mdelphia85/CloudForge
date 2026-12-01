@@ -141,3 +141,10 @@ repository. The container rescan determines closure. Findings that remain
 after rescanning require explicit residual-risk review by the security and
 release owners.
 [Baseline vulnerability table](https://github.com/mdelphia85/CloudForge/actions/runs/46342851457/job/141598287753)
+
+The pinned OpenSSL revision failed to resolve in a later hosted APK index
+even though Alpine's official CDN still served the signed `3.5.9-r1`
+artifacts. The build now fetches those pinned packages from Alpine and
+lets APK verify their signatures against the base-image trust store.
+It checks both installed versions before packaging. The security revision
+and vulnerability gates remain unchanged.
