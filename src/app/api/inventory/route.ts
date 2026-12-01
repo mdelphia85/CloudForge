@@ -7,7 +7,10 @@ import { createInventoryItem, listInventory, parseItemInput } from "@/server/inv
 async function handleGET(request: Request) {
   try {
     const user=await requireUser(request);
-    return NextResponse.json({ items: await listInventory(user) });
+    return NextResponse.json(
+      { items: await listInventory(user) },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (error) {
     return errorResponse(error);
   }

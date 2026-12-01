@@ -12,14 +12,15 @@ export class HttpError extends Error {
 }
 
 export function errorResponse(error: unknown): NextResponse {
+  const headers = { "Cache-Control": "no-store" };
   if (error instanceof HttpError) {
-    return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    return NextResponse.json({ error: error.message, code: error.code }, { status: error.status, headers });
   }
 
   console.error("Unhandled API error.");
   return NextResponse.json(
     { error: "The request could not be completed.", code: "INTERNAL_ERROR" },
-    { status: 500 },
+    { status: 500, headers },
   );
 }
 

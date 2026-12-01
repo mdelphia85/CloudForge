@@ -269,6 +269,16 @@ it("permits identical customer SKUs, but filters stock and projects by signed-in
   expect(projectB.body.records).toEqual([]);
 });
 
+it("disallows caching inventory responses for two signed-in organizations and unsigned requests", async () => {
+  for (const [cookie, status] of [[a.admin.cookie, 200], [bCookie, 200], [null, 401]] as const) {
+    const headers = new Headers();
+    if (cookie) headers.set("cookie", cookie);
+    const response = await inventory.GET(new Request(ORIGIN + "/api/inventory", { headers }));
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control") ?? "").toContain("no-store");
+  }
+});
+
 it("returns only licensed organization records through workspace overview",async()=>{
   const aResponse=await call(overview.GET,{cookie:a.admin.cookie,path:"/api/operations/overview"});
   const bResponse=await call(overview.GET,{cookie:bCookie,path:"/api/operations/overview"});

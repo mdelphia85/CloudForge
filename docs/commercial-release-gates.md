@@ -1174,3 +1174,19 @@ sessions, MFA, RLS, persisted operational workflows and interrupted
 migration/snapshot recovery. Numeric precision and C versus ICU ordering
 were checked in the same engine. Site-specific collation approval is
 still required.
+
+## Inventory response cache controls
+
+Gate 6 remains partially verified. The inventory list returned tenant-scoped data
+without an explicit HTTP cache directive. The two-tenant PostgreSQL regression
+reproduced that missing header. Inventory GET now sets `private, no-store`, and
+the shared API error formatter sets `no-store` for handled errors and unexpected
+failures. The regression checks successful requests from both licensed test
+organizations and an unsigned request returning 401. Existing cases check that
+each organization receives its own inventory records.
+
+Local PostgreSQL 18.7 verification used the repository's guarded test database
+and ran `npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts tests/integration/inventory.test.ts tests/integration/auth.test.ts`.
+All 46 tests passed after the fix. This verifies route-handler responses.
+Production-equivalent reverse proxies and other tenant-sensitive routes still
+require cache verification.
