@@ -242,5 +242,29 @@ Keep both draft release PRs separate from enterprise application work.
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
 payroll or employment reviews are outside this estimate. The first policy
-subset has 27 detailed rows. The full first-slice dependency review remains
+subset has 35 detailed rows. The full first-slice dependency review remains
 open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
+
+### Dependency closure of the declared scope
+
+[The dependency graph](enterprise-foundation-dependencies.csv) enumerates
+27 foundation nodes and eight later consumer acceptance contracts. Direct
+and transitive prerequisites have been calculated and checked against the
+matrix. Existing session and role boundaries anchor the graph. Migration
+025 remains provisional since the inspected candidate ends at 024.
+
+The evaluator defines the authorization contract before data consumers are
+enabled. Reports, exports, indexed search, and AI retrieval are consumers
+of policy, not providers of authority. Existing scheduled maintenance
+is a reference for worker acceptance. Future workers must reauthorize
+at execution and delivery after membership, field grant, or policy
+revision changes. Document export, retention, and provider features can
+be implemented later under separate approval.
+
+The graph has no unresolved internal references or cycles. Completion
+of its declared scope does not establish coverage of all 585 source
+requirements. Review HR and recruiting domains for any remaining
+cross-workstream prerequisites before authorizing their adoption.
+The four-increment foundation estimate remains 4–7 engineer-weeks.
+Consumer implementation and independent reviews are outside that
+estimate.

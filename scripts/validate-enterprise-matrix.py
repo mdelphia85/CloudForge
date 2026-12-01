@@ -28,7 +28,57 @@ PATH = re.compile(r"(?:src|tests|scripts|migrations|deploy|docs|\.github)/[\w./-
 TEST_FILE = re.compile(r"[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?")
 
 
-def validate(matrix, register):
+def validate_dependencies(path, matrix):
+    errors = []
+    with path.open(newline="") as stream:
+        entries = list(csv.DictReader(stream))
+    graph = {row["ID"]: row for row in entries}
+    enriched = {row["ID"] for row in matrix if row.get("Traceability review") == "Fully enriched"}
+    matrix_edges = {row["ID"]: set(ID.findall(row.get("Dependencies") or "")) for row in matrix}
+    if len(entries) != len(graph):
+        errors.append("Duplicate dependency IDs")
+    if set(graph) != enriched:
+        errors.append("Enriched rows and dependency graph IDs must match")
+    direct = {key: set(filter(None, row["Direct prerequisites"].split(";")))
+              for key, row in graph.items()}
+    order = {"1": 1, "2": 2, "3": 3, "4": 4, "Later": 5}
+    for key, row in graph.items():
+        stage = order.get(row["Increment"])
+        expected_scope = "Consumer acceptance contract" if stage == 5 else "Foundation"
+        if not stage or row["Scope"] != expected_scope or not row["External approval"].strip():
+            errors.append(f"{key}: invalid dependency scope, increment or approval")
+        if direct[key] != matrix_edges.get(key):
+            errors.append(f"{key}: direct prerequisites disagree with the matrix")
+        for dep in direct[key]:
+            if dep not in graph:
+                errors.append(f"{key}: unresolved dependency {dep}")
+            elif stage and order.get(graph[dep]["Increment"], 6) > stage:
+                errors.append(f"{key}: requires later-increment dependency {dep}")
+
+    def walk(key, parents):
+        if key in parents:
+            raise ValueError("circular dependency: " + " -> ".join((*parents, key)))
+        if key not in direct:
+            return set()
+        traversed = set()
+        for dep in direct[key]:
+            traversed.add(dep)
+            traversed.update(walk(dep, (*parents, key)))
+        return traversed
+
+    for key, row in graph.items():
+        try:
+            reached = walk(key, ()) - direct[key]
+        except ValueError as error:
+            errors.append(str(error))
+            continue
+        expected = set(filter(None, row["Transitive prerequisites"].split(";")))
+        if reached != expected:
+            errors.append(f"{key}: recorded transitive prerequisites differ from graph")
+    return errors, len(graph)
+
+
+def validate(matrix, register, dependency_file):
     errors = []
     expected_ids = register.read_text().splitlines()
     expected = set(expected_ids)
@@ -110,18 +160,21 @@ def validate(matrix, register):
 
     if sum(counts[value] for value in CLASSIFICATIONS) != len(expected_ids):
         errors.append("Approved classification totals do not reconcile with the register.")
-    return errors, counts, len(rows), reviewed, reconciled, partial
+    graph_errors, graph_size = validate_dependencies(dependency_file, rows)
+    return errors + graph_errors, counts, len(rows), reviewed, reconciled, partial, graph_size
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", type=Path, default=DOCS / "enterprise-expansion-requirements-matrix.csv")
     parser.add_argument("--register", type=Path, default=DOCS / "enterprise-expansion-requirement-ids.txt")
+    parser.add_argument("--dependencies", type=Path, default=DOCS / "enterprise-foundation-dependencies.csv")
     args = parser.parse_args()
-    errors, counts, length, reviewed, reconciled, partial = validate(args.matrix, args.register)
+    errors, counts, length, reviewed, reconciled, partial, graph_size = validate(args.matrix, args.register, args.dependencies)
     for error in errors:
         print(error)
     print(f"{length} rows, {len(errors)} structural errors")
+    print(f"{graph_size} declared dependency rows checked")
     print(f"{reconciled} source-reconciled, {reviewed} fully enriched, {partial} partially enriched")
     print(f"{length - reviewed} incomplete, 0 authorized for implementation")
     print(f"{reviewed} enriched rows await foundation approval; {counts['BLOCKED']} classified BLOCKED")
