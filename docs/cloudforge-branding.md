@@ -80,3 +80,13 @@ alternative text for the operations sidebar and equipment header. The
 muted operations sidebar label uses a lighter foreground against the
 existing dark background. These checks complement the earlier account
 and MFA coverage. Manual assistive-technology acceptance remains open.
+
+### Consumed invitation error state
+
+The hosted browser harness now uses a second isolated browser session
+after accepting a synthetic invitation. It checks the consumed link's
+400 response and visible error banner. The error state participates in
+the seven-width compact logo, footer and control-fit checks and the
+same scoped axe policy as the other account surfaces. The screenshot
+masks the password field. Manual assistive-technology review remains
+separate.

@@ -16,10 +16,11 @@ it("shares request-local state across independently loaded route modules", async
       organizationId: "test-organization",
       userId: "test-user",
     });
-    return new Response(null, { status: 204 });
+    return new Response(null, { status: 204, headers: { "Cache-Control": "public, max-age=60" } });
   });
 
   const response = await route(new Request("http://localhost/api/inventory"));
   expect(response.status).toBe(204);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(firstRoute.activeOrganizationContext()).toBeUndefined();
 });

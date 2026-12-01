@@ -152,3 +152,14 @@ and vulnerability gates remain unchanged.
 The same stale-index error affected the application runtime base. Both image
 builds now use one signed-package installation script with the same pinned
 revision and post-install checks.
+
+CI [46661708021](https://github.com/mdelphia85/CloudForge/actions/runs/46661708021)
+later reported two high and two low OpenSSL findings per image in the
+application, PostgreSQL, and upstream ClamAV images. Both shared-library
+packages were installed at `3.5.9-r1`. Alpine lists `3.5.9-r2` as the fix
+for CVE-2026-124709 and CVE-2026-107493. The shared signed-package
+installer now pins `3.5.9-r2`. The ClamAV image is built from the
+upstream digest identified in the scan and uses that same installer.
+CI uses the derived image for scanning, bundled-signature operation,
+offline packaging, and recovery. The image gate continues to fail on
+high or critical findings.

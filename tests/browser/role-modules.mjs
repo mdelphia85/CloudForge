@@ -412,6 +412,27 @@ try {
       await signIn(invitedPage, invitedEmail, password);
       assert.equal(await invitedPage.getByRole("button", { name: "Add user", exact: true }).count(), 0);
       console.log("Invitation accepted in browser and invited viewer signed in.");
+      if (screenshots) {
+        // A separate browser session exercises the consumed invitation state.
+        const usedInviteContext = await browser.newContext();
+        try {
+          const usedInvitePage = await usedInviteContext.newPage();
+          await usedInvitePage.goto(inviteLink);
+          const invitePassword = usedInvitePage.getByLabel("Account password", { exact: true });
+          await invitePassword.fill(password);
+          const rejected = usedInvitePage.waitForResponse(response =>
+            response.url() === origin + "/api/organization-invitations/accept");
+          const accept = usedInvitePage.getByRole("button", { name: "Accept Invitation", exact: true });
+          await accept.click();
+          assert.equal((await rejected).status(), 400);
+          await usedInvitePage.getByRole("alert").filter({ hasText: "Invitation is invalid or expired." }).waitFor();
+          await auditBrandControls(usedInvitePage, usedInvitePage.getByRole("main"));
+          await captureCompactBrand(usedInvitePage, "invitation-used", "Join a CloudForge Organization",
+            accept, [invitePassword]);
+        } finally {
+          await usedInviteContext.close();
+        }
+      }
     } finally {
       await invitedContext.close();
     }

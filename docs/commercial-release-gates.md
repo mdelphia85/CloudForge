@@ -1174,3 +1174,68 @@ sessions, MFA, RLS, persisted operational workflows and interrupted
 migration/snapshot recovery. Numeric precision and C versus ICU ordering
 were checked in the same engine. Site-specific collation approval is
 still required.
+
+## Inventory response cache controls
+
+Gate 6 remains partially verified. The inventory list returned tenant-scoped data
+without an explicit HTTP cache directive. The two-tenant PostgreSQL regression
+reproduced that missing header. Inventory GET now sets `private, no-store`, and
+the shared API error formatter sets `no-store` for handled errors and unexpected
+failures. The regression checks successful requests from both licensed test
+organizations and an unsigned request returning 401. Existing cases check that
+each organization receives its own inventory records.
+
+Local PostgreSQL 18.7 verification used the repository's guarded test database
+and ran `npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts tests/integration/inventory.test.ts tests/integration/auth.test.ts`.
+All 46 tests passed after the fix. This verifies route-handler responses.
+Production-equivalent reverse proxies and other tenant-sensitive routes still
+require cache verification.
+
+### Tenant route cache defaults and development dependency audit
+
+The authenticated organization route wrapper now sets `private, no-store`
+when the handler supplies no explicit `no-store` directive. Existing
+`no-store` directives, including the engineering file-download policy, are
+preserved. A unit test checks replacement of a public cache directive.
+The two-tenant PostgreSQL tests check inventory and movement responses for two
+licensed sessions and an unsigned request. This verifies application response
+headers. Commercial reverse-proxy qualification remains open.
+
+CI 46645166816 on `e9a716acab14ff00728c8cd4d89c6fd0e2cd7905` reported a
+critical advisory during current-source dependency installation. A full audit
+of that lockfile identified ESLint's development-only `cross-spawn@7.0.6`
+([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)).
+This toolchain runs in CI and is installed in the container build stage.
+The runner prunes development dependencies. The advisory concerns Windows
+batch-file invocation, while the affected hosted jobs run on Linux. The
+candidate now installs `cross-spawn@7.1.2`. A full lockfile audit returned zero
+findings. CI now gates high and critical findings in this full graph as well
+as separately checking production dependencies.
+
+The `7 moderate, 1 critical` line in that run came from the immutable
+development rollback fixture at `6f5ff949139a45f853d13beffdd4e8c4091c8ad3`.
+The archived run recorded totals only. A fresh audit of that exact historical
+lockfile returned 2 moderate and 15 critical package entries through two
+root advisories and their dependents. The directly affected versions were
+development-only `cross-spawn@7.0.6` and `minimatch@10.2.6`
+([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)).
+The current registry response cannot reconstruct the earlier advisory list.
+The old lockfile still has known findings and is used only for the Linux
+rollback rehearsal. It is separate from the remediated release candidate.
+
+### Maintenance membership and account status
+
+The maintenance assignee picker now uses the active organization's
+membership role and returns the ID and display name without email.
+Create and update operations validate an active account's membership
+in the selected organization in the write transaction. The guarded
+PostgreSQL 18.7 fixture verifies the picker for two licensed tenants,
+plan creation, preservation of the persisted assignee after a denied
+change, and plan deactivation. It also verifies scoped workspace
+options and work center visibility after API creation.
+
+Authentication status now sends `private, no-store` for signed-in
+and signed-out requests. The logout regression verifies the directive
+on both sides of persisted session deletion. Account password reset
+remains absent. No repository-managed connected notification channel
+or approved disconnected identity-proofing mechanism was found.

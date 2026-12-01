@@ -19,11 +19,17 @@ import * as uploader from "@/app/api/engineering/uploads/route";
 import * as revision from "@/app/api/engineering/revisions/[id]/route";
 import * as releases from "@/app/api/engineering/releases/route";
 import * as organization from "@/app/api/auth/organization/route";
+import * as maintenanceOptions from "@/app/api/operations/maintenance/options/route";
+import * as maintenancePlans from "@/app/api/operations/maintenance/plans/route";
+import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
 import * as purchaseOrders from "@/app/api/operations/purchase-orders/route";
 import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/status/route";
 import * as purchaseReceive from "@/app/api/operations/purchase-orders/[id]/receive/route";
+import * as phaseOptions from "@/app/api/operations/phase3/options/route";
+import * as productionResources from "@/app/api/operations/production/resources/route";
+import * as workCenters from "@/app/api/operations/production/work-centers/route";
 import * as productionEvents from "@/app/api/operations/production/[id]/events/route";
 import { getPool } from "@/server/db";
 
@@ -269,6 +275,19 @@ it("permits identical customer SKUs, but filters stock and projects by signed-in
   expect(projectB.body.records).toEqual([]);
 });
 
+it.each([
+  ["/api/inventory", inventory.GET],
+  [`/api/inventory/movements?sku=${sameSku}`, movements.GET],
+] as const)("disallows caching %s for both organizations and unsigned requests", async (path, handler) => {
+  for (const [cookie, status] of [[a.admin.cookie, 200], [bCookie, 200], [null, 401]] as const) {
+    const headers = new Headers();
+    if (cookie) headers.set("cookie", cookie);
+    const response = await handler(new Request(ORIGIN + path, { headers }));
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control") ?? "").toContain("no-store");
+  }
+});
+
 it("returns only licensed organization records through workspace overview",async()=>{
   const aResponse=await call(overview.GET,{cookie:a.admin.cookie,path:"/api/operations/overview"});
   const bResponse=await call(overview.GET,{cookie:bCookie,path:"/api/operations/overview"});
@@ -276,6 +295,74 @@ it("returns only licensed organization records through workspace overview",async
   expect(bResponse.status,JSON.stringify(bResponse.body)).toBe(200);
   expect(aResponse.body.projects).toHaveLength(1);
   expect(bResponse.body.projects).toHaveLength(0);
+});
+
+it("lists operational workspace options and work centers for the selected organization", async () => {
+  const phasePath = "/api/operations/phase3/options";
+  const phaseA = await call(phaseOptions.GET, { cookie: a.admin.cookie, path: phasePath });
+  const phaseB = await call(phaseOptions.GET, { cookie: bCookie, path: phasePath });
+  expect(phaseA.status).toBe(200);
+  expect(phaseA.body.users).toEqual(expect.arrayContaining([expect.objectContaining({ id: a.admin.id })]));
+  expect(phaseB.status).toBe(200);
+  expect(phaseB.body.users).toEqual([{ id: bUserId, displayName: "Second Tenant Admin", role: "admin" }]);
+  expect(phaseA.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Org A Bolts" })]));
+  expect(phaseB.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Org B Different Part" })]));
+
+  const created = await call(workCenters.POST, {
+    method: "POST", cookie: a.admin.cookie, path: "/api/operations/production/work-centers",
+    body: { code: "QUALIFICATION-CENTER", name: "Production qualification center", location: "Plant A" },
+  });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const productionPath = "/api/operations/production/resources";
+  const resourcesA = await call(productionResources.GET, { cookie: a.admin.cookie, path: productionPath });
+  const resourcesB = await call(productionResources.GET, { cookie: bCookie, path: productionPath });
+  expect(resourcesA.status).toBe(200);
+  expect(resourcesA.body.workCenters).toEqual(expect.arrayContaining([expect.objectContaining({ id: created.body.id })]));
+  expect(resourcesB.status).toBe(200);
+  expect(resourcesB.body.workCenters).toEqual([]);
+});
+
+it("qualifies maintenance assignee selection, plan reassignment and persisted state", async () => {
+  const path = "/api/operations/maintenance/options";
+  const optionsA = await call(maintenanceOptions.GET, { cookie: a.admin.cookie, path });
+  const optionsB = await call(maintenanceOptions.GET, { cookie: bCookie, path });
+  expect(optionsA.status).toBe(200);
+  expect(optionsA.body.users.map((member: { id: string }) => member.id)).toContain(a.admin.id);
+  expect(optionsA.body.users.map((member: { id: string }) => member.id)).not.toContain(bUserId);
+  expect(optionsB.status).toBe(200);
+  expect(optionsB.body.users).toEqual([{ id: bUserId, displayName: "Second Tenant Admin", role: "admin" }]);
+
+  const asset = await call(request => resources.POST(request, { params: Promise.resolve({ resource: "assets" }) }), {
+    method: "POST", cookie: a.admin.cookie, path: "/api/operations/assets",
+    body: { asset_tag: "MAINTENANCE-SCOPE", name: "Maintenance scope fixture", customer_site: "Plant A" },
+  });
+  expect(asset.status, JSON.stringify(asset.body)).toBe(201);
+
+  const created = await call(maintenancePlans.POST, {
+    method: "POST", cookie: a.admin.cookie, path: "/api/operations/maintenance/plans",
+    body: {
+      assetId: asset.body.id, name: "Scoped maintenance plan", triggerType: "calendar",
+      intervalDays: 7, nextDueAt: "2030-01-01T00:00:00Z", assignedTo: a.admin.id,
+    },
+  });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const id = String(created.body.id);
+  const change = (assignedTo: string) => call(request =>
+    maintenancePlan.PATCH(request, { params: Promise.resolve({ id }) }), {
+      method: "PATCH", cookie: a.admin.cookie, path: "/api/operations/maintenance/plans/" + id, body: { assignedTo },
+    },
+  );
+  const denied = await change(bUserId);
+  expect(denied.status).toBe(404);
+  expect(denied.body.code).toBe("USER_NOT_FOUND");
+  const persisted = await testPool().query("SELECT assigned_to FROM maintenance_plans WHERE id=$1", [id]);
+  expect(persisted.rows).toEqual([{ assigned_to: a.admin.id }]);
+  const disabled = await call(request => maintenancePlan.PATCH(request, { params: Promise.resolve({ id }) }), {
+    method: "PATCH", cookie: a.admin.cookie, path: "/api/operations/maintenance/plans/" + id, body: { isActive: false },
+  });
+  expect(disabled.status).toBe(200);
+  expect((await testPool().query("SELECT is_active FROM maintenance_plans WHERE id=$1", [id])).rows)
+    .toEqual([{ is_active: false }]);
 });
 
 it("isolates equipment audit records when historical events have mismatched organization metadata",async()=>{

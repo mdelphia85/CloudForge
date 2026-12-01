@@ -75,8 +75,9 @@ jobs:
       - name: Start real ClamAV scanner with bundled signatures
         run: |
           set -euo pipefail
+          docker build -f deploy/onprem/clamav.Dockerfile -t cloudforge-clamav:1.5.5-alpine3.24 deploy/onprem
           docker run -d --name cloudforge-ci-clamav -p 127.0.0.1:3310:3310 \
-            --entrypoint clamd clamav/clamav:stable --foreground
+            --entrypoint clamd cloudforge-clamav:1.5.5-alpine3.24 --foreground
           for attempt in $(seq 1 90); do
             if docker exec cloudforge-ci-clamav clamdscan --ping 1 >/dev/null 2>&1; then
               docker exec cloudforge-ci-clamav clamdscan --version
@@ -113,7 +114,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
 
   audit:
-    name: Production dependency audit
+    name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -126,6 +127,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - run: npm audit --audit-level=high
       - run: npm audit --omit=dev --audit-level=high
       - run: npm audit --prefix gateway --omit=dev --audit-level=high
 
@@ -469,11 +471,11 @@ jobs:
       - name: Verify fresh air-gapped installation from preloaded images
         run: |
           set -euo pipefail
-          docker pull clamav/clamav:stable
+          docker build -f deploy/onprem/clamav.Dockerfile -t cloudforge-clamav:1.5.5-alpine3.24 deploy/onprem
           expected=$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")
           archive=$(mktemp /tmp/cloudforge-images-XXXXXX.tar)
           trap 'rm -f "$archive"' EXIT
-          docker image save -o "$archive" cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" clamav/clamav:stable
+          docker image save -o "$archive" cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24
           docker tag "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-postgres:ci-retain
           docker image rm "$POSTGRES_IMAGE_UNDER_TEST"
           docker image load -i "$archive"
@@ -586,7 +588,7 @@ jobs:
           printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf "$scanner" | sha256sum -c -
           tar -xzf "$scanner" -C "$scan_dir" trivy
           blocking_images=0
-          for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" clamav/clamav:stable; do
+          for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24; do
             docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
             "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
               --scanners vuln --no-progress --format json --output "$scan_dir/report.json" "$image"

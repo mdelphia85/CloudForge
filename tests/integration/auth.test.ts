@@ -187,6 +187,7 @@ describe("login and logout", () => {
     const signedIn = await login({ email: "owner@example.test", password: STRONG_PASSWORD });
     const before = await call(h.status.GET, { cookie: signedIn.sessionCookie });
     expect(before.body.user?.email).toBe("owner@example.test");
+    expect(before.cacheControl).toBe("private, no-store");
 
     const out = await call(h.logout.POST, { method: "POST", cookie: signedIn.sessionCookie });
     expect(out.status).toBe(200);
@@ -194,6 +195,7 @@ describe("login and logout", () => {
 
     const after = await call(h.status.GET, { cookie: signedIn.sessionCookie });
     expect(after.body.user).toBeNull();
+    expect(after.cacheControl).toBe("private, no-store");
     const token = signedIn.sessionCookie!.split("=")[1];
     const rows = await testPool().query("SELECT 1 FROM sessions WHERE token_hash = $1", [hashToken(token)]);
     expect(rows.rowCount).toBe(0);

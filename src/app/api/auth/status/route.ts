@@ -14,7 +14,7 @@ export async function GET(request: Request) {
       setupEnabled: bootstrapTokenConfigured(),
       user,
       ...(process.env.CLOUDFORGE_MFA_REQUIRED==="true" ? {mfaRequired:true} : {}),
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
