@@ -94,6 +94,19 @@ async function captureCompactBrand(page, surface, heading, control, mask = []) {
   }
 }
 
+async function auditBrandControls(page, root) {
+  assert.ok(process.env.CLOUDFORGE_AXE, "Expected the hosted accessibility test library");
+  await page.addScriptTag({ path: process.env.CLOUDFORGE_AXE });
+  const violations = await root.evaluate(async element => {
+    const result = await window.axe.run(element, {
+      runOnly: { type: "rule", values: ["color-contrast", "link-name", "button-name", "image-alt"] },
+    });
+    return result.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }));
+  });
+  assert.deepEqual(violations, []);
+  console.log("Scoped axe checks passed for " + await page.getByRole("heading", { level: 1 }).innerText());
+}
+
 async function completeAuthenticatorSetup(page, surface, heading) {
   await page.getByLabel("Confirm your password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
@@ -228,6 +241,16 @@ try {
 
       await nav.getByRole("link", { name: "Operations", exact: true }).click();
       const modules = page.getByRole("navigation", { name: "Operations modules" });
+      if (screenshots && role === "viewer") {
+        const projects = modules.getByRole("button", { name: "Projects", exact: true });
+        const tasks = modules.getByRole("button", { name: "Tasks & milestones", exact: true });
+        await projects.focus();
+        await page.keyboard.press("Tab");
+        assert.ok(await tasks.evaluate(button => button === document.activeElement &&
+          button.matches(":focus-visible")));
+        await captureCompactBrand(page, "operations-navigation", "Projects", projects);
+        await auditBrandControls(page, page.locator("aside"));
+      }
       for (const name of tabs) {
         await modules.getByRole("button", { name, exact: true }).click();
         await page.getByRole("heading", { name, exact: true }).waitFor();
@@ -303,6 +326,11 @@ try {
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
+      if (screenshots && role === "viewer") {
+        await captureCompactBrand(page, "equipment-navigation", "Equipment, maintenance & monitoring",
+          page.getByRole("link", { name: "Integrated operations", exact: true }));
+        await auditBrandControls(page, page.locator("main > header"));
+      }
       const createWork = page.getByRole("button", { name: "Create work order", exact: true });
       assert.equal(await createWork.count(), role === "viewer" ? 0 : 1);
       await page.getByRole("heading", { name: "Reliability and failure history" }).waitFor();

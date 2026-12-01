@@ -71,3 +71,12 @@ The extended MFA browser case completes authenticator replacement after
 recovery-code sign-in, verifies replay denial and prior-session revocation,
 and captures enrollment and replacement confirmation at all seven widths.
 The screenshot mask covers the recovery-code field before each snapshot.
+
+Viewer coverage now includes branded operations navigation and the
+equipment header at every supported width. The operations test verifies
+keyboard-visible focus from Projects to Tasks & milestones. Scoped
+axe-core assertions cover contrast, accessible control names and image
+alternative text for the operations sidebar and equipment header. The
+muted operations sidebar label uses a lighter foreground against the
+existing dark background. These checks complement the earlier account
+and MFA coverage. Manual assistive-technology acceptance remains open.

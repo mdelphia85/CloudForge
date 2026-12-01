@@ -443,9 +443,10 @@ jobs:
         run: |
           set -euo pipefail
           browser_tools="$RUNNER_TEMP/cloudforge-browser"
-          npm install --prefix "$browser_tools" playwright@1.65.1
+          npm install --prefix "$browser_tools" playwright@1.65.1 axe-core@4.10.3
           "$browser_tools/node_modules/.bin/playwright" install chromium
           CLOUDFORGE_BRANDING_SCREENSHOTS="$RUNNER_TEMP/cloudforge-branding" \
+            CLOUDFORGE_AXE="$browser_tools/node_modules/axe-core/axe.min.js" \
             CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
       - name: Upload branding screenshots
         if: always()
