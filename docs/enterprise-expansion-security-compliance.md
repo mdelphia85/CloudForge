@@ -33,3 +33,12 @@ database access, exports, recovery media and any future AI integration.
 Use synthetic sentinels to test absence as well as explicit denial.
 Independent reviewers should examine enforcement at the restricted
 database role and verify that restore preserves audit protections.
+
+### Cross-workstream access boundary
+
+The scoped policy graph treats search, reporting, exports, workers and AI
+as policy consumers. Each must enforce tenant, action, and field authority
+before execution and again before disclosure where execution is asynchronous.
+A cache, export artifact, snapshot or AI index must retain tenant ownership
+and cannot grant access independently. The release acceptance tests must
+verify negative cases after membership and policy revision changes.

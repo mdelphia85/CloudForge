@@ -23,3 +23,14 @@ For rollback, restore an encrypted pre-increment snapshot into a clean
 installation. Compare tenant counts, membership state, audit privileges,
 retained document checksums and application login. Rehearse a failed
 migration before enabling any enterprise writes.
+
+### Foundation consumer acceptance contracts
+
+Exercise each authorized output twice with the same synthetic resource IDs
+and distinct tenant markers. Deny after membership or policy revocation
+and verify both persisted and derived output. Cover queued execution,
+retry and final download separately. Export or search consumers must
+validate current authority even when the result was prepared under an
+older policy revision. AI retrieval and report aggregates receive only
+authorized projections. Test these contracts as each consumer is added.
+They do not require implementing search, exports or AI in increment 1.

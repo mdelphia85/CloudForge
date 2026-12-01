@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`d3431a66ea8ebe9b2cfc203fb104cd2082588960`. The reviewed source traceability
+`7f6dc36d7d0a677fbea53ccbdb1d5efc77f4cfbb`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 

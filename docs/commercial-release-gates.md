@@ -1346,3 +1346,61 @@ tenant and verified its scoped inventory. An authorized membership
 removal caused the previous session's inventory and organization switch
 requests to receive 401. Fresh login recovered access to the remaining
 tenant, and a switch back to the revoked tenant received 403.
+
+### Advanced qualification on the final candidate
+
+Candidate `7f6dc36d7d0a677fbea53ccbdb1d5efc77f4cfbb` passed all five jobs
+in [run 46545335546](https://github.com/mdelphia85/CloudForge/actions/runs/46545335546).
+Exact checkout logs show 54 unit, 188 PostgreSQL integration and six
+gateway tests passed. The hosted PostgreSQL is the on-premises 18.7
+Alpine profile. The on-premises job additionally ran six archive tests,
+with a real disconnected ClamAV recovery sequence. The validated database
+contained main 63, daily 28196 and bytecode 339. The missing valid
+generation failed the bind check, a truncated and a malformed transfer
+were rejected, and clean/EICAR verdicts and loaded version persisted
+after scanner recreation. The three scanned container images had zero
+Trivy findings. Physical archive transfer remains a site acceptance item.
+
+Hosted scheduler deduplication and retry following database outage
+passed. Authenticated rollback fixture recovery took 4.753 seconds.
+Retention, external test-channel escalation and separate-site validation
+remain open. Proposed objectives and custody are in the owner package.
+
+Local PostgreSQL 18.7 qualification used the GNU/Linux binary rather
+than the hosted Alpine image. Candidate standalone HTTP tests covered
+45-second 100-client and 200-client waves twice in opposite order.
+Baseline runtime was `d3431a66ea8ebe9b2cfc203fb104cd2082588960`.
+The optimization replaces up to eight overview acquisitions with one
+tenant transaction. All 44,223 baseline and 44,949 optimized requests
+reconciled with zero unexpected errors. At 100 clients p95 decreased
+from 687/645 to 625/596 ms. At 200 it decreased from 1,331/1,416 to
+1,149/1,309 ms. In separate instrumented 25-second windows the maximum
+sampled pending acquisitions fell from 1,439 to 190, while the pool
+remained capped at 10. These profiles identify queued acquisition as a
+bottleneck. Higher-concurrency latency still exceeds the provisional
+500 ms goal.
+
+A focused 37-test PostgreSQL 18.7 run covered RLS, sessions, invitations,
+MFA, persisted workflows, interrupted migrations and snapshot recovery.
+A 45-test optimization regression covered independent tenant scopes and
+operational roles. A separate real HTTP scenario created inventory and
+linked projects, equipment, purchase requests, BOM, engineering metadata,
+production and service records in two licensed tenants. Each overview
+returned only its own records. Invalid foreign-asset associations
+returned 400 and left no production records. This is an integration
+case and is distinct from the measured endurance workload.
+
+PostgreSQL 18.7 returned exact numeric sum 0.300 and rounding 1.235.
+C and ICU used different accented and mixed-case ordering. Customer
+collation approval remains open. A two-hour endurance run has no verified
+result. The hosted on-premises job is bounded at 25 minutes and the
+local shared filesystem fell to 47 MiB free before generated-cache
+cleanup. Segmented high-concurrency evidence is retained separately.
+
+Read-only Railway metadata still shows the application source
+`499440f14b4e58c0a72c43248ba580a630cce5f1` on main and
+`ghcr.io/railwayapp-templates/postgres-ssl:18`. Reported app variable
+names are APP_ORIGIN, DATABASE_POOL_SIZE, DATABASE_URL, DEPLOYMENT_MODE
+and NEXT_PUBLIC_APP_URL. No secret values were fetched. The exact
+image digests, deployed database patch version and live migration state
+remain outside verified metadata.

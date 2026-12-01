@@ -52,7 +52,7 @@ before selecting integration milestones.
 
 ### Approval baseline and recovery proposals
 
-Approve the exact candidate `d3431a66ea8ebe9b2cfc203fb104cd2082588960`
+Approve the exact candidate `7f6dc36d7d0a677fbea53ccbdb1d5efc77f4cfbb`
 for `feature/cloudforge-enterprise-foundation-phase-1` only once its
 required CI is green. Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
@@ -79,3 +79,22 @@ limits, isolated scanner and backup storage. Validate synthetic load
 and restore to a separate destination. Select actual PLC/HMI equipment
 and verified offline transfer media for physical acceptance. Obtain a
 quote after selecting topology. No resources were provisioned.
+
+### Consolidated qualification inputs
+
+Authorize a disposable topology matching the supported PostgreSQL 18
+deployment configuration, with TLS, scoped app credentials, the expected
+connection limits, a pinned offline scanner and separate encrypted recovery
+storage. The initial comparison fixture used two CPUs and 8 GiB. Qualify
+higher concurrency and a two-hour workload with enough disk headroom for
+WAL, rollback fixtures, archived signatures and periodic diagnostics.
+Select the environment and region before requesting pricing.
+
+Confirm first formal commercial release treatment or provide an approved
+predecessor digest and compatible configuration. Designate an isolated
+PLC/HMI pilot and two offline key custodians, approve transfer and
+separate-site restoration procedures, and confirm or revise the proposed
+RPO, RTO, retention and alert policies. Approve delegated authority, data
+classification and the four foundation increments separately from future
+reporting, search, export and AI implementation. Production release needs
+the physical, independent, legal and customer acceptance already listed.
