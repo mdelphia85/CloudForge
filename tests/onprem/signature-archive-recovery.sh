@@ -35,7 +35,7 @@ for archive_name, invalid in (("good.zip", False), ("invalid-cvd.zip", True)):
 PY
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 install() {
-  python deploy/onprem/import-clamav-signatures.py "$1" "$2" "$scratch/managed" "$image"
+  python deploy/onprem/import-clamav-signatures.py "$1" "$2" "$scratch/managed" "$image" --max-age-days 30
 }
 start() {
   docker run -d --name "$scanner" --network none --pull never \
@@ -60,6 +60,12 @@ scan() {
 # An invalid initial archive cannot create a mountable database.
 if install "$scratch/invalid-cvd.zip" "$(digest "$scratch/invalid-cvd.zip")"; then exit 1; fi
 test ! -e "$scratch/managed/current"
+if docker run --rm --network none --pull never \
+  --mount "type=bind,src=$scratch/managed/current,dst=/var/lib/clamav,readonly" \
+  --entrypoint true "$image"; then
+  echo "Scanner bind mount accepted a missing validated database" >&2
+  exit 1
+fi
 install "$scratch/good.zip" "$(digest "$scratch/good.zip")"
 active=$(readlink "$scratch/managed/current")
 printf 'clean offline fixture\n' > "$scratch/probes/clean.txt"

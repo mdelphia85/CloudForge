@@ -110,7 +110,7 @@ def install(archive_path, expected_digest, root, validate):
             return version
 
 
-def validate_with_clamav(directory, image):
+def validate_with_clamav(directory, image, max_age_days):
     if not re.fullmatch(r"(?:sha256:[a-f0-9]{64}|[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64})", image):
         raise RejectedArchive("scanner image must use a preloaded immutable digest or image ID")
     with tempfile.TemporaryDirectory() as probe:
@@ -118,18 +118,24 @@ def validate_with_clamav(directory, image):
         sample.write_text("CloudForge offline scanner validation fixture.\n")
         base = ["docker", "run", "--rm", "--network", "none", "--pull", "never",
                 "--mount", f"type=bind,src={directory},dst=/signatures,readonly"]
+        versions = {}
         for database in sorted(directory.iterdir()):
             info = subprocess.run([*base, "--entrypoint", "sigtool", image,
                                    "--info", "/signatures/" + database.name],
                                   check=True, capture_output=True, text=True, timeout=120)
             if not re.search(r"^Verification OK\.?\s*$", info.stdout, re.MULTILINE):
                 raise RejectedArchive("vendor signature verification failed")
+            version = re.search(r"^Version:\s*(\d+)\s*$", info.stdout, re.MULTILINE)
+            if not version:
+                raise RejectedArchive("vendor signature version unavailable")
+            versions[database.stem] = int(version[1])
         result = subprocess.run([*base, "--mount", f"type=bind,src={sample},dst=/probe,readonly",
-                                 "--entrypoint", "clamscan", image, "--database=/signatures", "/probe"],
+                                 "--entrypoint", "clamscan", image, "--database=/signatures",
+                                 f"--fail-if-cvd-older-than={max_age_days}", "/probe"],
                                 check=True, capture_output=True, text=True, timeout=120)
         if not re.search(r"^/probe: OK\s*$", result.stdout, re.MULTILINE):
             raise RejectedArchive("scanner did not confirm clean file scan")
-        return "vendor signatures verified; clean scan passed"
+        return {"versions": versions, "clean_scan": "passed"}
 
 
 def main():
@@ -138,10 +144,17 @@ def main():
     parser.add_argument("sha256", help="digest received through the approved independent channel")
     parser.add_argument("directory", type=Path)
     parser.add_argument("scanner_image", help="preloaded scanner image digest or image ID")
+    parser.add_argument("--max-age-days", required=True, type=int,
+                        help="same maximum signature age as the offline scanner")
     args = parser.parse_args()
+    if args.max_age_days < 1:
+        parser.error("--max-age-days must be positive")
     try:
         result = install(args.archive, args.sha256, args.directory,
-                         lambda path: validate_with_clamav(path, args.scanner_image))
+                         lambda path: validate_with_clamav(path, args.scanner_image, args.max_age_days))
+    except KeyboardInterrupt:
+        print(json.dumps({"event": "signature_import_interrupted"}))
+        return 130
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         reason = str(error) if isinstance(error, RejectedArchive) else type(error).__name__
         print(json.dumps({"event": "signature_import_failed", "reason": reason}))

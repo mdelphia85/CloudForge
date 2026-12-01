@@ -157,7 +157,11 @@ const RESOURCE_ALIAS: Record<Resource,string> = {
   production:"j",purchasing:"r",service:"s",
 };
 
-export async function listResource(resource: Resource, user: AuthenticatedUser): Promise<Record<string,unknown>[]> {
+export async function listResource(
+  resource: Resource,
+  user: AuthenticatedUser,
+  database: Pick<PoolClient, "query"> = getPool(),
+): Promise<Record<string,unknown>[]> {
   const read=SPECS[resource].read;
   const alias=RESOURCE_ALIAS[resource];
   const order=read.lastIndexOf(" ORDER BY ");
@@ -171,7 +175,7 @@ export async function listResource(resource: Resource, user: AuthenticatedUser):
   const parameters=resource==="service"
     ? [user.role==="viewer"?user.id:null,user.organizationId]
     : [user.organizationId];
-  const result=await getPool().query(sql,parameters);
+  const result=await database.query(sql,parameters);
   return result.rows;
 }
 const OVERVIEW_MODULES: Record<Resource,string> = {
@@ -183,13 +187,20 @@ export async function listOverview(
   user: AuthenticatedUser,
   licensedModules?: ReadonlySet<string>,
 ): Promise<Record<Resource,Record<string,unknown>[]>> {
-  const entries=await Promise.all(RESOURCES.map(async resource=>{
-    if (licensedModules && !licensedModules.has(OVERVIEW_MODULES[resource])) {
-      return [resource,[]] as const;
-    }
-    return [resource,await listResource(resource,user)] as const;
-  }));
-  return Object.fromEntries(entries) as Record<Resource,Record<string,unknown>[]>;
+  const overview = Object.fromEntries<Record<string, unknown>[]>(RESOURCES.map(resource => [resource, []])) as
+    Record<Resource, Record<string, unknown>[]>;
+  const allowed = RESOURCES.filter(resource =>
+    !licensedModules || licensedModules.has(OVERVIEW_MODULES[resource]));
+  if (allowed.length) {
+    // Keep the verified tenant scope on one connection instead of queuing a
+    // separate pool checkout and transaction for every overview resource.
+    await inTransaction(async client => {
+      for (const resource of allowed) {
+        overview[resource] = await listResource(resource, user, client);
+      }
+    });
+  }
+  return overview;
 }
 
 export async function createResource(resource: Resource, payload: Record<string,unknown>, user: AuthenticatedUser) {
