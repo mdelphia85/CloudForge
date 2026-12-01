@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`d01166e612f4acf6577d7202027af9df4327c352`. The reviewed source traceability
+`6ada1a16566a211e9c92ff45f991b0a5cab8ee32`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -271,7 +271,7 @@ estimate.
 
 ## Verified base and branch separation
 
-The recommended base `d01166e612f4acf6577d7202027af9df4327c352` passed all
+The prior verified reference `d01166e612f4acf6577d7202027af9df4327c352` passed all
 five jobs in [candidate CI 46632446947](https://github.com/mdelphia85/CloudForge/actions/runs/46632446947).
 The same signed OpenSSL packaging fix passed on the separate branding SHA
 `03aa9af5a81b85b786e216f7fa6df926d6494be9` in
@@ -281,3 +281,40 @@ The PostgreSQL 18.7 HTTP comparison still refers to its original runtime SHA
 The proposed foundation branch starts from the verified candidate if approved.
 Branding integration can use a non-destructive merge or cherry-pick in an
 isolated integration branch after owner approval and a fresh regression run.
+
+### Proposed implementation file and request boundaries
+
+These are proposed paths for the approved branch. Existing release candidate
+files continue to use their current authentication and tenant boundaries.
+
+| Increment | Affected files and new paths | Automated acceptance and rollback boundary |
+| --- | --- | --- |
+| 1 | Add `migrations/025_enterprise_policy_foundation.sql` after confirming migration 024 remains the current head. Extend the database migration fixture in `tests/integration/candidate-upgrade-rollback.test.ts`. Add `tests/integration/enterprise-policy-schema.test.ts`. | Verify existing memberships and licenses survive migration. Use the restricted role for same- and cross-tenant constraints. An older binary may continue running before enterprise writes are enabled. Restore the pre-migration snapshot only after freezing writes and reconciling subsequent activity. |
+| 2 | Add `src/server/authorization.ts` and `tests/integration/enterprise-authorization.test.ts`. Reuse `src/server/auth.ts`, `src/server/tenant-context.ts`, and `src/server/db.ts`. | Resolve the current membership and published revision in one tenant transaction. Lock the revision row in shared mode for a protected write. Publication takes an exclusive update lock on that same row. Cover both commit orders in integration tests. Disable the new route surface to roll back before altering existing roles or legacy endpoints. |
+| 3 | Add `src/server/enterprise-audit.ts`, `src/server/enterprise-field-policy.ts`, and `tests/integration/enterprise-field-audit.test.ts`. Use `tests/integration/audit-constraints.test.ts` and the encrypted restore fixture as baselines. | Test omitted fields, atomic rejection of denied writes, redacted append-only events, restricted-role UPDATE and DELETE denial, and restored audit privileges. Preserve enterprise audit records even if the pilot write surface is disabled. |
+| 4 | Add `src/app/api/organizations/enterprise-policy/route.ts`, `src/app/api/organizations/enterprise-policy/audit/route.ts`, and `src/components/enterprise-policy-admin.tsx`. Integrate with `src/app/organization/members/page.tsx` behind the pilot gate. Reuse `tests/browser/role-modules.mjs` and `tests/onprem/fresh-airgap-install.mjs`. | Test current and stale revision submissions, forbidden delegation, offline publication, restart persistence, and safe display of denied decisions. Disable the administration entry point and freeze publication during rollback. Keep the published revision and audit history for reconciliation. |
+
+The proposed policy API exposes GET for the visible policy and PATCH for an
+atomic change set. PATCH accepts `expectedRevision` and `changes` containing
+typed role, rule, or binding operations. A successful publish returns the
+new `revision` and `correlationId`. HTTP 409 returns a stable conflict code.
+The client reloads the newest policy before the operator resubmits. It must
+keep unsaved edits in memory and display the conflict without retrying the
+write automatically. The audit GET returns bounded events with an opaque
+cursor and never includes protected record values.
+
+Existing organization member management can revoke a membership without an
+enterprise policy edit. The evaluator must query the current membership on
+every protected transaction, even when the published revision is unchanged.
+Where writes hold membership locks, obtain membership before revision to keep
+lock ordering consistent. Test user removal racing with a protected mutation.
+A mutation authorized first may complete while revocation waits. Once
+revocation commits, subsequent mutations must be denied.
+
+The checkout contains the preliminary requirements register and the 35-row
+source extract. The full original source is available in the project handoff
+but has not been imported and reconciled against the register. Keep the
+foundation package incomplete until every original clause has a disposition
+and the four increments cover the resulting prerequisite and consumer edges.
+
+Current recommended base `6ada1a16566a211e9c92ff45f991b0a5cab8ee32` passed all five jobs in [candidate CI 46664734591](https://github.com/mdelphia85/CloudForge/actions/runs/46664734591). Owner approval remains pending.
