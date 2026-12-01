@@ -305,11 +305,11 @@ On the disconnected Docker host with Python 3.11 or newer, run:
 
 ```sh
 python3 deploy/onprem/import-clamav-signatures.py archive.zip APPROVED_SHA256 \
-  /srv/cloudforge-signatures PRELOADED_CLAMAV_IMAGE_DIGEST
+  /srv/cloudforge-signatures PRELOADED_CLAMAV_IMAGE_DIGEST --max-age-days 30
 ```
 
 The importer records a JSON outcome, verifies the archive and file digests,
-and runs vendor signature and clean-file checks in preloaded ClamAV with
+and runs vendor signature, age, and clean-file checks in preloaded ClamAV with
 `--network none --pull never`. It publishes `current` only after validation.
 Failed imports preserve the current target. Interrupted imports before
 publication can be retried. Keep the management directory on one local

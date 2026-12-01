@@ -1142,3 +1142,35 @@ non-regular entries, scanner rejection and recovery from an interrupted
 validation. Real ClamAV and persistence are covered by the dedicated hosted
 on-premises job step. Physical transfer and site key custody remain subject
 to customer acceptance. See [on-premises deployment](on-premises.md).
+
+### PostgreSQL 18.7 higher-concurrency qualification
+
+The unchanged runtime baseline was `d3431a66ea8ebe9b2cfc203fb104cd2082588960`.
+A disposable PostgreSQL 18.7 GNU/Linux fixture used default C collation,
+100 server connections, a 10-connection application pool, the production
+Webpack standalone build, and two synthetic licensed tenants. The runs
+covered inventory reads, receipts and operations overview, with identical
+45-second windows at 100 and 200 clients in forward and reversed order.
+The local fixture differs from hosted Alpine and live Railway deployments.
+
+Instrumentation showed 10 connections in use, pending acquisitions and
+checkout p95 up to 815 ms at 200 clients. Operations overview launched up
+to eight independently scoped read transactions. A single tenant-scoped
+transaction now reuses the verified scope and one checked-out connection
+for its constituent reads. Existing licenses, role checks, explicit
+tenant filters and results are preserved. A 45-test targeted regression
+passed, including two-tenant overview, cross-organization, operational and
+role boundaries.
+
+At 100 clients p95 was 687/645 ms before and 625/596 ms after. At 200
+clients p95 was 1,331/1,416 ms before and 1,149/1,309 ms after. All 44,223
+baseline and 44,949 optimized requests completed with zero unexpected
+errors and reconciled tenant totals. The 500 ms objective remains open
+at these concurrency levels. The two-hour endurance scenario and
+production-equivalent capacity remain unverified.
+
+A separate 37-test run passed on PostgreSQL 18.7, covering invitations,
+sessions, MFA, RLS, persisted operational workflows and interrupted
+migration/snapshot recovery. Numeric precision and C versus ICU ordering
+were checked in the same engine. Site-specific collation approval is
+still required.

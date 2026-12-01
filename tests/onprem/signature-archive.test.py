@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 SCRIPT = Path(__file__).resolve().parents[2] / "deploy/onprem/import-clamav-signatures.py"
@@ -94,6 +95,16 @@ class SignatureArchiveTests(unittest.TestCase):
         self.assertEqual(importer.install(self.archive, self.digest(), self.root, self.validate), "valid")
         self.assertNotEqual((self.root / "current").resolve(), self.original)
         self.assertTrue(self.original.is_dir())
+
+    def test_interrupt_at_publication_keeps_last_known_good(self):
+        with patch.object(Path, "replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                importer.install(self.archive, self.digest(), self.root, self.validate)
+        self.assert_preserved()
+        self.assertEqual(len(list(self.root.glob("database-*"))), 2)
+        importer.install(self.archive, self.digest(), self.root, self.validate)
+        self.assertNotEqual((self.root / "current").resolve(), self.original)
+        self.validate((self.root / "current").resolve())
 
     def test_failed_initial_import_leaves_no_current(self):
         empty = self.base / "empty"
