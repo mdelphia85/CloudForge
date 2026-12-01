@@ -113,7 +113,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
 
   audit:
-    name: Production dependency audit
+    name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -126,6 +126,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - run: npm audit --audit-level=high
       - run: npm audit --omit=dev --audit-level=high
       - run: npm audit --prefix gateway --omit=dev --audit-level=high
 

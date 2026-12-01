@@ -99,10 +99,15 @@ export function withOrganizationRoute<Args extends unknown[]>(
           process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
         await enforceRouteLicense(user.organizationId, request.url);
       }
-      return await context.run(
+      const response = await context.run(
         { organizationId: user.organizationId, userId: user.id },
         () => handler(request, ...args),
       );
+      const cacheControl = response.headers.get("Cache-Control") ?? "";
+      if (!cacheControl.split(",").some(directive => directive.trim().toLowerCase() === "no-store")) {
+        response.headers.set("Cache-Control", "private, no-store");
+      }
+      return response;
     } catch (error) {
       return errorResponse(error);
     }
