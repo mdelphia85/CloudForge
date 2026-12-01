@@ -60,8 +60,14 @@ function parseAssignedTo(value: unknown): string | null {
   return value === undefined || value === null || value === "" ? null : requireUuid(value, "assignedTo");
 }
 
-async function requireActiveUser(client: PoolClient, userId: string): Promise<void> {
-  const result = await client.query("SELECT id FROM users WHERE id=$1 AND is_active=true", [userId]);
+async function requireActiveAssignee(client: PoolClient, organizationId: string, userId: string): Promise<void> {
+  const result = await client.query(
+    `SELECT u.id FROM users u
+       JOIN organization_memberships m ON m.user_id=u.id
+      WHERE u.id=$1 AND u.is_active AND m.organization_id=$2
+      FOR SHARE OF u, m`,
+    [userId, organizationId],
+  );
   if (!result.rowCount) throw new HttpError(404, "USER_NOT_FOUND", "The selected assignee is not active.");
 }
 
@@ -126,7 +132,7 @@ export async function createMaintenancePlan(body: Record<string, unknown>, user:
   return inTransaction(async (client) => {
     const asset = await requireAssetAccess(client, assetId, user, true);
     if (asset.status === "retired") throw new HttpError(409, "EQUIPMENT_RETIRED", "Maintenance plans cannot be created for retired equipment.");
-    if (assignedTo) await requireActiveUser(client, assignedTo);
+    if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
     const created = await client.query<{ id: string }>(
       "INSERT INTO maintenance_plans(asset_id,name,description,priority,trigger_type,interval_days,interval_value,next_due_at,next_due_value,assigned_to,created_by,updated_by) " +
         "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id",
@@ -158,7 +164,7 @@ export async function updateMaintenancePlan(planId: string, body: Record<string,
     );
     if (!plan.rowCount) throw new HttpError(404, "PLAN_NOT_FOUND", "Maintenance plan not found.");
     await requireAssetAccess(client, plan.rows[0].asset_id, user);
-    if (assignedTo) await requireActiveUser(client, assignedTo);
+    if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
     const nextActive = typeof body.isActive === "boolean" ? body.isActive : plan.rows[0].is_active;
     await client.query(
       "UPDATE maintenance_plans SET is_active=$2,assigned_to=CASE WHEN $3 THEN $4::uuid ELSE assigned_to END,updated_by=$5,updated_at=now() WHERE id=$1",
@@ -203,7 +209,7 @@ export async function createMaintenanceWorkOrder(body: Record<string, unknown>, 
   return inTransaction(async (client) => {
     const asset = await requireAssetAccess(client, assetId, user, true);
     if (asset.status === "retired") throw new HttpError(409, "EQUIPMENT_RETIRED", "Work orders cannot be created for retired equipment.");
-    if (assignedTo) await requireActiveUser(client, assignedTo);
+    if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
     const created = await client.query<{ id: string }>(
       "INSERT INTO maintenance_work_orders(asset_id,project_id,work_type,title,description,priority,due_at,assigned_to,created_by) " +
         "SELECT id,project_id,$2,$3,$4,$5,$6,$7,$8 FROM engineering_assets WHERE id=$1 RETURNING id",
@@ -291,7 +297,7 @@ export async function updateMaintenanceWorkOrder(
     const order = await requireWorkOrder(client, workOrderId, user, true);
     if (action === "assign") {
       const assignee = parseAssignedTo(body.assignedTo);
-      if (assignee) await requireActiveUser(client, assignee);
+      if (assignee) await requireActiveAssignee(client, user.organizationId, assignee);
       await client.query("UPDATE maintenance_work_orders SET assigned_to=$2,updated_at=now() WHERE id=$1", [workOrderId,assignee]);
       await recordWorkOrderEvent(client,user,workOrderId,"assigned",{assignedTo:assignee});
       await audit(client,user,"maintenance.work_order.assigned","maintenance_work_order",workOrderId,{assignedTo:assignee});
@@ -645,7 +651,11 @@ export async function maintenanceOptions(user: AuthenticatedUser) {
       "SELECT id,asset_tag AS \"assetTag\",name FROM engineering_assets WHERE status<>'retired' ORDER BY asset_tag LIMIT 500",
     ),
     getPool().query(
-      "SELECT id,display_name AS \"displayName\",email,role FROM users WHERE is_active ORDER BY display_name LIMIT 500",
+      `SELECT u.id,u.display_name AS "displayName",m.role
+         FROM users u JOIN organization_memberships m ON m.user_id=u.id
+        WHERE u.is_active AND m.organization_id=$1
+        ORDER BY u.display_name,u.id LIMIT 500`,
+      [user.organizationId],
     ),
     getPool().query(
       "SELECT sku,name,unit FROM inventory_items WHERE is_active ORDER BY sku LIMIT 500",

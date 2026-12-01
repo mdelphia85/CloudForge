@@ -2,7 +2,7 @@
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
-image=$(docker image inspect --format '{{.Id}}' clamav/clamav:stable)
+image=$(docker image inspect --format '{{.Id}}' cloudforge-clamav:1.5.5-alpine3.24)
 scratch=$(mktemp -d)
 scanner="cloudforge-signature-recovery-${GITHUB_RUN_ID:?}"
 trap 'docker rm -f "$scanner" >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT

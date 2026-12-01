@@ -84,7 +84,10 @@ services:
 
   clamav:
     profiles: ["commercial"]
-    image: clamav/clamav:stable
+    image: cloudforge-clamav:1.5.5-alpine3.24
+    build:
+      context: deploy/onprem
+      dockerfile: clamav.Dockerfile
     restart: unless-stopped
     volumes:
       - clamav_signatures:/var/lib/clamav

@@ -1222,3 +1222,20 @@ development-only `cross-spawn@7.0.6` and `minimatch@10.2.6`
 The current registry response cannot reconstruct the earlier advisory list.
 The old lockfile still has known findings and is used only for the Linux
 rollback rehearsal. It is separate from the remediated release candidate.
+
+### Maintenance membership and account status
+
+The maintenance assignee picker now uses the active organization's
+membership role and returns the ID and display name without email.
+Create and update operations validate an active account's membership
+in the selected organization in the write transaction. The guarded
+PostgreSQL 18.7 fixture verifies the picker for two licensed tenants,
+plan creation, preservation of the persisted assignee after a denied
+change, and plan deactivation. It also verifies scoped workspace
+options and work center visibility after API creation.
+
+Authentication status now sends `private, no-store` for signed-in
+and signed-out requests. The logout regression verifies the directive
+on both sides of persisted session deletion. Account password reset
+remains absent. No repository-managed connected notification channel
+or approved disconnected identity-proofing mechanism was found.

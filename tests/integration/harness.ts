@@ -70,6 +70,7 @@ export type CallResult = {
   // Route responses are arbitrary JSON; tests assert on their shape.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: Record<string, any>;
+  cacheControl: string | null;
   setCookie: string | null;
   sessionCookie: string | null;
 };
@@ -93,6 +94,7 @@ export async function call(handler: Handler, options: CallOptions = {}): Promise
   return {
     status: response.status,
     body: text ? JSON.parse(text) : {},
+    cacheControl: response.headers.get("cache-control"),
     setCookie,
     sessionCookie: match && match[1] ? `cloudforge_session=${match[1]}` : null,
   };

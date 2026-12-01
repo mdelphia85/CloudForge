@@ -21,3 +21,19 @@ authorization, license rules, frontend navigation and table boundaries.
 The existing invitation and MFA tests exercise supported recovery paths.
 Self-service password reset has no dedicated page or endpoint in this
 inventory. Complete operational lifecycle verification remains open.
+
+## Method-level evidence reconciliation
+
+The source inventory still has 77 handler files and 108 exported HTTP
+methods, with no missing or stale method entries. Seven page modules and eight
+gateway interfaces remain in the matrix. The initial unverified API-method
+entries lacked method-specific indexing. Bootstrap, logout, auth status,
+health, readiness, user listing and creation now cite the actual fixture
+entry points. Maintenance options and plan updates, Phase 3 options, and
+production resource listings have new PostgreSQL checks under the real
+restricted role and two licensed organizations.
+
+The API matrix now has evidence for all 108 methods at partial depth.
+All 77 handlers remain partially verified. No handler or method has complete
+role, lifecycle, and exception evidence. Gateway process and page
+qualification are tracked separately from the API method counts.

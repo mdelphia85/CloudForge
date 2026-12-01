@@ -99,7 +99,7 @@ start it with `--profile commercial`, setting
 Only the application container may access this port: it is never mapped
 outside the Docker network. For air-gapped installations, import the
 scanner image, signature databases, and tested offline update procedure
-using the site's approved removable-media process. The `clamav/clamav:stable`
+using the site's approved removable-media process. The `cloudforge-clamav:1.5.5-alpine3.24`
 tag is for integration convenience only; **pin a reviewed immutable image
 digest for a customer release** and verify the scanner detection test
 before activating any customer.
@@ -203,11 +203,11 @@ checksum and image IDs with the release bill of materials.
 
 ```sh
 APP_ORIGIN=http://localhost:3000 docker compose build
-docker pull clamav/clamav:stable
+APP_ORIGIN=http://localhost:3000 docker compose --profile commercial build clamav
 docker image inspect --format '{{.Id}} {{json .RepoDigests}}' \
-  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24 clamav/clamav:stable
+  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24 cloudforge-clamav:1.5.5-alpine3.24
 docker image save -o cloudforge-images.tar \
-  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24 clamav/clamav:stable
+  cloudforge-onprem:local cloudforge-postgres:18.7-alpine3.24 cloudforge-clamav:1.5.5-alpine3.24
 sha256sum cloudforge-images.tar > cloudforge-images.tar.sha256
 ```
 
