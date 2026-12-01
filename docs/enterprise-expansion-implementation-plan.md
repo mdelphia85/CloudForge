@@ -52,7 +52,7 @@ before selecting integration milestones.
 
 ### Approval baseline and recovery proposals
 
-Approve the exact candidate `7f6dc36d7d0a677fbea53ccbdb1d5efc77f4cfbb`
+Approve the exact candidate `d01166e612f4acf6577d7202027af9df4327c352`
 for `feature/cloudforge-enterprise-foundation-phase-1` only once its
 required CI is green. Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.

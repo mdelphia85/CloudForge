@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`7f6dc36d7d0a677fbea53ccbdb1d5efc77f4cfbb`. The reviewed source traceability
+`d01166e612f4acf6577d7202027af9df4327c352`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -268,3 +268,16 @@ cross-workstream prerequisites before authorizing their adoption.
 The four-increment foundation estimate remains 4–7 engineer-weeks.
 Consumer implementation and independent reviews are outside that
 estimate.
+
+## Verified base and branch separation
+
+The recommended base `d01166e612f4acf6577d7202027af9df4327c352` passed all
+five jobs in [candidate CI 46632446947](https://github.com/mdelphia85/CloudForge/actions/runs/46632446947).
+The same signed OpenSSL packaging fix passed on the separate branding SHA
+`03aa9af5a81b85b786e216f7fa6df926d6494be9` in
+[branding CI 46632467495](https://github.com/mdelphia85/CloudForge/actions/runs/46632467495).
+The PostgreSQL 18.7 HTTP comparison still refers to its original runtime SHA
+`7f6dc36d7d0a677fbea53ccbdb1d5efc77f4cfbb`.
+The proposed foundation branch starts from the verified candidate if approved.
+Branding integration can use a non-destructive merge or cherry-pick in an
+isolated integration branch after owner approval and a fresh regression run.
