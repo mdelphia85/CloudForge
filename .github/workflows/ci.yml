@@ -430,7 +430,7 @@ jobs:
       - name: Verify fresh air-gapped installation from preloaded images
         run: |
           set -euo pipefail
-          docker compose --profile commercial build clamav
+          docker build -f deploy/onprem/clamav.Dockerfile -t cloudforge-clamav:1.5.5-alpine3.24 deploy/onprem
           expected=$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")
           archive=$(mktemp /tmp/cloudforge-images-XXXXXX.tar)
           trap 'rm -f "$archive"' EXIT

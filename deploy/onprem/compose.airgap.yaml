@@ -1,6 +1,8 @@
 services:
   postgres:
     pull_policy: never
+  clamav:
+    pull_policy: never
   cloudforge-migrate:
     pull_policy: never
   cloudforge:
