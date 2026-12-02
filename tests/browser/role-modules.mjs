@@ -136,14 +136,19 @@ try {
         await details.getByRole("button", { name: "Close item details", exact: true }).click();
       }
       if (role === "viewer") {
-        await page.getByText("Browser test stock", { exact: true }).waitFor();
+        const warehouseStock = page.getByRole("button", { name: "Open Browser test stock, Warehouse, bin B01", exact: true });
+        const stagingStock = page.getByRole("button", { name: "Open Browser test stock, Browser staging, bin B02", exact: true });
+        await warehouseStock.waitFor();
+        await stagingStock.waitFor();
         const search = page.getByRole("textbox", { name: "Search inventory" });
         await search.fill("NO-MATCH-BROWSER");
         await page.getByText("No items found", { exact: true }).waitFor();
         await search.fill("BROWSER-STOCK");
-        await page.getByText("Browser test stock", { exact: true }).waitFor();
+        await warehouseStock.waitFor();
+        await stagingStock.waitFor();
         await page.getByRole("combobox", { name: "Filter by location" }).selectOption("Warehouse");
-        assert.equal(await page.getByText("Browser test stock", { exact: true }).count(), 1);
+        await warehouseStock.waitFor();
+        await stagingStock.waitFor({ state: "hidden" });
         const blocked = await context.request.post(origin + "/api/inventory", { headers: { Origin: origin }, data: {} });
         assert.equal(blocked.status(), 403);
       }
