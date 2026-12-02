@@ -52,13 +52,13 @@ before selecting integration milestones.
 
 ### Approval baseline and recovery proposals
 
-Approve the exact candidate `ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f`
+Approve the exact candidate `286735add94ac4427d5b3213955656c8956106a2`
 for `feature/cloudforge-enterprise-foundation-phase-1` after dependency
 reconciliation. The five standard CI jobs passed in
-[run 46798652281](https://github.com/mdelphia85/CloudForge/actions/runs/46798652281).
+[run 46988638112](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
 Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
-The matrix guide enumerates 79 enriched requirements and links the complete
+The matrix guide enumerates 108 enriched requirements and links the complete
 owner specification. Remaining dependency reconciliation is an
 implementation planning gate.
 
@@ -101,3 +101,10 @@ RPO, RTO, retention and alert policies. Approve delegated authority, data
 classification and the four foundation increments separately from future
 reporting, search, export and AI implementation. Production release needs
 the physical, independent, legal and customer acceptance already listed.
+
+Reuse the commercial SOP Builder for governed operating procedures. The
+corporate and workforce slices add new document or training ownership only
+where the existing revision and acknowledgement contracts are insufficient.
+Treat diagnostics approval, access and revocation as independently enforced
+customer boundaries. Use migration 028 provisionally for the first approved
+enterprise increment, after verifying the migration head on its actual base.

@@ -23,9 +23,9 @@ The preliminary IDs were retained after reconciliation.
 | 7. Compliance, privacy and security | 25 |
 | 8. Commercial readiness verification | 29 |
 
-The retained preliminary classification totals are 21 implemented and
-verified, zero implemented but unverified, three requiring improvement,
-98 partially implemented, 437 missing, 19 planned and seven blocked. The
+The current classification totals are 22 implemented and verified, zero
+implemented but unverified, three requiring improvement, 107 partially
+implemented, 431 missing, 15 planned and seven blocked. The
 status of a proposed solution requires its own executable evidence.
 
 ## Validation and substantive review
@@ -36,11 +36,11 @@ the requirement register and the current matrix. It checks phase order,
 IDs, wording, code and test paths, accepted classification values and
 in-scope dependency relationships. The 585 statements are source-reconciled.
 
-The [foundation graph](enterprise-foundation-dependencies.csv) has 99
-fully enriched rows, including 44 first-slice requirements and 55 later
+The [foundation graph](enterprise-foundation-dependencies.csv) has 108
+fully enriched rows, including 44 first-slice requirements and 64 later
 consumer or acceptance contracts. These rows have specific repository
 evidence, measurable acceptance conditions, estimates, and checked direct
-and transitive dependencies. The 486 incomplete rows include 21 partial
+and transitive dependencies. The 477 incomplete rows include 20 partial
 Phase 6 reviews with individual ownership and acceptance notes. The
 validator found zero structural errors or cycles in the declared graph.
 Do not use graph validation as evidence that the product features exist.
@@ -68,3 +68,8 @@ The [implementation sequence](enterprise-expansion-implementation-plan.md),
 [testing plan](enterprise-expansion-testing-plan.md) and
 [foundation design](enterprise-foundation-phase-1-design.md) describe
 proposed work awaiting approval.
+
+The industrial workspaces update uses `286735add94ac4427d5b3213955656c8956106a2` as the exact source for
+PLC monitoring, SOP revision and acknowledgement, and scoped diagnostics
+evidence. Current role and site acceptance boundaries remain in the row
+assessments. [Hosted candidate checks](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).

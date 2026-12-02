@@ -49,8 +49,8 @@ Owner decisions are initial industries and jurisdictions, commercial packaging, 
 ## Companion deliverables and confidence
 
 The preliminary CSV contains **585 rows** keyed by phase and checklist order,
-including three performance objectives. It uses shortened descriptions and
-workstream-based evidence. Relevant links in a row identify starting points
+including three performance objectives. It retains the canonical requirement wording and records the evidence
+level for each row. Relevant links in a row identify starting points
 for review. They do not imply that adjacent functionality was individually
 executed. Before implementation, review the row mapping against the supplied
 text, attach requirement-specific evidence and size the owner-selected slices.
@@ -61,8 +61,12 @@ remain open. The testing plan applies to every approved slice.
 
 ## Traceability verification boundary
 
-The preliminary ID register and validation script reconcile 585 rows and
-all seven classification values. Thirty-five rows now satisfy the enrichment definition. The
-remaining 550 rows retain preliminary traceability. Finish source-description
-reconciliation and per-row mappings before treating the preliminary
-74–133 engineer-week range as an implementation commitment.
+The ID register and validation script reconcile 585 source statements.
+A total of 108 rows have substantive evidence and acceptance criteria.
+Another 477 remain incomplete, including 20 targeted partial reviews.
+The declared graph checks 44 first-slice prerequisites and 64 downstream
+contracts. The candidate at `286735add94ac4427d5b3213955656c8956106a2`
+adds PLC monitoring, SOP Builder with cited assistance, and customer-controlled
+Remote Diagnostics. The CSV records where those existing workflows satisfy a
+portion of the enterprise requirements. The 74–133 engineer-week estimate
+remains provisional. [Exact candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
