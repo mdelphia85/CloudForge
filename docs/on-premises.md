@@ -342,3 +342,33 @@ keeps the newest minimum count, skips corrupt and incomplete pairs, and
 does not follow symbolic links. Retain independent off-host recovery
 points and perform periodic authenticated restores. The retention checksum
 does not verify possession of the recovery identity or restore viability.
+
+### Host-scheduled encrypted backup
+
+Deploy the scheduled command through the customer's existing host timer or
+cron from the repository's Compose working directory:
+
+    bash deploy/onprem/scheduled-backup.sh
+
+Load the existing backup settings and set `CLOUDFORGE_BACKUP_MAX_AGE_DAYS`
+and `CLOUDFORGE_BACKUP_KEEP_AT_LEAST` from the approved site policy. Set
+`CLOUDFORGE_BACKUP_RETENTION_APPLY=true` only after reviewing the dry-run
+output. Optional `CLOUDFORGE_BACKUP_ATTEMPTS` and
+`CLOUDFORGE_BACKUP_RETRY_SECONDS` bound recovery from a transient job failure.
+Allow for runtime and retry delays when setting an external scheduler timeout.
+A lock in the protected directory suppresses simultaneous invocations.
+Retention runs only after a successful encrypted backup.
+
+For a customer-managed alert relay, configure an HTTPS
+`CLOUDFORGE_BACKUP_ALERT_URL` and a protected
+`CLOUDFORGE_BACKUP_ALERT_KEY_FILE`. The relay receives only an event ID,
+category, state and severity. It must authenticate the bearer key and
+deduplicate the idempotency key. The scheduler stores the last delivered
+state and pending ID in the protected backup directory, retries delivery
+with the same ID, suppresses repeat notifications for the same delivered
+state, and sends a recovery event after a delivered failure. Configure
+notification routing, escalation and retention on the customer relay.
+The loopback test switch is reserved for isolated test receivers.
+
+Schedule the command and test retained archive restoration under the
+customer's approved cadence and key-custody procedure before acceptance.
