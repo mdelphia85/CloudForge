@@ -446,6 +446,38 @@ try {
         await page.getByRole("heading", { name: "Material availability and shortages", exact: true }).waitFor();
         await verifyWorkspaceWidth(page, "Phase 3 operations");
       }
+      if (role === "operator") {
+        await page.goto(origin);
+        await page.getByRole("link", { name: "SOP Builder", exact: true }).click();
+        await page.getByRole("button", { name: "New procedure", exact: true }).click();
+        await page.getByRole("heading", { name: "New procedure", exact: true }).waitFor();
+        await verifyWorkspaceWidth(page, "SOP Builder draft");
+        if (screenshots) {
+          await page.getByLabel("Category", { exact: true }).first().focus();
+          await page.keyboard.press("Tab");
+          const search = page.getByRole("button", { name: "Search", exact: true });
+          assert.ok(await search.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+          await captureCompactBrand(page, "sop-builder-draft", "SOP Builder", page.getByLabel("Procedure identifier"));
+          await auditBrandControls(page, page.locator("main"));
+        }
+        await page.getByRole("link", { name: "PLC Live Monitoring", exact: true }).click();
+        await page.getByRole("heading", { name: "PLC Live Monitoring", exact: true }).waitFor();
+        await page.getByRole("heading", { name: "Machine monitoring" }).waitFor();
+        await verifyWorkspaceWidth(page, "PLC Live Monitoring");
+        if (screenshots) {
+          await captureCompactBrand(page, "plc-live-monitoring", "PLC Live Monitoring", page.getByRole("link", { name: "Integrated operations", exact: true }));
+          await auditBrandControls(page, page.locator("main > header"));
+        }
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Remote Diagnostics", exact: true }).click();
+        await page.getByRole("heading", { name: "Remote Diagnostics", exact: true }).waitFor();
+        await page.getByRole("alert").filter({ hasText: "Use the configured secure CloudForge address" }).waitFor();
+        await verifyWorkspaceWidth(page, "Remote Diagnostics TLS-required state");
+        if (screenshots) {
+          await captureCompactBrand(page, "remote-diagnostics-secure-address-required", "Remote Diagnostics", page.getByRole("link", { name: "SOP Builder", exact: true }));
+          await auditBrandControls(page, page.locator("main"));
+        }
+      }
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       if (screenshots && role === "viewer") {

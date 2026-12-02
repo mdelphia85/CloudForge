@@ -29,6 +29,8 @@ const requiredMigrations = [
   "023_inventory_movement_tenant_keys.sql",
   "024_operational_tenant_idempotency.sql",
   "025_password_recovery.sql",
+  "026_sop_builder.sql",
+  "027_remote_diagnostics.sql",
 ];
 
 function readinessResponse(ready: boolean) {

@@ -203,7 +203,7 @@ jobs:
             http://127.0.0.1:3000/api/auth/bootstrap)
           test "$status" = "201"
           grep -q '"role":"admin"' /tmp/cloudforge-bootstrap.json
-      - name: Verify database backup and full restore, including engineering file bytes
+      - name: Verify database backup and full restore, including industrial workspaces
         env:
           APP_ORIGIN: http://localhost:3000
         run: |
@@ -232,6 +232,37 @@ jobs:
               encode(sha256(decode('DEADBEEF','hex')),'hex'),decode('DEADBEEF','hex'),u.id
               FROM engineering_documents d CROSS JOIN users u
              WHERE d.title='Recovered PLC program' AND u.email='ci-owner@example.test';
+          DO $$
+          DECLARE
+            tenant uuid; owner_id uuid; equipment_id uuid; procedure_id uuid; revision_id uuid;
+            request_id uuid; tag_id uuid; source_id uuid; gateway_id uuid;
+          BEGIN
+            SELECT p.organization_id,p.created_by INTO STRICT tenant,owner_id FROM projects p WHERE p.code='RESTORE-TEST';
+            INSERT INTO engineering_assets(organization_id,asset_tag,name,customer_site,created_by)
+              VALUES(tenant,'RESTORE-ASSET','Backup test asset','Synthetic staging',owner_id) RETURNING id INTO equipment_id;
+            INSERT INTO industrial_gateways(organization_id,name,public_key,expires_at,created_by)
+              VALUES(tenant,'Restore fixture gateway','restore-fixture-public-key',now()+interval '1 day',owner_id) RETURNING id INTO gateway_id;
+            INSERT INTO asset_telemetry_sources(organization_id,asset_id,provider,gateway_id)
+              VALUES(tenant,equipment_id,'gateway',gateway_id) RETURNING id INTO source_id;
+            INSERT INTO asset_telemetry_tags(organization_id,asset_id,tag_name,label,data_type,semantic_type)
+              VALUES(tenant,equipment_id,'restore_test','Restore test signal','number','metric') RETURNING id INTO tag_id;
+            INSERT INTO gateway_allowed_tags(organization_id,gateway_id,tag_id) VALUES(tenant,gateway_id,tag_id);
+            INSERT INTO asset_telemetry_samples(organization_id,tag_id,source_id,value,numeric_value,quality,observed_at,idempotency_key,gateway_id)
+              VALUES(tenant,tag_id,source_id,'7.125',7.125,'good',now(),'backup:restore-test:1',gateway_id);
+            INSERT INTO sop_procedures(organization_id,identifier) VALUES(tenant,'RESTORE-SOP') RETURNING id INTO procedure_id;
+            INSERT INTO sop_revisions(organization_id,procedure_id,revision,title,asset_id,content,author_id)
+              VALUES(tenant,procedure_id,1,'Recovered procedure',equipment_id,'{"details":{},"steps":[]}',owner_id) RETURNING id INTO revision_id;
+            INSERT INTO sop_attachments(organization_id,revision_id,file_name,file_data,sha256)
+              VALUES(tenant,revision_id,'restore-sop.txt',decode('CAFE','hex'),encode(sha256(decode('CAFE','hex')),'hex'));
+            INSERT INTO diagnostic_settings(organization_id,asset_id,enabled) VALUES(tenant,equipment_id,false);
+            INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,status,duration_minutes)
+              VALUES(tenant,equipment_id,owner_id,'read_only','Verify recovery controls','revoked',5) RETURNING id INTO request_id;
+            INSERT INTO diagnostic_notes(organization_id,request_id,author_id,notes)
+              VALUES(tenant,request_id,owner_id,'Isolated restore fixture');
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id)
+              VALUES(tenant,owner_id,'diagnostics.revoked','diagnostic_request',request_id);
+          END;
+          $$;
           SQL
           docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
@@ -270,7 +301,23 @@ jobs:
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atc               "SELECT count(*) FROM schema_migrations"
           ')
           test "$original" = "$restored"
-          echo "Disposable PostgreSQL restore validated: inventory, binary engineering revision and schema versions."
+          industrial=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT (SELECT count(*) FROM sop_attachments f JOIN sop_revisions r ON r.organization_id=f.organization_id AND r.id=f.revision_id
+                   WHERE r.title='Recovered procedure' AND f.sha256=encode(sha256(f.file_data),'hex')),
+                 (SELECT count(*) FROM diagnostic_requests r JOIN diagnostic_settings s USING (organization_id,asset_id)
+                    JOIN diagnostic_notes n ON n.organization_id=r.organization_id AND n.request_id=r.id
+                    JOIN audit_events a ON a.organization_id=r.organization_id AND a.entity_id=r.id
+                   WHERE r.status='revoked' AND NOT s.enabled AND a.action='diagnostics.revoked'),
+                 (SELECT count(*) FROM asset_telemetry_samples s JOIN gateway_allowed_tags m USING (organization_id,gateway_id,tag_id)
+                   WHERE s.idempotency_key='backup:restore-test:1' AND s.numeric_value=7.125),
+                 (SELECT count(*) FROM pg_class WHERE relname IN ('sop_attachments','diagnostic_requests') AND relrowsecurity AND relforcerowsecurity);
+          SQL
+          )
+          test "$industrial" = '1|1|1|2'
+          echo "Disposable PostgreSQL restore validated: inventory, engineering and SOP binaries, diagnostic audit and revocation, telemetry, gateway mapping, row-level security, and schema versions."
       - name: Measure mixed inventory concurrency and resource use
         env:
           APP_ORIGIN: http://localhost:3000

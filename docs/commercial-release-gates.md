@@ -753,7 +753,7 @@ inventory sidebar is now rendered as a two-column mobile navigation grid.
 | Production, purchasing, and field service | Tab renders and create control visible | Same | Tab renders and create control absent | Full browser workflow and editing behavior remain open. |
 | Equipment, maintenance, reports and monitoring | Dedicated workspace renders | Same | Same | Detailed role, persistence, and telemetry browser matrix remains open. |
 | Licensing, invitations, and MFA enrollment | Separate automated API and offline coverage | Separate automated API and offline coverage | Separate automated API and offline coverage | Dedicated browser tests remain open. |
-| Standalone SOP builder and predictive production AI | Outside implemented scope | Outside implemented scope | Outside implemented scope | SOP documents and maintenance checklists are represented in shipped modules. |
+| Standalone SOP Builder | Absent in this historical browser run | Absent in this historical browser run | Absent in this historical browser run | Issue #26 requires standalone SOP Builder for this release. See the later emergency qualification section. |
 
 CI run 46348868031 on
 `0f43541df783d5107d8b2282f8716a4b31cfd704` passed all five jobs and all
@@ -1358,3 +1358,33 @@ removed the Projects record from the browser while retaining it in the
 database. A two-tenant integration test confirmed that each response
 advertises only its own signed entitlements. These results use the local
 follow-up build and a disposable database.
+
+## Emergency qualification for issue #26
+
+PLC Live Monitoring, SOP Builder and Remote Diagnostics are part of the
+commercial release scope. The [workspaces and acceptance boundaries](emergency-industrial-workspaces.md)
+and [product traceability](original-product-traceability.md) record what the
+candidate supports and where qualification remains open. This section
+supplements the previously tested gates.
+
+| Gate | Emergency verification | Remaining acceptance |
+| --- | --- | --- |
+| 1. Offline licensing | Emergency SOP and diagnostics exercised in a restricted PostgreSQL fixture with independently signed licenses for two tenants. | Customer signing-key custody and site acceptance. |
+| 2. Offline antivirus | SOP attachment route used the existing ClamAV protocol. The local scanner fixture rejected the harmless test file and accepted, persisted and downloaded a clean file. Hosted CI uses real ClamAV for the upload path. | Physical transfer and customer scanning policy acceptance. |
+| 3. Air-gapped installation | Migrations 026 and 027 require local PostgreSQL. Manual SOP operation and diagnostics against local TLS require no external provider. | Exact candidate preloaded bundle rehearsal and physical air-gap qualification. |
+| 4. Account and MFA recovery | A production standalone Chromium fixture enrolled and signed in two accounts using TOTP. Diagnostics denied accounts without MFA, then accepted authorized TOTP sessions. Existing recovery tests remain in the suite. | Full lifecycle, verified production recovery relay, and customer identity proofing. |
+| 5. Commercial staging | A disposable TLS proxy successfully forwarded scoped requests to the private standalone application. PostgreSQL 18 hosted test, firewall topology, and customer configuration qualify separately. | Production-equivalent staging approval and topology qualification. |
+| 6. Tenant isolation | Two signed tenants, a restricted role, cross-tenant SOP access and association denial, diagnostic opt-in denial, scoped snapshot reads and revocation. | Full cache, export, file, report, proxy and background-worker combinations. |
+| 7. Module functionality | Browser established SOP creation, ordered edits, independent approval, publication and acknowledgement. Signed gateway tests mapped a custom tag and compared simulator provenance. Browser verified diagnostic opt-in, approval, scoped read and revocation. | Full role, operational lifecycle, disruption and reload combinations. |
+| 8. Cross-module integration | SOP links persist with tenant-scoped foreign keys. Diagnostic snapshots use persisted equipment, timeline and licensed operational records. Existing linked workflows remain in the suite. | Full lifecycle coverage of all new associations and recovery paths. |
+| 9. Performance | Existing exact-SHA endurance remains historical evidence. The updated candidate keeps the existing hosted inventory workload and adds browser/workflow regressions. | Representative emergency-module workload and sustained 200-client qualification. |
+| 10. Security | MFA, independent approvers, tenant restrictions, version checks, scanner enforcement and scoped revocation exercised in isolated fixtures. | Exact-SHA container/security evidence, independent penetration testing, OT/IT review and physical acceptance. |
+| 11. Monitoring and disaster recovery | Local backup retention and scheduled alert retry/delivery fixtures passed. The hosted restore adds SOP revision and attachment bytes, diagnostic revocation and audit, telemetry and gateway mapping to its assertions. | Candidate-specific restore evidence, production recipients, key custody, separate-site recovery and confirmed RPO/RTO. |
+| 12. Upgrade and rollback | The full PostgreSQL regression applied migrations 026 and 027 in disposable databases. Existing application and rollback evidence stays scoped to its tested release. | Exact candidate hosted restore, site collation, production artifact compatibility and owner release baseline. |
+
+The tested local runtime is the emergency change set based on
+`acad8eee927da02fd8bb1c62496561fa9b5916a3`, running Node.js 24,
+PostgreSQL 18.7 and Chromium over a loopback TLS proxy. Evidence is retained
+in `/workspace/shared/cloudforge-production-verification/emergency-qualification`.
+Use draft PR #24’s checks to verify the submitted source SHA and hosted
+environment. Physical equipment was outside this fixture.

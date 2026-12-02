@@ -145,3 +145,32 @@ screenshot. Wide data tables can still scroll inside their own panels.
 The browser suite also blocks the full artwork at each of the seven
 viewport widths and checks that the exact tagline and credit remain
 visible with no document overflow.
+
+### Required industrial workspaces
+
+This branding update incorporates commercial candidate
+`286735add94ac4427d5b3213955656c8956106a2`, which passed all five jobs in
+[commercial CI 46988638112](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
+PLC Live Monitoring, SOP Builder and Remote Diagnostics share the approved
+compact wordmark and the global footer. Original artwork
+`public/branding/cloudforge-master.jpg` and all optimized variants remain
+byte-identical to the prior branding revision.
+
+Local Chromium verified a published SOP and the procedure controls,
+polled simulator observations, and a TOTP-authenticated diagnostics
+session over the private loopback TLS proxy. At 320, 375, 390, 768, 1024,
+1440 and 1920 px, each workspace used the approved image, retained
+“Built to Connect. Engineered to Perform.” and “Developed by Delphia Designs.”,
+and fit the viewport. Scoped axe WCAG checks covered the SOP and diagnostics
+workspaces and the PLC monitoring header. Blocking all branding images at
+390 px on the SOP page left both footer lines visible.
+
+The hosted branding regression captures separate indexed screenshots of the
+SOP draft, PLC monitoring and the diagnostics secure-address-required
+state. It checks compact image sizing, reflow, footer text and relevant
+controls. The local HTTPS evidence captures actual authorized diagnostics;
+the hosted HTTP snapshot captures its secure-address requirement. Local
+screenshots and audit results are in
+`/workspace/shared/cloudforge-production-verification/emergency-qualification`.
+Refer to draft PR #25 for the exact branding SHA, run and screenshot artifact.
+Manual assistive-technology and owner visual reviews remain open.

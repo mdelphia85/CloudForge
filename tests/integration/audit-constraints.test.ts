@@ -187,6 +187,8 @@ describe("migrations", () => {
       "023_inventory_movement_tenant_keys.sql",
       "024_operational_tenant_idempotency.sql",
       "025_password_recovery.sql",
+      "026_sop_builder.sql",
+      "027_remote_diagnostics.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -199,6 +201,7 @@ describe("migrations", () => {
       "asset_downtime_events", "asset_telemetry_hourly_rollups", "asset_telemetry_samples",
       "asset_telemetry_sources", "asset_telemetry_tags", "audit_events", "auth_login_attempts",
       "auth_password_recovery", "auth_recovery_budget", "auth_recovery_recipients",
+      "diagnostic_notes", "diagnostic_requests", "diagnostic_settings",
       "engineering_assets", "engineering_bom_lines",
       "engineering_bom_revision_lines", "engineering_bom_revisions", "engineering_change_approvals",
       "engineering_change_implementation_evidence", "engineering_change_links", "engineering_change_orders",
@@ -216,7 +219,8 @@ describe("migrations", () => {
       "production_shifts", "production_work_centers", "project_cost_entries", "project_milestone_dependencies",
       "project_milestones", "project_resources", "project_task_dependencies", "project_tasks",
       "projects", "purchase_order_lines", "purchase_orders", "purchase_receipts", "purchase_requests",
-      "schema_migrations", "sessions", "suppliers", "user_mfa_recovery_codes", "users",
+      "schema_migrations", "sessions", "sop_acknowledgements", "sop_attachments", "sop_procedures", "sop_revisions",
+      "suppliers", "user_mfa_recovery_codes", "users",
     ]);
     const indexes = await testPool().query("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'");
     const names = indexes.rows.map((r) => r.indexname);
@@ -226,6 +230,7 @@ describe("migrations", () => {
       "engineering_assets_parent_idx", "engineering_assets_status_idx",
       "asset_telemetry_samples_tag_time_idx", "asset_downtime_events_asset_time_idx",
       "maintenance_plans_due_idx", "maintenance_work_orders_asset_idx",
+      "diagnostic_requests_asset", "diagnostic_requests_actor", "sop_asset_retrieval",
     ]) {
       expect(names).toContain(expected);
     }

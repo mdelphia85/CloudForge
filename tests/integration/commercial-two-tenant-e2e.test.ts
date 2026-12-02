@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:net";
 import type { AddressInfo } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { assertSafeTestDatabaseUrl } from "./database-guard";
 import {
-  call, closeDatabases, loadHandlers, ORIGIN, resetDatabase,
+  call, closeDatabases, hashToken, loadHandlers, ORIGIN, resetDatabase,
   seedActors, STRONG_PASSWORD, testPool, type Actors, type Handlers,
 } from "./harness";
 import { hashPassword } from "@/server/password";
@@ -31,6 +32,14 @@ import * as phaseOptions from "@/app/api/operations/phase3/options/route";
 import * as productionResources from "@/app/api/operations/production/resources/route";
 import * as workCenters from "@/app/api/operations/production/work-centers/route";
 import * as productionEvents from "@/app/api/operations/production/[id]/events/route";
+import * as sop from "@/app/api/sop/route";
+import * as sopAssist from "@/app/api/sop/assist/route";
+import * as sopRevision from "@/app/api/sop/[id]/route";
+import * as sopUpload from "@/app/api/sop/[id]/files/route";
+import * as sopFile from "@/app/api/sop/files/[id]/route";
+import * as diagnostics from "@/app/api/diagnostics/route";
+import * as diagnosticSnapshot from "@/app/api/diagnostics/[id]/route";
+import * as simulate from "@/app/api/operations/telemetry/simulate/route";
 import { getPool } from "@/server/db";
 
 const root=fileURLToPath(new URL("../../",import.meta.url));
@@ -682,7 +691,202 @@ it("keeps purchase receipts and production event keys independent across organiz
   for (const row of jobs) expect((await event(row)).status).toBe(200);
 });
 
-// Registered only in the dedicated endurance workflow or an explicit isolated pilot.
+it("qualifies the persisted SOP lifecycle, approval boundary and scanned files across licensed tenants", async () => {
+  const seedOrder = async (organizationId: string, actorId: string, tag: string) => {
+    const { rows: [asset] } = await testPool().query(
+      "INSERT INTO engineering_assets (organization_id,asset_tag,name,customer_site,created_by) VALUES ($1,$2,'SOP fixture','Isolated test',$3) RETURNING id",
+      [organizationId,tag,actorId],
+    );
+    const { rows: [order] } = await testPool().query(
+      "INSERT INTO maintenance_work_orders (organization_id,asset_id,work_type,title,created_by) VALUES ($1,$2,'preventive','SOP fixture order',$3) RETURNING id",
+      [organizationId,asset.id,actorId],
+    );
+    return { assetId: asset.id, maintenanceOrderId: order.id };
+  };
+  const owned = await seedOrder(aOrg,a.admin.id,"SOP-LINK-A");
+  const foreign = await seedOrder(bOrg,bUserId,"SOP-LINK-B");
+  const content = { ...owned, identifier: "SOP-CONCURRENT-01", title: "Fixture procedure", department: "QA",
+    steps: [{ instruction: "Document the synthetic observation.", check: "Review the fixture record." }] };
+  const deniedLink = await call(sop.POST, { path: "/api/sop", method: "POST", cookie: a.operator.cookie,
+    body: { ...content, maintenanceOrderId: foreign.maintenanceOrderId } });
+  expect(deniedLink.body.code, JSON.stringify(deniedLink.body)).toBe("INVALID_SOP_LINK");
+  const created = await call(sop.POST, { path: "/api/sop", method: "POST", cookie: a.operator.cookie, body: content });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const id = String(created.body.revisionId);
+  const path = "/api/sop/" + id;
+  const params = { params: Promise.resolve({ id }) };
+  const read = (cookie: string) => call(request => sopRevision.GET(request, params), { path, cookie });
+  const patch = (cookie: string, action: string, version: number, details = {}) => call(request => sopRevision.PATCH(request, params),
+    { path, method: "PATCH", cookie, body: { action, editVersion: version, ...details } });
+  expect((await read(a.viewer.cookie)).status).toBe(404);
+  expect((await read(bCookie)).status).toBe(404);
+  expect((await read(a.operator.cookie)).body.revision.maintenance_order_id).toBe(owned.maintenanceOrderId);
+  const snapshots = await Promise.all([
+    patch(a.operator.cookie, "save", 1, { ...content, title: "First change" }),
+    patch(a.operator.cookie, "save", 1, { ...content, title: "Second change" }),
+  ]);
+  expect(snapshots.map(result => result.status).sort()).toEqual([200,409]);
+  expect((await patch(a.viewer.cookie, "save", 2, content)).status).toBe(403);
+  const upload = (name: string, bytes: string) => sopUpload.POST(new Request(ORIGIN + path + "/files", {
+    method: "POST", headers: {
+      origin: ORIGIN, cookie: a.operator.cookie, "x-file-name": encodeURIComponent(name), "x-edit-version": "2",
+    }, body: bytes,
+  }), params);
+  async function verifyUpload() {
+    const eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+    expect((await upload("probe.txt", eicar)).status).toBe(415);
+    const file = await upload("procedure-notes.txt", "Evidence from synthetic records.");
+    expect(file.status).toBe(201);
+    return (await file.json()).id;
+  }
+  const fixtureScannerPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+  let fileId: string;
+  try {
+    if (process.env.CLOUDFORGE_CI_REAL_SCANNER === "true") process.env.CLOUDFORGE_CLAMAV_PORT = "3310";
+    fileId = await verifyUpload();
+  } finally {
+    if (fixtureScannerPort) process.env.CLOUDFORGE_CLAMAV_PORT = fixtureScannerPort;
+  }
+  const download = (cookie: string) => sopFile.GET(new Request(ORIGIN + "/api/sop/files/" + fileId,
+    { headers: { cookie } }), { params: Promise.resolve({ id: fileId }) });
+  expect((await download(a.viewer.cookie)).status).toBe(404);
+  expect((await patch(a.operator.cookie, "submit", 3)).status).toBe(200);
+  expect((await patch(a.operator.cookie, "approve", 4)).status).toBe(403);
+  expect((await patch(bCookie, "approve", 4)).status).toBe(404);
+  expect((await patch(a.admin.cookie, "approve", 4, { note: "Independent fixture review." })).status).toBe(200);
+  expect((await patch(a.admin.cookie, "publish", 5)).status).toBe(200);
+  expect(await read(a.viewer.cookie)).toMatchObject({ status: 200, body: { revision: { status: "published" } } });
+  expect((await download(bCookie)).status).toBe(404);
+  expect(await (await download(a.viewer.cookie)).text()).toBe("Evidence from synthetic records.");
+  const exported = await sopRevision.GET(new Request(ORIGIN + path + "?export=true", { headers: { cookie: a.viewer.cookie } }), params);
+  expect(exported.headers.get("content-disposition")).toContain("attachment");
+  expect((await patch(a.viewer.cookie, "acknowledge", 6)).status).toBe(200);
+  expect((await patch(a.viewer.cookie, "acknowledge", 6)).status).toBe(200);
+  const assist = (cookie: string) => call(sopAssist.POST, { path: "/api/sop/assist", method: "POST", cookie,
+    body: { sourceId: id, goal: "Select the fixture record review step." } });
+  expect((await assist(a.operator.cookie)).body.code).toBe("SOP_ASSIST_UNAVAILABLE");
+  let produced = 0;
+  let validSelection = true;
+  const assistProvider = createHttpServer((request, response) => {
+    request.resume();
+    request.on("end", () => {
+      produced++;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ stepNumbers: [validSelection ? 1 : 2], instruction: "This provider text is never inserted." }));
+    });
+  });
+  await new Promise<void>(resolve=>assistProvider.listen(0,"127.0.0.1",resolve));
+  const providerKeys = ["CLOUDFORGE_SOP_DRAFT_PROVIDER_URL","CLOUDFORGE_SOP_DRAFT_PROVIDER_KEY"] as const;
+  const previous = providerKeys.map(key=>process.env[key]);
+  process.env.CLOUDFORGE_SOP_DRAFT_PROVIDER_URL = "http://127.0.0.1:"+(assistProvider.address() as AddressInfo).port;
+  process.env.CLOUDFORGE_SOP_DRAFT_PROVIDER_KEY = randomUUID();
+  try {
+    expect((await assist(bCookie)).status).toBe(404);
+    expect((await assist(a.viewer.cookie)).status).toBe(403);
+    expect(produced).toBe(0);
+    expect(await assist(a.operator.cookie)).toMatchObject({status:200,body:{
+      source:{id,identifier:content.identifier,revision:1},suggestions:[{number:1,...content.steps[0]}],
+    }});
+    validSelection = false;
+    expect((await assist(a.operator.cookie)).status).toBe(502);
+    expect(produced).toBe(2);
+  } finally {
+    providerKeys.forEach((key,index)=>{ if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
+    await new Promise<void>((resolve,reject)=>assistProvider.close(error=>error?reject(error):resolve()));
+  }
+  const revised = await patch(a.operator.cookie, "revise", 6);
+  expect(revised.status).toBe(200);
+  expect(revised.body.revisionId).not.toBe(id);
+  const stored = await testPool().query("SELECT revision,status FROM sop_revisions WHERE procedure_id=$1 ORDER BY revision",[created.body.id]);
+  expect(stored.rows).toEqual([{revision:1,status:"published"},{revision:2,status:"draft"}]);
+  const secondId = String(revised.body.revisionId);
+  const second = (action: string, version: number, cookie: string) => call(
+    request => sopRevision.PATCH(request, {params:Promise.resolve({id:secondId})}),
+    {path:"/api/sop/"+secondId,method:"PATCH",cookie,body:{action,editVersion:version}},
+  );
+  expect((await second("submit",1,a.operator.cookie)).status).toBe(200);
+  expect((await second("reject",2,a.admin.cookie)).status).toBe(200);
+  expect((await patch(a.admin.cookie,"archive",6)).status).toBe(200);
+  expect((await read(a.viewer.cookie)).status).toBe(404);
+  expect((await download(a.viewer.cookie)).status).toBe(404);
+  const events = await testPool().query("SELECT action FROM audit_events WHERE entity_id=$1",[created.body.id]);
+  expect(events.rows.map(row=>row.action)).toEqual(expect.arrayContaining(["sop.created","sop.approve","sop.publish","sop.acknowledged","sop.reject","sop.archive"]));
+  expect(events.rows.filter(row=>row.action==="sop.acknowledged")).toHaveLength(1);
+});
+
+it("requires customer opt-in, MFA, a time-limited equipment grant and separate elevated approval", async () => {
+  const asset = await call(request => resources.POST(request, {params:Promise.resolve({resource:"assets"})}), {
+    path:"/api/operations/assets", method:"POST", cookie:a.admin.cookie,
+    body:{asset_tag:"EMERGENCY-DIAG",name:"Diagnostics fixture",customer_site:"Isolated test"},
+  });
+  expect(asset.status).toBe(201);
+  const assetId = String(asset.body.id);
+  const act = (cookie: string, action: string, body = {}) => call(diagnostics.POST, {
+    path:"/api/diagnostics",method:"POST",cookie,body:{action,...body},
+  });
+  const lookup = (cookie: string, id: string, report = "") => call(
+    request=>diagnosticSnapshot.GET(request,{params:Promise.resolve({id})}),
+    {path:"/api/diagnostics/"+id+report,cookie},
+  );
+  expect((await act(a.admin.cookie,"enable",{assetId})).body.code).toBe("DIAGNOSTICS_MFA_REQUIRED");
+  const actors = [a.admin, a.operator, a.viewer, { email:"second-tenant-admin@example.test", cookie:bCookie }];
+  await testPool().query(
+    "UPDATE users SET mfa_enabled=true,mfa_secret_encrypted='synthetic-session-fixture' WHERE email=ANY($1)",
+    [actors.map(actor=>actor.email)],
+  );
+  await testPool().query("UPDATE sessions SET mfa_verified=true WHERE token_hash=ANY($1)",
+    [actors.map(actor=>hashToken(actor.cookie.split("=")[1]))]);
+  try {
+    const request = (scope: string) => act(a.operator.cookie,"request", {assetId,scope,purpose:"Review isolated equipment observations",durationMinutes:5});
+    expect((await request("read_only")).status).toBe(404);
+    expect((await act(a.operator.cookie,"enable",{assetId})).status).toBe(403);
+    expect((await act(a.admin.cookie,"enable",{assetId})).status).toBe(200);
+    expect((await act(bCookie,"enable",{assetId})).status).toBe(404);
+    const pending=await request("read_only");
+    expect(pending.status,JSON.stringify(pending.body)).toBe(201);
+    const id=String(pending.body.id);
+    expect((await request("read_only")).status).toBe(409);
+    expect((await lookup(a.operator.cookie,id)).status).toBe(403);
+    expect((await act(a.admin.cookie,"approve",{id})).status).toBe(200);
+    const sample=await call(simulate.POST,{path:"/api/operations/telemetry/simulate",method:"POST",cookie:a.operator.cookie,body:{assetId,mode:"stopped"}});
+    expect(sample.status,JSON.stringify(sample.body)).toBe(200);
+    expect((await lookup(bCookie,id)).status).toBe(404);
+    expect((await lookup(a.viewer.cookie,id)).status).toBe(404);
+    const readings=await lookup(a.operator.cookie,id);
+    expect(readings.status,JSON.stringify(readings.body)).toBe(200);
+    expect(readings.body.equipment.asset_tag).toBe("EMERGENCY-DIAG");
+    expect(readings.body.readings).toEqual(expect.arrayContaining([expect.objectContaining({provider:"simulated",quality:"good"})]));
+    const note=await act(a.operator.cookie,"note",{id,notes:"Observed a synthetic machine stop."});
+    expect(note.status,JSON.stringify(note.body)).toBe(200);
+    expect((await lookup(a.operator.cookie,id,"?report=true")).body.notes).toHaveLength(1);
+    await testPool().query("UPDATE diagnostic_requests SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[id]);
+    expect((await lookup(a.operator.cookie,id)).status).toBe(403);
+
+    const elevated=await request("elevated");
+    expect(elevated.status).toBe(201);
+    const elevatedId=String(elevated.body.id);
+    expect((await act(a.admin.cookie,"approve",{id:elevatedId})).status).toBe(400);
+    expect((await act(a.admin.cookie,"approve",{id:elevatedId,confirmElevated:true,note:"Approved fixture review scope."})).status).toBe(200);
+    expect((await lookup(a.operator.cookie,elevatedId)).status).toBe(403);
+    expect((await act(a.operator.cookie,"write",{id:elevatedId})).status).toBe(403);
+
+    const next=String((await request("read_only")).body.id);
+    expect((await act(a.admin.cookie,"approve",{id:next})).status).toBe(200);
+    expect((await act(a.admin.cookie,"revoke",{id:next})).status).toBe(200);
+    expect((await lookup(a.operator.cookie,next)).status).toBe(403);
+    const rejected=String((await request("read_only")).body.id);
+    expect((await act(a.admin.cookie,"reject",{id:rejected})).status).toBe(200);
+    expect((await act(a.admin.cookie,"disable",{assetId})).status).toBe(200);
+    expect((await request("read_only")).status).toBe(404);
+    expect((await testPool().query("SELECT status FROM diagnostic_requests WHERE id=$1",[elevatedId])).rows).toEqual([{status:"revoked"}]);
+    const events=await testPool().query("SELECT action FROM audit_events WHERE entity_id=$1",[id]);
+    expect(events.rows.map(row=>row.action)).toEqual(expect.arrayContaining(["diagnostics.requested","diagnostics.approve","diagnostics.snapshot_read","diagnostics.report_exported","diagnostics.note"]));
+  } finally {
+    await testPool().query("UPDATE users SET mfa_enabled=false,mfa_secret_encrypted=NULL WHERE email=ANY($1)",[actors.map(actor=>actor.email)]);
+    await testPool().query("UPDATE sessions SET mfa_verified=false WHERE token_hash=ANY($1)",[actors.map(actor=>hashToken(actor.cookie.split("=")[1]))]);
+  }
+});
+
 if (process.env.CLOUDFORGE_ENDURANCE_SECONDS) {
   it("runs the dedicated production HTTP endurance workload", async () => {
     const { runEndurance } = await import("./endurance-load");

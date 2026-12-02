@@ -392,6 +392,9 @@ export default function InventoryWorkspace() {
           <Link className="nav-item" href="/operations"><ClipboardList size={17} /><span>Operations</span></Link>
           <Link className="nav-item" href="/operations/phase3"><Truck size={17} /><span>Purchasing & planning</span></Link>
           <Link className="nav-item" href="/operations/equipment"><Wrench size={17} /><span>Equipment & maintenance</span></Link>
+          <Link className="nav-item" href="/operations/plc-monitoring"><span>PLC Live Monitoring</span></Link>
+          <Link className="nav-item" href="/operations/sop"><span>SOP Builder</span></Link>
+          <Link className="nav-item" href="/operations/diagnostics"><span>Remote Diagnostics</span></Link>
         </nav>
         <div className="sidebar-footer">
           <div className="user-avatar">{user.displayName.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</div>

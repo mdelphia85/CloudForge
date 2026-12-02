@@ -212,3 +212,7 @@ equipment and assigned work-order data. Both page scroll widths equaled
 the viewport at 320, 375, 390, 768, 1024, 1440 and 1920 px. The Phase 3
 table retained its horizontal scroll at 320 px. The hosted browser suite
 now measures the whole document after the relevant fixture data loads.
+
+## Emergency owner scope
+
+[Issue #26](https://github.com/mdelphia85/CloudForge/issues/26) establishes PLC Live Monitoring, SOP Builder and Remote Diagnostics as commercial release requirements. Existing equipment telemetry was reused and given explicit navigation, source-aware refresh and a custom tag workflow. The two new workspaces add seven handler files. The source-to-matrix inventory now matches 86 handler files and 121 exported HTTP methods, including the new telemetry mutation on an existing handler. Eight gateway interfaces are unchanged. Emergency rows remain partial until their role, failure, restore and external qualification evidence is assessed. Earlier isolated qualifications retain their existing scope. See [original-product-traceability.md](original-product-traceability.md) and [emergency-industrial-workspaces.md](emergency-industrial-workspaces.md).

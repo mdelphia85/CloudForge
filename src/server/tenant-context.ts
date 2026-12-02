@@ -40,6 +40,8 @@ function moduleForPath(path: string): LicenseModule | null {
        path.startsWith("/api/organizations/members"))) {
     return null;
   }
+  if (path === "/api/sop" || path.startsWith("/api/sop/")) return "engineering";
+  if (path === "/api/diagnostics" || path.startsWith("/api/diagnostics/")) return "telemetry";
   if (path.startsWith("/api/inventory")) return "inventory";
   if (path.startsWith("/api/engineering")) return "engineering";
   if (path.startsWith("/api/gateways")) return "telemetry";
