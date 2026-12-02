@@ -308,7 +308,8 @@ jobs:
           mkdir -p /tmp/cloudforge-ci-encrypted
           CLOUDFORGE_BACKUP_DIR=/tmp/cloudforge-ci-encrypted \
           CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
-            bash deploy/onprem/backup-encrypted.sh
+          CLOUDFORGE_BACKUP_MAX_AGE_DAYS=1 CLOUDFORGE_BACKUP_KEEP_AT_LEAST=2 \
+            bash deploy/onprem/scheduled-backup.sh
           archive="$(find /tmp/cloudforge-ci-encrypted -maxdepth 1 -type f -name '*.pgdump.age' -print -quit)"
           test -s "$archive"
           test -s "${archive}.sha256"
@@ -484,7 +485,9 @@ jobs:
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
 
       - name: Verify encrypted backup retention selection
-        run: PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/backup-retention.test.py
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/backup-retention.test.py
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/scheduled-backup.test.py
 
       - name: Verify offline signature archive recovery
         run: |

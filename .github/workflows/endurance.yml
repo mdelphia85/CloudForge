@@ -1,0 +1,74 @@
+name: PostgreSQL 18.7 production endurance
+
+# Updating this explicit opt-in ref runs the exact pushed commit.
+on:
+  push:
+    branches: [qualification/cloudforge-endurance]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudforge-production-endurance
+  cancel-in-progress: false
+
+jobs:
+  endurance:
+    if: github.repository == 'mdelphia85/CloudForge' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CANDIDATE_SHA: ${{ github.sha }}
+      TEST_DATABASE_URL: postgresql://cloudforge_test:ci_only_not_a_secret@127.0.0.1:5432/cloudforge_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Set the runner evidence path
+        run: echo "CLOUDFORGE_ENDURANCE_EVIDENCE=$RUNNER_TEMP/cloudforge-endurance" >> "$GITHUB_ENV"
+      - name: Build the exact production candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          mkdir -p "$CLOUDFORGE_ENDURANCE_EVIDENCE"
+          { lscpu; free -m; df -h .; node --version; } > "$CLOUDFORGE_ENDURANCE_EVIDENCE/runner.txt"
+          npm ci
+          NEXT_TELEMETRY_DISABLED=1 npm run build
+          cp -r .next/static .next/standalone/.next/static
+          cp -r public .next/standalone/public
+      - name: Start disposable PostgreSQL 18.7
+        run: |
+          set -euo pipefail
+          docker build -f deploy/onprem/postgres.Dockerfile -t cloudforge-postgres:endurance deploy/onprem
+          docker run -d --name cloudforge-endurance-postgres -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=cloudforge_test -e POSTGRES_PASSWORD=ci_only_not_a_secret \
+            -e POSTGRES_DB=cloudforge_test cloudforge-postgres:endurance
+          for attempt in $(seq 1 30); do
+            if docker exec cloudforge-endurance-postgres pg_isready -h 127.0.0.1 -U cloudforge_test -d cloudforge_test; then exit 0; fi
+            sleep 2
+          done
+          docker logs cloudforge-endurance-postgres
+          exit 1
+      - name: Pilot production HTTP and reconciliation
+        env:
+          CLOUDFORGE_ENDURANCE_PILOT: 'true'
+          CLOUDFORGE_ENDURANCE_SECONDS: '30'
+        run: |
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 6291456
+          CLOUDFORGE_ENDURANCE_EVIDENCE="$CLOUDFORGE_ENDURANCE_EVIDENCE/pilot" npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts -t 'runs the dedicated production HTTP endurance workload'
+      - name: Execute 120 measured minutes
+        env:
+          CLOUDFORGE_ENDURANCE_SECONDS: '7200'
+        run: npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts -t 'runs the dedicated production HTTP endurance workload'
+      - name: Preserve metrics and reconciliation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloudforge-endurance-${{ github.sha }}
+          path: ${{ runner.temp }}/cloudforge-endurance
+          retention-days: 14
+      - name: Remove isolated database
+        if: always()
+        run: docker rm -fv cloudforge-endurance-postgres || true

@@ -1263,3 +1263,17 @@ request form, keyboard submission, and generic confirmation separately.
 Deployment remains disabled by default. Provider choice, connected
 address enrollment, site-specific identity proofing, and production
 acceptance remain open. See [recovery operations](password-recovery.md).
+
+The subsequent schema inventory regression included migration 025 and its
+three new tables. A local Chromium run against guarded PostgreSQL 18.7
+and a loopback HTTPS relay exercised recovery navigation, delivery,
+password replacement, old-session invalidation, single-use rejection,
+and sign-in with the replacement password. The raw procedure and log
+are in the advanced qualification workspace. The application also
+supports an opt-in Compose overlay for a trusted relay with a mounted
+secret. It remains disabled in standard deployments.
+
+The on-premises retention utility also passed isolated dry-run and apply
+testing. It preserves the configured minimum number of checksummed pairs
+and skips unrelated, incomplete, corrupt, and symbolic-link entries.
+Site-specific scheduling and retention acceptance remain open.

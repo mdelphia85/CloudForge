@@ -37,3 +37,12 @@ The API matrix now has evidence for all 108 methods at partial depth.
 All 77 handlers remain partially verified. No handler or method has complete
 role, lifecycle, and exception evidence. Gateway process and page
 qualification are tracked separately from the API method counts.
+
+## Password recovery inventory
+
+Migration 025 and the recovery page add two API handler files and two
+HTTP methods. The current source-to-matrix check matches 79 handlers,
+110 methods, and eight page modules. The eight gateway interfaces are
+unchanged. Both new methods have fixture evidence and remain partially
+qualified. Production relay configuration, customer identity-proofing,
+and remaining account lifecycle criteria still require qualification.
