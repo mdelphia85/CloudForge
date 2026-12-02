@@ -34,3 +34,62 @@ CF-8-05,Verify role-based permissions.
 CF-8-06,Verify field-level permissions.
 CF-8-11,Verify all reports.
 CF-8-12,Verify all exports.
+CF-6-01,Connect HR with project management.
+CF-6-02,Connect HR with engineering.
+CF-6-03,Connect HR with inventory.
+CF-6-04,Connect HR with purchasing.
+CF-6-05,Connect HR with production.
+CF-6-06,Connect HR with maintenance.
+CF-6-07,Connect HR with field service.
+CF-6-08,Connect HR with finance.
+CF-6-09,Connect HR with CRM.
+CF-6-10,Connect HR with SOP management.
+CF-6-11,Connect recruitment with HR.
+CF-6-12,Connect recruitment with departmental budgets.
+CF-6-13,Connect onboarding with inventory and IT.
+CF-6-14,Connect offboarding with security and asset management.
+CF-6-15,Connect employee qualifications with work assignments.
+CF-6-16,Connect employee availability with project scheduling.
+CF-6-17,Connect employee hours with project profitability.
+CF-6-18,Connect production scheduling with workforce availability.
+CF-6-19,Connect certification expiration with assignment restrictions.
+CF-6-20,Connect department staffing requirements with recruitment.
+CF-6-21,Connect workforce planning with financial forecasting.
+CF-6-22,Prevent duplicate records across modules.
+CF-6-23,Enforce permissions across all cross-module integrations.
+CF-7-10,Configurable jurisdiction-specific employment policies.
+CF-7-12,Legal hold functionality.
+CF-7-13,Consent management.
+CF-7-16,AI decision audit logs.
+CF-7-17,Accessibility validation.
+CF-7-18,Employment discrimination safeguards.
+CF-7-19,Payroll compliance validation.
+CF-7-20,Security vulnerability scanning.
+CF-7-21,Dependency security scanning.
+CF-7-23,Incident response procedures.
+CF-7-24,Privacy impact assessments.
+CF-7-25,Human approval for consequential employment decisions.
+CF-8-01,Verify all frontend routes.
+CF-8-02,Verify all backend endpoints.
+CF-8-03,Verify database persistence.
+CF-8-07,Verify all forms.
+CF-8-08,Verify all buttons.
+CF-8-09,Verify all approval workflows.
+CF-8-10,Verify all notifications.
+CF-8-13,Verify all integrations.
+CF-8-14,Verify mobile responsiveness.
+CF-8-15,Verify accessibility.
+CF-8-16,Verify performance targets.
+CF-8-17,Verify automated regression tests.
+CF-8-18,Verify database migrations.
+CF-8-19,Verify backup restoration.
+CF-8-20,Verify deployment configurations.
+CF-8-21,Verify error handling.
+CF-8-22,Verify customer onboarding.
+CF-8-23,Verify customer documentation.
+CF-8-24,Verify complete employee lifecycle.
+CF-8-25,Verify complete recruitment lifecycle.
+CF-8-26,Remove all remaining placeholders.
+CF-8-27,Resolve release-blocking defects.
+CF-8-28,Document remaining limitations.
+CF-8-29,Obtain approval before production deployment.

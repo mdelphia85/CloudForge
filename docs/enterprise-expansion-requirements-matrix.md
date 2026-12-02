@@ -50,3 +50,22 @@ validator rejects forward dependencies, mismatched transitive sets,
 missing graph rows and cycles. A deliberately introduced cycle and
 matrix mismatch both triggered validation failure. Eight rows are
 acceptance contracts for later consumers and do not authorize feature work.
+
+## Source reconciliation and downstream acceptance
+
+The retained extract now includes the exact requirement wording for all
+23 original Phase 6 lines, 25 Phase 7 lines and 29 Phase 8 lines. The source
+is the owner-provided “CloudForge — Competitive Improvement and Enterprise
+Expansion” message preceding the consolidated assignment. The source
+extract has 94 reconciled rows after deduplicating earlier excerpts.
+Earlier phases still lack a complete tracked transcription. This does not
+make 585 a fixed contractual total.
+
+The Phase 6 review records the integration boundary, named ownership gap,
+and a testable acceptance condition for all 23 cross-module requirements.
+These are downstream contracts. No HR, recruiting or workforce modules
+were implemented. Seven release verification requirements now have
+substantive evidence boundaries, code references, acceptance criteria
+and declared direct and transitive dependencies. The graph contains 42
+enriched rows, of which the seven new release contracts are downstream
+acceptance requirements. Full foundation closure remains incomplete.

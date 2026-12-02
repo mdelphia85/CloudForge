@@ -336,3 +336,14 @@ must never produce enterprise policy grants. Add regression coverage for
 concurrent policy evaluation and password replacement, revoked membership
 after recovery, and preservation of audit append-only constraints after
 backup restoration.
+
+## Release evidence consumed after foundation implementation
+
+The release verification graph now separates future vulnerability and
+dependency scans, regression, migration, restore, deployment profile
+qualification and written authorization from the authorization evaluator.
+These seven contracts consume the implemented policy and deployment
+artifacts. Their closure is required for an enterprise release. They do
+not require HR or recruiting to be built as prerequisites to schema 026.
+Phase 6 consumers have explicit persisted data ownership and acceptance
+conditions in the requirements matrix.

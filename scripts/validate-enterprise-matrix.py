@@ -82,8 +82,8 @@ def validate(matrix, register, dependency_file):
     errors = []
     expected_ids = register.read_text().splitlines()
     expected = set(expected_ids)
-    if len(expected_ids) != 585 or len(expected) != 585 or any(not ID.fullmatch(i) for i in expected):
-        errors.append("The preliminary requirement register must contain 585 unique valid IDs.")
+    if not expected or len(expected_ids) != len(expected) or any(not ID.fullmatch(i) for i in expected):
+        errors.append("The requirement register must contain unique valid IDs.")
 
     with matrix.open(newline="") as stream:
         reader = csv.DictReader(stream)
