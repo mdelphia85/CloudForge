@@ -13,6 +13,7 @@ export async function GET(request: Request) {
       setupRequired: users.rows[0].count === "0",
       setupEnabled: bootstrapTokenConfigured(),
       user,
+      ...(process.env.CLOUDFORGE_PASSWORD_RECOVERY_ENABLED === "true" ? { passwordRecoveryEnabled: true } : {}),
       ...(process.env.CLOUDFORGE_MFA_REQUIRED==="true" ? {mfaRequired:true} : {}),
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

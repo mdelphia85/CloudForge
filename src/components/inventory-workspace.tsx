@@ -26,7 +26,7 @@ type ReorderRequest = {
   id: string; sku: string; name: string; quantity: string; status: string;
   createdAt: string; reference: string; autoReorderEnabled: boolean;
 };
-type AuthStatus = { setupRequired: boolean; setupEnabled: boolean; user: User | null; mfaRequired?:boolean };
+type AuthStatus = { setupRequired: boolean; setupEnabled: boolean; user: User | null; mfaRequired?:boolean; passwordRecoveryEnabled?: boolean };
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
@@ -43,6 +43,7 @@ export default function InventoryWorkspace() {
   const [user, setUser] = useState<User | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [setupEnabled, setSetupEnabled] = useState(false);
+  const [passwordRecoveryEnabled, setPasswordRecoveryEnabled] = useState(false);
   const [mfaRequired,setMfaRequired] = useState(false);
   const [mfaSetupOpen,setMfaSetupOpen] = useState(false);
   const [mfaSecret,setMfaSecret] = useState("");
@@ -79,6 +80,7 @@ export default function InventoryWorkspace() {
       setSetupRequired(status.setupRequired);
       setSetupEnabled(status.setupEnabled);
       setMfaRequired(Boolean(status.mfaRequired));
+      setPasswordRecoveryEnabled(Boolean(status.passwordRecoveryEnabled));
       setUser(status.user);
       if (status.user && (!status.mfaRequired || status.user.mfaEnabled)) await refreshItems();
     } catch (reason) {
@@ -96,6 +98,7 @@ export default function InventoryWorkspace() {
         setSetupRequired(status.setupRequired);
         setSetupEnabled(status.setupEnabled);
         setMfaRequired(Boolean(status.mfaRequired));
+        setPasswordRecoveryEnabled(Boolean(status.passwordRecoveryEnabled));
         setUser(status.user);
         if (status.user && (!status.mfaRequired || status.user.mfaEnabled)) {
           const [result,queue] = await Promise.all([
@@ -321,6 +324,7 @@ export default function InventoryWorkspace() {
             </form>
           )}
           {(error || (setupRequired && !setupEnabled)) && <button className="secondary-button" onClick={() => void loadSession()}><RefreshCw size={14} /> Retry connection</button>}
+          {!setupRequired && passwordRecoveryEnabled && <Link href="/recover">Forgot your password?</Link>}
           <div className="auth-security"><ShieldCheck size={15} /> Access is restricted to accounts created by your CloudForge administrator.</div>
         </section>
       </main>

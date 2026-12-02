@@ -53,6 +53,21 @@ async function signIn(page, email, accountPassword) {
 const browser = await chromium.launch();
 let viewerId;
 try {
+  const recoveryPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await recoveryPage.goto(origin + "/recover");
+    await recoveryPage.getByLabel("Email", { exact: true }).fill("isolated-recovery@example.test");
+    await recoveryPage.keyboard.press("Tab");
+    assert.ok(await recoveryPage.getByRole("button", { name: "Send recovery link" })
+      .evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+    await recoveryPage.keyboard.press("Enter");
+    await recoveryPage.getByRole("status").filter({ hasText: "If a verified recovery address is available" }).waitFor();
+    await recoveryPage.getByRole("link", { name: "Return to sign in" }).click();
+    await recoveryPage.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
+    console.log("Password recovery request and generic confirmation verified by keyboard.");
+  } finally {
+    await recoveryPage.close();
+  }
   for (const role of roles) {
     const context = await browser.newContext({
       viewport: role === "viewer" ? { width: 390, height: 844 } : { width: 1280, height: 900 },

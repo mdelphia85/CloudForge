@@ -1239,3 +1239,27 @@ and signed-out requests. The logout regression verifies the directive
 on both sides of persisted session deletion. Account password reset
 remains absent. No repository-managed connected notification channel
 or approved disconnected identity-proofing mechanism was found.
+
+### Gate 4 password replacement
+
+Migration 025 stores only SHA-256 recovery credential hashes, binds them
+to the current account epoch and verified address, and adds a bounded
+request budget. Account replacement and session revocation share a
+transaction. MFA secrets, counters, and recovery codes remain intact.
+The route returns one generic 202 response for unknown, ineligible,
+unverified, throttled, and accepted identifiers. Delivery is deferred
+until after the response.
+
+The guarded PostgreSQL 18.7 integration command below exercised the
+recovery routes, a real loopback HTTP delivery receiver, local approval,
+account and MFA regressions, and the upgrade and rollback fixture.
+
+    npm run test:integration -- tests/integration/password-recovery.test.ts tests/integration/auth.test.ts tests/integration/mfa-security.test.ts tests/integration/candidate-upgrade-rollback.test.ts
+
+All 36 tests passed locally. The recovery test harness executes the
+normal post-response callback explicitly. Browser checks cover the
+request form, keyboard submission, and generic confirmation separately.
+
+Deployment remains disabled by default. Provider choice, connected
+address enrollment, site-specific identity proofing, and production
+acceptance remain open. See [recovery operations](password-recovery.md).
