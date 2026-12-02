@@ -63,13 +63,16 @@ function asAppRoleDatabaseUrl(original:string):string {
   value.password=APP_DB_PASSWORD;
   return value.toString();
 }
-async function license(orgId:string,seats:number) {
-  const issuedAt=new Date(Date.now()-60_000).toISOString();
+const allModules = ["inventory","projects","engineering","production","purchasing","field_service","equipment","telemetry"];
+
+async function license(orgId:string,seats:number,modules=allModules,issuedOffsetMs=60_000) {
+  const issuedAt=new Date(Date.now()-issuedOffsetMs).toISOString();
   const expiresAt=new Date(Date.now()+86_400_000).toISOString();
+  const licenseId = randomUUID();
   const bytes=Buffer.from(JSON.stringify({
-    version:1,licenseId:randomUUID(),organizationId:orgId,
+    version:1,licenseId,organizationId:orgId,
     licenseType:"saas",tier:"engineering",seatLimit:seats,
-    modules:["inventory","projects","engineering","production","purchasing","field_service","equipment","telemetry"],
+    modules,
     issuedAt,activatedAt:issuedAt,expiresAt,
   }));
   await testPool().query(
@@ -77,11 +80,12 @@ async function license(orgId:string,seats:number) {
        (license_id,organization_id,signed_payload,signature,issued_at,activated_at,expires_at,installed_by)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
     [
-      JSON.parse(bytes.toString("utf8")).licenseId,orgId,bytes.toString("base64url"),
+      licenseId,orgId,bytes.toString("base64url"),
       sign(null,bytes,keys.privateKey).toString("base64url"),
       issuedAt,issuedAt,expiresAt,a.admin.id,
     ],
   );
+  return licenseId;
 }
 const resourceGet=(resource:string,cookie:string)=>
   call(request=>resources.GET(request,{params:Promise.resolve({resource})}),{
@@ -295,6 +299,28 @@ it("returns only licensed organization records through workspace overview",async
   expect(bResponse.status,JSON.stringify(bResponse.body)).toBe(200);
   expect(aResponse.body.projects).toHaveLength(1);
   expect(bResponse.body.projects).toHaveLength(0);
+});
+
+it("advertises only the active tenant's signed module selection without broadening operations access", async () => {
+  const restricted = await license(aOrg, 3, ["inventory", "projects"], 5_000);
+  try {
+    const path = ORIGIN + "/api/operations/overview";
+    const aOverview = await overview.GET(new Request(path, { headers: { cookie: a.admin.cookie } }));
+    const bOverview = await overview.GET(new Request(path, { headers: { cookie: bCookie } }));
+    expect(aOverview.status).toBe(200);
+    expect(aOverview.headers.get("X-CloudForge-Licensed-Modules")).toBe("inventory,projects");
+    expect(aOverview.headers.get("Cache-Control")).toBe("no-store");
+    expect(await aOverview.json()).toMatchObject({ projects: [expect.objectContaining({ code: projectCode })], documents: [] });
+    expect(bOverview.status).toBe(200);
+    expect(bOverview.headers.get("X-CloudForge-Licensed-Modules")).toBe(allModules.join(","));
+    expect((await bOverview.json()).projects).toEqual([]);
+    expect(await resourceGet("documents", a.admin.cookie)).toMatchObject({ status: 403, body: { code: "MODULE_NOT_LICENSED" } });
+    const unsigned = await overview.GET(new Request(path));
+    expect(unsigned.status).toBe(401);
+    expect(unsigned.headers.get("X-CloudForge-Licensed-Modules")).toBeNull();
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1", [restricted]);
+  }
 });
 
 it("lists operational workspace options and work centers for the selected organization", async () => {
@@ -601,9 +627,33 @@ it("keeps purchase receipts and production event keys independent across organiz
     const line = await testPool().query<{id:string}>(
       "SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1", [id],
     );
-    return { id, lineId: line.rows[0].id, cookie };
+    return { id, lineId: line.rows[0].id, supplierId: String(supplier.body.id), cookie };
   };
   const orders = await Promise.all([order(a.admin.cookie), order(bCookie)]);
+  for (const [index, own] of orders.entries()) {
+    const foreign = orders[1 - index];
+    const vendors = await call(suppliers.GET, { cookie: own.cookie, path: "/api/operations/suppliers" });
+    expect(vendors.status).toBe(200);
+    expect(vendors.body.suppliers.filter((row: { code: string }) => row.code === "SHARED-SUP")
+      .map((row: { id: string }) => row.id)).toEqual([own.supplierId]);
+    const listed = await call(purchaseOrders.GET, { cookie: own.cookie, path: "/api/operations/purchase-orders" });
+    expect(listed.status).toBe(200);
+    expect(listed.body.purchaseOrders.filter((row: { poNumber: string }) => row.poNumber === "SHARED-PO")
+      .map((row: { id: string }) => row.id)).toEqual([own.id]);
+    expect(await post(purchaseOrders.POST, own.cookie, "/api/operations/purchase-orders", {
+      poNumber: "DENIED-FOREIGN-SUP", supplierId: foreign.supplierId,
+      lines: [{ sku: sameSku, quantity: "1", unitPrice: "1" }],
+    })).toMatchObject({ status: 404, body: { code: "SUPPLIER_NOT_FOUND" } });
+    expect(await post(request => purchaseReceive.POST(request, { params: Promise.resolve({ id: foreign.id }) }),
+      own.cookie, "/api/operations/purchase-orders/" + foreign.id + "/receive",
+      { lineId: foreign.lineId, quantity: "1", location: "Shared receiving", bin: "A", idempotencyKey: "foreign-denied-receipt" },
+    )).toMatchObject({ status: 404, body: { code: "LINE_NOT_FOUND" } });
+  }
+  const denied = await testPool().query(
+    "SELECT (SELECT count(*)::int FROM purchase_orders WHERE po_number='DENIED-FOREIGN-SUP') AS orders, " +
+      "(SELECT count(*)::int FROM purchase_receipts WHERE idempotency_key='foreign-denied-receipt') AS receipts",
+  );
+  expect(denied.rows).toEqual([{ orders: 0, receipts: 0 }]);
   const receipt = (row: typeof orders[number]) =>
     post(request => purchaseReceive.POST(request, { params: Promise.resolve({ id: row.id }) }),
       row.cookie, "/api/operations/purchase-orders/" + row.id + "/receive",

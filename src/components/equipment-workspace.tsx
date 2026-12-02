@@ -121,7 +121,8 @@ export default function EquipmentWorkspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const canManage = user?.role === "admin" || user?.role === "operator";
+  const role = user?.role;
+  const canManage = role === "admin" || role === "operator";
   const selectedAsset = equipment.find((item) => item.id === selectedAssetId) ?? null;
   const selectedWorkOrder = workOrders.find((item) => item.id === selectedWorkOrderId) ?? null;
   const selectedTelemetry = telemetry?.assetId === selectedAssetId && (!sourceChoice || telemetry.provider === sourceChoice) ? telemetry : null;
@@ -129,43 +130,64 @@ export default function EquipmentWorkspace() {
   const selectedDowntime = downtimeAssetId === selectedAssetId ? downtime : [];
   const selectedEquipmentDetail = detailAssetId === selectedAssetId ? equipmentDetail : null;
 
-  const refresh = useCallback(async () => {
-    if (!user) return;
+  const loadDashboard = useCallback(async () => {
+    if (!role) return null;
     const [equipmentData, workOrderData, analyticsData] = await Promise.all([
       api<{ equipment: Equipment[] }>("/api/operations/equipment"),
       api<{ workOrders: WorkOrder[] }>("/api/operations/maintenance/work-orders"),
       api<Analytics>(`/api/operations/analytics/reliability?days=${windowDays}`),
     ]);
-    setEquipment(equipmentData.equipment);
-    setWorkOrders(workOrderData.workOrders);
-    setAnalytics(analyticsData);
-    if (user.role === "admin") {
-      setGateways((await api<{ gateways: Row[] }>("/api/gateways")).gateways);
-    }
-    if (canManage) {
-      const [planData, optionData] = await Promise.all([
+    const gateways = role === "admin" ? (await api<{ gateways: Row[] }>("/api/gateways")).gateways : null;
+    const maintenance = canManage ? await Promise.all([
         api<{ plans: Row[] }>("/api/operations/maintenance/plans"),
         api<Options>("/api/operations/maintenance/options"),
-      ]);
-      setPlans(planData.plans);
-      setOptions(optionData);
+      ]) : null;
+    return { equipmentData, workOrderData, analyticsData, gateways, maintenance };
+  }, [canManage, role, windowDays]);
+
+  const showDashboard = useCallback((data: Awaited<ReturnType<typeof loadDashboard>>) => {
+    if (!data) return;
+    setEquipment(data.equipmentData.equipment);
+    setWorkOrders(data.workOrderData.workOrders);
+    setAnalytics(data.analyticsData);
+    if (data.gateways) setGateways(data.gateways);
+    if (data.maintenance) {
+      const [plans, options] = data.maintenance;
+      setPlans(plans.plans);
+      setOptions(options);
     }
-    if (!selectedAssetId && equipmentData.equipment[0]) setSelectedAssetId(equipmentData.equipment[0].id);
-  }, [canManage, selectedAssetId, user, windowDays]);
+    const firstAssetId = data.equipmentData.equipment[0]?.id;
+    if (firstAssetId) setSelectedAssetId((current) => current || firstAssetId);
+  }, []);
+
+  const refresh = useCallback(async () => showDashboard(await loadDashboard()), [loadDashboard, showDashboard]);
 
   useEffect(() => {
     let active = true;
-    void api<{ user: User | null }>("/api/auth/status").then(async (result) => {
+    void api<{ user: User | null }>("/api/auth/status").then((result) => {
       if (!active) return;
       setUser(result.user);
-      if (result.user) await refresh();
+      if (!result.user) setLoading(false);
+    }).catch((reason: unknown) => {
+      if (!active) return;
+      setError(reason instanceof Error ? reason.message : "Unable to load equipment operations.");
+      setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!role) return;
+    let active = true;
+    void loadDashboard().then((data) => {
+      if (active) showDashboard(data);
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Unable to load equipment operations.");
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [refresh]);
+  }, [loadDashboard, role, showDashboard]);
 
   const loadTelemetry = useCallback(async () => {
     if (!selectedAssetId) return;
@@ -701,8 +723,8 @@ export default function EquipmentWorkspace() {
         </li>)}</ul>
       </Panel>}
 
-      {canManage && <div className="grid gap-5 xl:grid-cols-2">
-        <Panel title="Preventive maintenance plans">
+      <div className={canManage ? "grid gap-5 xl:grid-cols-2" : "grid gap-5"}>
+        {canManage && <Panel title="Preventive maintenance plans">
           <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
             const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
             await api("/api/operations/maintenance/plans", {
@@ -765,10 +787,10 @@ export default function EquipmentWorkspace() {
               {!plans.length && <tr><td className="p-3 text-slate-500" colSpan={5}>No maintenance plans yet.</td></tr>}</tbody>
             </table>
           </div>
-        </Panel>
+        </Panel>}
 
         <Panel title="Maintenance work orders">
-          <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
+          {canManage && <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
             const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
             await api("/api/operations/maintenance/work-orders", {
               method: "POST", headers: { "content-type": "application/json" },
@@ -794,7 +816,7 @@ export default function EquipmentWorkspace() {
             <label className="text-xs font-semibold md:col-span-2">Description<input name="description" className="mt-1 h-10 w-full rounded-md border px-2 text-sm"/></label>
             <label className="text-xs font-semibold md:col-span-2">Checklist (one step per line)<textarea name="checklist" rows={2} className="mt-1 w-full rounded-md border px-2 py-2 text-sm"/></label>
             <div className="md:col-span-2"><Button type="submit" disabled={busy}>Create work order</Button></div>
-          </form>
+          </form>}
           <div className="mt-5">
             <label className="text-xs font-semibold">Open a work order<select value={selectedWorkOrderId} onChange={(event) => setSelectedWorkOrderId(event.target.value)}
               className="mt-1 h-10 w-full rounded-md border bg-white px-2">
@@ -813,7 +835,7 @@ export default function EquipmentWorkspace() {
             </div>
           </div>
         </Panel>
-      </div>}
+      </div>
 
       {selectedWorkOrderId && detail?.workOrder && String(detail.workOrder.id) === selectedWorkOrderId && <Panel title={`Work order · ${String(detail.workOrder.title)}`}>
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
@@ -860,7 +882,7 @@ export default function EquipmentWorkspace() {
 
           <section>
             <h3 className="mb-2 text-sm font-bold">Parts issued / returned</h3>
-            {(selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async (values) => {
+            {options.items.length > 0 && (selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async (values) => {
               await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
                 method: "POST", headers: { "content-type": "application/json" },
                 body: JSON.stringify({

@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -13,13 +14,19 @@ SCHEDULER = Path("deploy/onprem/scheduled-backup.sh").resolve()
 
 class ScheduledBackupTest(unittest.TestCase):
     def test_retry_lock_retention_and_delivered_health_transitions(self):
+        self.exercise_relay(1)
+
+    def test_delivers_pending_failure_even_if_backup_recovers_before_the_relay(self):
+        self.exercise_relay(2)
+
+    def exercise_relay(self, rejected_attempts):
         events = []
 
         class Relay(BaseHTTPRequestHandler):
             def do_POST(self):
                 item = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 events.append((item, self.headers["Idempotency-Key"], self.headers["Authorization"]))
-                self.send_response(503 if len(events) == 1 else 204)
+                self.send_response(503 if len(events) <= rejected_attempts else 204)
                 self.end_headers()
 
             def log_message(self, *_):
@@ -73,8 +80,24 @@ printf '%s' 'synthetic dump for scheduler unit test'
                 self.assertEqual(counter.read_text().count("\n"), 2)
                 self.assertIn('"applied": false', initial.stdout)
 
+                aged = backups / "cloudforge-20000101T000000Z-1.pgdump.age"
+                aged.write_bytes(b"age-encryption.org/v1\nsynthetic aged backup")
+                checksum = backups / (aged.name + ".sha256")
+                checksum.write_text(hashlib.sha256(aged.read_bytes()).hexdigest() + "\n")
+                unrelated = backups / "operator-notes.txt"
+                unrelated.write_text("local fixture data")
+                env["CLOUDFORGE_BACKUP_RETENTION_APPLY"] = "true"
+                pruning = run("ok")
+                self.assertEqual(pruning.returncode, 0, pruning.stderr)
+                self.assertIn('"applied": true', pruning.stdout)
+                self.assertFalse(aged.exists())
+                self.assertFalse(checksum.exists())
+                self.assertTrue(unrelated.exists())
+                self.assertEqual(len(list(backups.glob("*.pgdump.age"))), 2)
+
                 self.assertEqual(run("fail").returncode, 1)
-                self.assertEqual(run("fail").returncode, 1)
+                if rejected_attempts == 1:
+                    self.assertEqual(run("fail").returncode, 1)
                 self.assertEqual(len(events), 2)
                 self.assertEqual(events[0], events[1])
                 self.assertEqual(events[0][0]["severity"], "critical")
@@ -83,10 +106,11 @@ printf '%s' 'synthetic dump for scheduler unit test'
 
                 self.assertEqual(run("ok").returncode, 0)
                 self.assertEqual(run("ok").returncode, 0)
-                self.assertEqual(len(events), 3)
-                self.assertEqual([event[0]["state"] for event in events], ["failed", "failed", "healthy"])
+                expected_failures = rejected_attempts + 1
+                self.assertEqual([event[0]["state"] for event in events], ["failed"] * expected_failures + ["healthy"])
+                self.assertTrue(all(event == events[0] for event in events[:-1]))
                 self.assertEqual(events[-1][0]["severity"], "info")
-                self.assertNotEqual(events[1][1], events[2][1])
+                self.assertNotEqual(events[0][1], events[-1][1])
             finally:
                 relay.shutdown()
                 thread.join()

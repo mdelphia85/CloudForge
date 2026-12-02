@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   call, closeDatabases, hashToken, loadHandlers, resetDatabase, STRONG_PASSWORD, TEST_BOOTSTRAP_TOKEN, testPool,
@@ -31,6 +32,27 @@ describe("first-admin bootstrap", () => {
     const res = await call(h.ready.GET);
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("ready");
+    expect(res.cacheControl).toBe("no-store");
+  });
+
+  it("fails readiness when any shipped migration is missing from the journal", async () => {
+    const migrations = readdirSync(new URL("../../migrations", import.meta.url))
+      .filter(name => name.endsWith(".sql"));
+    expect(migrations.length).toBeGreaterThan(0);
+    for (const name of migrations) {
+      const removed = await testPool().query("DELETE FROM schema_migrations WHERE name = $1", [name]);
+      try {
+        expect(removed.rowCount, name).toBe(1);
+        expect(await call(h.ready.GET), name).toMatchObject({
+          status: 503,
+          cacheControl: "no-store",
+          body: { status: "not_ready", service: "cloud-forge" },
+        });
+      } finally {
+        await testPool().query("INSERT INTO schema_migrations (name) VALUES ($1)", [name]);
+      }
+    }
+    expect(await call(h.ready.GET)).toMatchObject({ status: 200, body: { status: "ready" } });
   });
 
   it("reports a single-organization installation as unavailable when a required scanner is offline", async () => {

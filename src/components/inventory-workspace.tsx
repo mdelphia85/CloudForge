@@ -18,6 +18,7 @@ type Item = {
   autoReorderEnabled: boolean; autoReorderQuantity: string;
   state: "Healthy" | "Low stock" | "Out of stock"; updated: string;
 };
+type StockSelection = Pick<Item, "sku" | "location" | "bin">;
 type Movement = {
   type: string; quantityDelta: string; fromLocation: string | null; fromBin: string | null;
   toLocation: string | null; toBin: string | null; reference: string | null;
@@ -53,7 +54,7 @@ export default function InventoryWorkspace() {
   const [items, setItems] = useState<Item[]>([]);
   const [reorders, setReorders] = useState<ReorderRequest[]>([]);
   const [notice, setNotice] = useState("");
-  const [selectedSku, setSelectedSku] = useState<string | null>(null);
+  const [selectedStock, setSelectedStock] = useState<StockSelection | null>(null);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [query, setQuery] = useState("");
   const [location, setLocation] = useState("All locations");
@@ -117,17 +118,18 @@ export default function InventoryWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (!selectedSku || !user) {
+    if (!selectedStock || !user) {
       return;
     }
     let active = true;
-    void requestJson<{ movements: Movement[] }>(`/api/inventory/movements?sku=${encodeURIComponent(selectedSku)}`)
+    void requestJson<{ movements: Movement[] }>(`/api/inventory/movements?sku=${encodeURIComponent(selectedStock.sku)}`)
       .then((result) => { if (active) setMovements(result.movements); })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Unable to load movement history."); });
     return () => { active = false; };
-  }, [selectedSku, user]);
+  }, [selectedStock, user]);
 
-  const selectedItem = items.find((item) => item.sku === selectedSku) ?? null;
+  const selectedItem = items.find((item) => item.sku === selectedStock?.sku
+    && item.location === selectedStock.location && item.bin === selectedStock.bin) ?? null;
   const locations = useMemo(() => [...new Set(items.map((item) => item.location))].sort(), [items]);
   const visibleItems = useMemo(() => items.filter((item) =>
     `${item.name} ${item.sku} ${item.category} ${item.bin}`.toLowerCase().includes(query.toLowerCase())
@@ -135,6 +137,17 @@ export default function InventoryWorkspace() {
   const lowStock = items.filter((item) => item.state === "Low stock").length;
   const outOfStock = items.filter((item) => item.state === "Out of stock").length;
   const canWrite = user?.role !== "viewer";
+
+  function showStock({ sku, location, bin }: StockSelection) {
+    setMovements([]);
+    setSelectedStock({ sku, location, bin });
+    setError("");
+  }
+
+  function closeStock() {
+    setSelectedStock(null);
+    setMovements([]);
+  }
 
   async function submitForm(event: React.FormEvent<HTMLFormElement>, endpoint: string, transform?: (data: FormData) => object) {
     event.preventDefault();
@@ -154,9 +167,9 @@ export default function InventoryWorkspace() {
       }
       setModal(null);
       await refreshItems();
-      if (selectedSku) {
+      if (selectedStock) {
         const history = await requestJson<{ movements: Movement[] }>(
-          `/api/inventory/movements?sku=${encodeURIComponent(selectedSku)}`,
+          `/api/inventory/movements?sku=${encodeURIComponent(selectedStock.sku)}`,
         );
         setMovements(history.movements);
       }
@@ -220,8 +233,7 @@ export default function InventoryWorkspace() {
       setMfaRecoveryCodes([]);
       setMfaSetupOpen(false);
       setReorders([]);
-      setSelectedSku(null);
-      setMovements([]);
+      closeStock();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to sign out.");
     } finally {
@@ -427,8 +439,12 @@ export default function InventoryWorkspace() {
             <div className="table-scroll"><table>
               <thead><tr><th>Item</th><th>Category</th><th>Location / bin</th><th>On hand</th><th>Status</th><th>Auto Reorder</th><th>Updated</th></tr></thead>
               <tbody>{visibleItems.map((item) => (
-                <tr className={selectedSku === item.sku ? "row-selected" : ""} key={`${item.sku}-${item.location}-${item.bin}`} onClick={() => { setMovements([]); setSelectedSku(item.sku); setError(""); }}>
-                  <td><div className="item-cell"><span className="item-thumb"><Package size={17} /></span><div><strong>{item.name}</strong><span>{item.sku}</span></div></div></td>
+                <tr className={selectedItem === item ? "row-selected" : ""} key={JSON.stringify([item.sku, item.location, item.bin])} onClick={() => showStock(item)}>
+                  <td><button type="button" className="item-cell stock-item-button"
+                    aria-label={`Open ${item.name}, ${item.location}, bin ${item.bin}`}
+                    onClick={(event) => { event.stopPropagation(); showStock(item); }}>
+                    <span className="item-thumb"><Package size={17} /></span><span><strong>{item.name}</strong><span>{item.sku}</span></span>
+                  </button></td>
                   <td><span className="category-tag">{item.category}</span></td>
                   <td><div className="location-cell"><span>{item.location}</span><small>{item.bin}</small></div></td>
                   <td><strong>{Number(item.onHand).toLocaleString()}</strong> <span className="unit">{item.unit}</span><small className="reorder-line">reorder at {Number(item.reorder).toLocaleString()}</small></td>
@@ -446,7 +462,7 @@ export default function InventoryWorkspace() {
       </section>
 
       {selectedItem && <aside className="detail-drawer" aria-label="Inventory item details">
-        <button className="modal-close drawer-close" onClick={() => { setSelectedSku(null); setMovements([]); }} aria-label="Close item details">×</button>
+        <button className="modal-close drawer-close" onClick={closeStock} aria-label="Close item details">×</button>
         <p className="eyebrow">Inventory item</p><h2>{selectedItem.name}</h2><span className="detail-sku">{selectedItem.sku}</span>
         <div className="detail-facts"><span>Category<strong>{selectedItem.category}</strong></span><span>Location<strong>{selectedItem.location}</strong></span><span>Bin<strong>{selectedItem.bin}</strong></span><span>On hand<strong>{selectedItem.onHand} {selectedItem.unit}</strong></span><span>Reorder point<strong>{selectedItem.reorder} {selectedItem.unit}</strong></span><span>Total across bins<strong>{selectedItem.totalOnHand} {selectedItem.unit}</strong></span></div>
         {notice && <p role="status" className="workflow-note">{notice}</p>}
@@ -494,7 +510,7 @@ export default function InventoryWorkspace() {
           </article>
         )) : <p className="empty-history">No movements recorded for this item.</p>}</div>
       </aside>}
-      {selectedItem && <button className="drawer-backdrop" aria-label="Close item details" onClick={() => { setSelectedSku(null); setMovements([]); }} />}
+      {selectedItem && <button className="drawer-backdrop" aria-label="Close item details" onClick={closeStock} />}
 
       {modal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
         <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">

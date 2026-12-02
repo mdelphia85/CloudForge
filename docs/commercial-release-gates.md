@@ -1277,3 +1277,84 @@ The on-premises retention utility also passed isolated dry-run and apply
 testing. It preserves the configured minimum number of checksummed pairs
 and skips unrelated, incomplete, corrupt, and symbolic-link entries.
 Site-specific scheduling and retention acceptance remain open.
+
+### Standard candidate, endurance and operational follow-up
+
+[Candidate CI 46798652281](https://github.com/mdelphia85/CloudForge/actions/runs/46798652281)
+tested `ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f`. All five standard jobs
+passed. Job logs show 54 unit, 195 PostgreSQL, six gateway, six antivirus,
+one backup retention and one scheduled backup test passing. Dependency and
+three image scans reported zero findings. The isolated preloaded upgrade and
+rollback rehearsal measured an authenticated 4.686-second restore. The
+TLS failover fixture measured 895 ms from PostgreSQL restart to recovered
+readiness and checked successful retry of a due maintenance job.
+
+The same candidate passed the dedicated hosted endurance job on standard
+Ubuntu with four vCPUs, 15,700 MiB RAM, Node 24.22.3, PostgreSQL 18.7 and
+Next.js standalone. The procedure warmed inventory for 60 seconds, then
+ran two measured one-hour windows with 50 clients across two independently
+licensed tenants. A controlled application restart between windows recovered
+in 595 ms and retained both synthetic sessions. The measured duration was
+120.002 minutes and the workload served 3,401,715 requests at 472.45 requests
+per second. Aggregate p50/p95/p99 were 105/147/158 ms. Unexpected errors were
+zero, 1,920 expected authorization denials and 960 duplicate replays were
+confirmed, and each tenant reconciled to 480 stock units, 480 movement records
+and one scheduled work order.
+
+Peak sampled application RSS was 395 MiB. PostgreSQL peaked at 10 application
+connections and seven active connections. No sampled lock waiters appeared.
+Application database size grew 2.16 MiB, cumulative WAL written grew 478.55
+MiB, and the on-disk WAL directory grew 16 MiB. The worst sampled pool
+acquisition p95 was 36 ms, with 77 peak queued acquisitions. The main workload
+used rotating operational reads, paced inventory receipts and replay,
+maintenance scheduling and authorization checks. Broader cross-module writes,
+physical equipment, and production-equivalent capacity remain open. The
+separate four-second inventory smoke recorded p95 of 263.15 ms at 100 clients
+and 518.13 ms at 200 clients. Those short windows are fixture measurements.
+[Endurance run](https://github.com/mdelphia85/CloudForge/actions/runs/46798647320)
+· [Raw artifact](https://github.com/mdelphia85/CloudForge/actions/runs/46798647320/artifacts/15571783630).
+
+Follow-up local qualification covers four release changes. First, readiness
+requires all 25 shipped migration journal entries. Second, a standalone
+production HTTP test verified the liveness and readiness cache directives,
+including database outage. Third, a duplicate invitation returns 409 and
+leaves the first invitation intact. Fourth, the loopback notification
+fixture verifies failure-before-recovery delivery after a relay outage,
+plus scheduled application of retention. The advanced qualification workspace
+contains the failing and passing regressions. Exact follow-up CI and
+production recipient and recovery policies remain open.
+
+The offline licensing follow-up verifies the supported signed-file lifecycle
+in a browser and its authorization and rollback behavior in PostgreSQL.
+The interrupted audit write left the previous license active and inserted
+no partial license. A retry installed the renewal and recorded one audit
+event. Browser activation, duplicate submission, renewal and old-file
+rejection all passed, including persisted state after page reload. Runner
+CI verified app restart and licensed restore separately. Physical acceptance
+and customer signing-key custody remain open.
+
+Chromium also reproduced and verified the correction for selecting a SKU
+stored in more than one inventory bin. The selected row now supplies the
+location and bin to the movement form. The follow-up browser fixture
+verified all four movements, reconciled all three bins to seven units,
+confirmed a single Auto Reorder request through user controls and checked
+viewer restrictions. Exact follow-up hosted checks remain open.
+
+A purchasing browser regression now lets a receipt transaction commit,
+intentionally drops only its HTTP response and retries the unchanged form.
+The corrected frontend reuses the receipt key and verifies one persisted
+receipt, stock movement and project cost. Supported purchase-order
+cancellation is reachable in the UI and requires confirmation. The isolated
+PostgreSQL regression also verified purchasing rollback and scoped vendor
+and order authorization for two licensed tenants.
+
+Commercial license enforcement now lets the operations workspaces load
+modules independently. The overview response advertises only the active
+tenant's verified module selection on its no-store response. Chromium and
+PostgreSQL 18.7 showed a persisted Projects record in both workspaces while
+the Engineering API still denied access. Renewing with only Projects
+removed inventory tabs and their requests. An inventory-only renewal then
+removed the Projects record from the browser while retaining it in the
+database. A two-tenant integration test confirmed that each response
+advertises only its own signed entitlements. These results use the local
+follow-up build and a disposable database.

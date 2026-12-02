@@ -125,3 +125,13 @@ were checked from HTTPS responses because local Chromium could not
 validate the execution environment's TLS chain. Draft screenshot
 verification used the disposable application environment. Production
 publication and owner visual acceptance remain separate release steps.
+
+### Commercial candidate integration
+
+The branding integration includes the commercial fixes from
+`353fc092b22b2eed00aa68e5c36c157ca8ecc070`. The approved JPEG and generated
+assets retain their previous bytes. The merge keeps the compact artwork,
+footer, focus and screenshot checks alongside the corrected inventory-bin,
+purchase receipt retry, maintenance and module entitlement behavior.
+The branding CI run for this merge verifies the combined application on
+its own exact commit. Verify screenshot/index SHA agreement before review.

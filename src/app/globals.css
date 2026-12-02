@@ -103,3 +103,6 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
 .cloudforge-footer { padding: 12px 16px; text-align: center; font-size: 12px; color: #405251; background: #f3f7f6; }
 .cloudforge-brand-compact { display: block; width: min(100%, 176px); height: auto; border-radius: 4px; }
 .auth-card > .cloudforge-brand-compact { margin-bottom: 16px; }
+
+.stock-item-button { border: 0; padding: 0; background: transparent; cursor: pointer; text-align: left; }
+.stock-item-button:focus-visible { outline: 2px solid #285e58; outline-offset: 3px; border-radius: 3px; }

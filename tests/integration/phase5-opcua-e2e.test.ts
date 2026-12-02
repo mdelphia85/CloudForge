@@ -79,7 +79,11 @@ it("forwards a simulated OPC UA reading through the durable queue into equipment
     const child = spawn(process.execPath, [
       join("gateway", "test", "ingestion-driver.mjs"), assetId, String(registered.body.id), keyPath,
       `http://127.0.0.1:${address.port}`, directory,
-    ], { cwd: process.cwd(), timeout: 60_000 });
+    ], {
+      cwd: process.cwd(),
+      env: { ...process.env, XDG_CONFIG_HOME: directory },
+      timeout: 60_000,
+    });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString(); });

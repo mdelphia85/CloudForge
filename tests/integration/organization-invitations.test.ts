@@ -17,6 +17,7 @@ let actors: Actors;
 let orgA="";
 let orgB="";
 let firstLink="";
+let reservedInvitationToken="";
 const keys=generateKeyPairSync("ed25519");
 const publicKey=keys.publicKey.export({type:"spki",format:"pem"}).toString();
 const originalKey=process.env.LICENSE_PUBLIC_KEY;
@@ -166,6 +167,8 @@ it("seat accounting reserves invitations and blocks excess membership invitation
     body:{organizationId:orgB,email:"third-user@example.test",role:"viewer"},
   });
   expect(first.status).toBe(201);
+  reservedInvitationToken = new URL(String(first.body.inviteLink)).hash.slice("#token=".length);
+  expect(reservedInvitationToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
   const over=await call(platformInvites.POST,{
     method:"POST",cookie:actors.admin.cookie,
     body:{organizationId:orgB,email:"fourth-user@example.test",role:"viewer"},
@@ -267,4 +270,69 @@ it("allows admin revocation of a pending invitation and blocks its token",async(
     params:Promise.resolve({id:pending.id}),
   }),{method:"PATCH",cookie:actors.admin.cookie});
   expect(otherOrgAttempt.status).toBe(404);
+  const rejected = await call(inviteAcceptance.POST, {
+    method: "POST", body: { token: reservedInvitationToken, password: STRONG_PASSWORD, displayName: "Revoked User" },
+  });
+  expect(rejected).toMatchObject({ status: 400, body: { code: "INVALID_INVITATION" } });
+  expect((await testPool().query("SELECT id FROM users WHERE email = 'third-user@example.test'")).rowCount).toBe(0);
+});
+
+it("expires an invitation, reissues it, and accepts only one concurrent redemption", async () => {
+  const login = await call(h.login.POST, {
+    method: "POST", body: { email: "new-engineer@example.test", password: STRONG_PASSWORD },
+  });
+  const email = "retired-invitation@example.test";
+  const issue = () => call(orgInvites.POST, {
+    method: "POST", cookie: login.sessionCookie, body: { email, role: "viewer" },
+  });
+  const redeem = (token: string) => call(inviteAcceptance.POST, {
+    method: "POST", body: { token, password: STRONG_PASSWORD, displayName: "Invited Viewer" },
+  });
+  const tokenFrom = (link: string) => new URL(link).hash.slice("#token=".length);
+
+  const original = await issue();
+  expect(original.status).toBe(201);
+  expect(await issue()).toMatchObject({
+    status: 409,
+    body: { code: "INVITATION_ALREADY_PENDING" },
+  });
+  const pending = await testPool().query(
+    "SELECT id FROM organization_invitations WHERE organization_id = $1 AND email = $2 AND revoked_at IS NULL",
+    [orgB, email],
+  );
+  expect(pending.rows).toEqual([{ id: original.body.invitationId }]);
+  await testPool().query(
+    "UPDATE organization_invitations SET created_at = now() - interval '2 days', " +
+      "expires_at = now() - interval '1 day' WHERE id = $1",
+    [original.body.invitationId],
+  );
+  const expired = await redeem(tokenFrom(original.body.inviteLink));
+  expect(expired).toMatchObject({ status: 400, body: { code: "INVALID_INVITATION" } });
+  expect((await testPool().query("SELECT id FROM users WHERE email = $1", [email])).rowCount).toBe(0);
+
+  const replacement = await issue();
+  expect(replacement.status).toBe(201);
+  expect(replacement.body.invitationId).not.toBe(original.body.invitationId);
+  const visible = await call(orgInvites.GET, { cookie: login.sessionCookie });
+  expect(visible.cacheControl).toBe("no-store");
+  expect(visible.body.invitations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: original.body.invitationId, revokedAt: expect.any(String) }),
+    expect.objectContaining({ id: replacement.body.invitationId, revokedAt: null }),
+  ]));
+  const replacementToken = tokenFrom(replacement.body.inviteLink);
+  expect(JSON.stringify(visible.body)).not.toContain(replacementToken);
+  const concurrent = await Promise.all([redeem(replacementToken), redeem(replacementToken)]);
+  expect(concurrent.filter(result => result.status === 201)).toHaveLength(1);
+  expect([400, 409]).toContain(concurrent.find(result => result.status !== 201)?.status);
+
+  const memberships = await testPool().query(
+    "SELECT m.organization_id, m.role FROM organization_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = $1",
+    [email],
+  );
+  expect(memberships.rows).toEqual([{ organization_id: orgB, role: "viewer" }]);
+  const accepted = await testPool().query(
+    "SELECT entity_id FROM audit_events WHERE action = 'organization.invitation_accepted' AND entity_id = ANY($1::uuid[])",
+    [[original.body.invitationId, replacement.body.invitationId]],
+  );
+  expect(accepted.rows).toEqual([{ entity_id: replacement.body.invitationId }]);
 });
