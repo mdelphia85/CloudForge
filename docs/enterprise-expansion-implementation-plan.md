@@ -58,7 +58,7 @@ reconciliation. The five standard CI jobs passed in
 [run 46988638112](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
 Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
-The matrix guide enumerates 108 enriched requirements and links the complete
+The matrix guide enumerates 120 enriched requirements and links the complete
 owner specification. Remaining dependency reconciliation is an
 implementation planning gate.
 
@@ -108,3 +108,8 @@ where the existing revision and acknowledgement contracts are insufficient.
 Treat diagnostics approval, access and revocation as independently enforced
 customer boundaries. Use migration 028 provisionally for the first approved
 enterprise increment, after verifying the migration head on its actual base.
+
+For first-slice exit, retain an exact-SHA route census, denied-role evidence,
+responsive and keyboard screenshots, matched policy latency, versioned
+migration and restore evidence, and an exercised offline runbook. Each
+confirmed defect requires a reproducible regression before closure.
