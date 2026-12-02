@@ -32,6 +32,28 @@ def save_state(path, state):
             temporary.unlink(missing_ok=True)
 
 
+def deliver_event(opener, url, key, event):
+    request = Request(url, data=json.dumps(event).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + key,
+        "Idempotency-Key": event["id"],
+    })
+    for attempt in range(2):
+        try:
+            with opener.open(request, timeout=5) as response:
+                if not 200 <= response.status < 300:
+                    raise ValueError("Alert relay did not accept the event.")
+            return
+        except (URLError, TimeoutError, socket.timeout):
+            if attempt == 0:
+                time.sleep(1)
+    raise RuntimeError("Alert retry limit reached.")
+
+
+def backup_event(identifier, status):
+    return {"id": identifier, "category": "backup", "state": status,
+            "severity": "critical" if status == "failed" else "info"}
+
+
 def notify(status):
     url = os.environ["CLOUDFORGE_BACKUP_ALERT_URL"]
     endpoint = urlsplit(url)
@@ -57,34 +79,17 @@ def notify(status):
     if pending and (not isinstance(pending, dict) or not re.fullmatch(
             r"[a-f0-9-]{36}", str(pending.get("id", ""))) or pending.get("state") not in ("healthy", "failed")):
         raise ValueError("Invalid pending backup event.")
-    if status == state["delivered"]:
-        if pending:
-            save_state(path, {"delivered": status})
-        return
-    if not pending or pending["state"] != status:
-        pending = {"id": str(uuid4()), "category": "backup", "state": status,
-                   "severity": "critical" if status == "failed" else "info"}
-        state["pending"] = pending
+    opener = build_opener(RefuseRedirects())
+    if pending:
+        deliver_event(opener, url, key, backup_event(pending["id"], pending["state"]))
+        state = {"delivered": pending["state"]}
         save_state(path, state)
 
-    pending = {"id": pending["id"], "category": "backup", "state": status,
-               "severity": "critical" if status == "failed" else "info"}
-    opener = build_opener(RefuseRedirects())
-    for attempt in range(2):
-        request = Request(url, data=json.dumps(pending).encode(), method="POST", headers={
-            "Content-Type": "application/json", "Authorization": "Bearer " + key,
-            "Idempotency-Key": pending["id"],
-        })
-        try:
-            with opener.open(request, timeout=5) as response:
-                if not 200 <= response.status < 300:
-                    raise ValueError("Alert relay did not accept the event.")
-            save_state(path, {"delivered": status})
-            return
-        except (URLError, TimeoutError, socket.timeout):
-            if attempt == 0:
-                time.sleep(1)
-    raise RuntimeError("Alert retry limit reached.")
+    if status != state["delivered"]:
+        event = backup_event(str(uuid4()), status)
+        save_state(path, {**state, "pending": event})
+        deliver_event(opener, url, key, event)
+        save_state(path, {"delivered": status})
 
 
 def main():

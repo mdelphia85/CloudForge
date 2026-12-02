@@ -28,7 +28,15 @@ const requiredMigrations = [
   "022_tenant_audit_visibility.sql",
   "023_inventory_movement_tenant_keys.sql",
   "024_operational_tenant_idempotency.sql",
+  "025_password_recovery.sql",
 ];
+
+function readinessResponse(ready: boolean) {
+  return NextResponse.json({ status: ready ? "ready" : "not_ready", service: "cloud-forge" }, {
+    status: ready ? 200 : 503,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
 
 export async function GET() {
   try {
@@ -37,10 +45,7 @@ export async function GET() {
       [requiredMigrations],
     );
     if (result.rows[0]?.applied !== requiredMigrations.length) {
-      return NextResponse.json(
-        { status: "not_ready", service: "cloud-forge" },
-        { status: 503 },
-      );
+      return readinessResponse(false);
     }
     // The irreversible commercial activation is a separate, audited database
     // operation. The app and database activation gates MUST agree.
@@ -54,16 +59,16 @@ export async function GET() {
         )).rows[0]?.count===1
       : false;
     if (multiEnabled !== activationRecorded) {
-      return NextResponse.json({status:"not_ready",service:"cloud-forge"},{status:503});
+      return readinessResponse(false);
     }
     if (!await engineeringScannerReady()) {
-      return NextResponse.json({status:"not_ready",service:"cloud-forge"},{status:503});
+      return readinessResponse(false);
     }
     if (multiEnabled) {
       if (process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED!=="true" ||
           process.env.CLOUDFORGE_MFA_REQUIRED!=="true" ||
           !/^[0-9a-fA-F]{64}$/.test(process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY ?? "")) {
-        return NextResponse.json({status:"not_ready",service:"cloud-forge"},{status:503});
+        return readinessResponse(false);
       }
       const db = await getPool().query<{superuser:boolean;bypass:boolean}>(
         "SELECT rolsuper AS superuser,rolbypassrls AS bypass FROM pg_roles WHERE rolname=current_user",
@@ -83,15 +88,12 @@ export async function GET() {
       if (!role || role.superuser || role.bypass ||
           singleton.rows[0]?.exists ||
           staleDefaults.rows[0]?.count!==0) {
-        return NextResponse.json({status:"not_ready",service:"cloud-forge"},{status:503});
+        return readinessResponse(false);
       }
     }
-    return NextResponse.json({ status: "ready", service: "cloud-forge" });
+    return readinessResponse(true);
   } catch {
     console.error("Readiness check failed.");
-    return NextResponse.json(
-      { status: "not_ready", service: "cloud-forge" },
-      { status: 503 },
-    );
+    return readinessResponse(false);
   }
 }

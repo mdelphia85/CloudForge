@@ -56,11 +56,15 @@ export async function issueOrganizationInvitation(
       "AND revoked_at IS NULL AND expires_at<=now()",
     [organizationId,email],
   );
-  const pending = await client.query<{ count:number }>(
-    "SELECT count(*)::int AS count FROM organization_invitations " +
+  const pending = await client.query<{ count:number; sameEmail:number }>(
+    'SELECT count(*)::int AS count, count(*) FILTER (WHERE email=$2)::int AS "sameEmail" ' +
+      "FROM organization_invitations " +
       "WHERE organization_id=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now()",
-    [organizationId],
+    [organizationId,email],
   );
+  if (pending.rows[0].sameEmail > 0) {
+    throw new HttpError(409,"INVITATION_ALREADY_PENDING","This account already has a pending invitation.");
+  }
   if (seats + pending.rows[0].count >= claims.seatLimit) {
     throw new HttpError(409,"SEAT_CAPACITY_RESERVED",
       "No additional seats are available after accounting for pending invitations.");

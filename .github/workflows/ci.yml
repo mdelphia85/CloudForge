@@ -313,6 +313,21 @@ jobs:
           archive="$(find /tmp/cloudforge-ci-encrypted -maxdepth 1 -type f -name '*.pgdump.age' -print -quit)"
           test -s "$archive"
           test -s "${archive}.sha256"
+          aged=/tmp/cloudforge-ci-encrypted/cloudforge-20000101T000000Z-1.pgdump.age
+          cp -- "$archive" "$aged"
+          cp -- "${archive}.sha256" "${aged}.sha256"
+          cp -- "$archive" /tmp/cloudforge-ci-encrypted/unrelated.age
+          CLOUDFORGE_BACKUP_DIR=/tmp/cloudforge-ci-encrypted \
+          CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+          CLOUDFORGE_BACKUP_MAX_AGE_DAYS=1 CLOUDFORGE_BACKUP_KEEP_AT_LEAST=2 \
+          CLOUDFORGE_BACKUP_RETENTION_APPLY=true \
+            bash deploy/onprem/scheduled-backup.sh
+          test ! -e "$aged"
+          test ! -e "${aged}.sha256"
+          test -s "$archive"
+          test -s /tmp/cloudforge-ci-encrypted/unrelated.age
+          test "$(find /tmp/cloudforge-ci-encrypted -maxdepth 1 -type f -name '*.pgdump.age' | wc -l)" -eq 2
+          echo 'Scheduled retention pruned the expired encrypted pair and retained the source for restoration.'
           corrupted="${archive}.corrupted"
           cp -- "$archive" "$corrupted"
           cp -- "${archive}.sha256" "${corrupted}.sha256"

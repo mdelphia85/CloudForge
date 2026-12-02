@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { verifyPurchaseReceiptRetry } from "./purchasing-retry.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -113,6 +114,26 @@ try {
         await page.getByText("Browser test stock", { exact: true }).waitFor();
         await page.reload();
         await page.getByText("Browser test stock", { exact: true }).waitFor();
+        const secondBin = await context.request.post(origin + "/api/inventory/movements", {
+          headers: { Origin: origin },
+          data: { sku: "BROWSER-STOCK", type: "receipt", quantity: "2", location: "Browser staging",
+            bin: "B02", idempotencyKey: randomUUID() },
+        });
+        assert.equal(secondBin.status(), 200);
+        await page.reload();
+        const openStock = page.getByRole("button", { name: "Open Browser test stock, Browser staging, bin B02", exact: true });
+        await openStock.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        assert.ok(await openStock.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+        await page.keyboard.press("Enter");
+        const details = page.getByRole("complementary", { name: "Inventory item details" });
+        await details.getByRole("button", { name: "Record movement", exact: true }).click();
+        const movement = page.getByRole("dialog", { name: "Record stock movement" });
+        assert.equal(await movement.getByLabel("Location", { exact: true }).inputValue(), "Browser staging");
+        assert.equal(await movement.getByLabel("Bin", { exact: true }).inputValue(), "B02");
+        await movement.getByRole("button", { name: "Cancel", exact: true }).click();
+        await details.getByRole("button", { name: "Close item details", exact: true }).click();
       }
       if (role === "viewer") {
         await page.getByText("Browser test stock", { exact: true }).waitFor();
@@ -203,6 +224,7 @@ try {
       }
       await page.goto(origin + "/operations/phase3");
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();
+      if (role === "operator") await verifyPurchaseReceiptRetry(page, origin);
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       const createWork = page.getByRole("button", { name: "Create work order", exact: true });
@@ -215,6 +237,20 @@ try {
         await page.getByText(/started in the 7-day window/).waitFor();
         assert.equal(await simulate.count(), role === "viewer" ? 0 : 1);
       }
+      if (role === "viewer") {
+        const assigned = page.getByRole("combobox", { name: /^Open a work order/ });
+        assert.equal(await assigned.locator("option").filter({ hasText: "Browser corrective work" }).count(), 0);
+        await assigned.selectOption({ label: "BROWSER-ASSET · Browser assigned maintenance · scheduled" });
+        await page.getByRole("heading", { name: "Work order · Browser assigned maintenance", exact: true }).waitFor();
+        await page.getByRole("button", { name: "Start", exact: true }).click();
+        await page.getByRole("button", { name: "Complete", exact: true }).click();
+        await page.getByRole("alert").filter({ hasText: "Complete every required checklist item" }).waitFor();
+        await page.getByRole("combobox", { name: "Result for Inspect assigned fixture", exact: true }).selectOption("pass");
+        await page.getByRole("status").filter({ hasText: "Checklist result saved." }).waitFor();
+        await page.getByRole("button", { name: "Complete", exact: true }).click();
+        await page.getByRole("status").filter({ hasText: "Maintenance work order completed." }).waitFor();
+        assert.equal(await page.getByRole("button", { name: "Close work order", exact: true }).count(), 0);
+      }
       if (role === "operator") {
         await page.getByRole("combobox", { name: /^Simulated scenario/ }).selectOption("stopped");
         await simulate.click();
@@ -226,6 +262,17 @@ try {
         await form.locator('textarea[name="checklist"]').fill("Inspect isolated fixture");
         await createWork.click();
         await page.getByText("Browser corrective work", { exact: true }).waitFor();
+        const equipment = await context.request.get(origin + "/api/operations/equipment");
+        assert.equal(equipment.status(), 200);
+        const { equipment: assets } = await equipment.json();
+        const assignedAsset = assets.find(asset => asset.assetTag === "BROWSER-ASSET");
+        assert.ok(assignedAsset && viewerId);
+        const task = await context.request.post(origin + "/api/operations/maintenance/work-orders", {
+          headers: { Origin: origin },
+          data: { assetId: assignedAsset.id, title: "Browser assigned maintenance", workType: "preventive",
+            assignedTo: viewerId, checklist: [{ label: "Inspect assigned fixture", required: true }] },
+        });
+        assert.equal(task.status(), 201);
 
         await page.goto(origin);
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();

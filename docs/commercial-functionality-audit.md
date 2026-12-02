@@ -46,3 +46,153 @@ HTTP methods. The current source-to-matrix check matches 79 handlers,
 unchanged. Both new methods have fixture evidence and remain partially
 qualified. Production relay configuration, customer identity-proofing,
 and remaining account lifecycle criteria still require qualification.
+
+## Standalone health and invitation qualification follow-up
+
+On a production standalone build of the follow-up working tree on
+`ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f`, the public liveness endpoint
+returned only status, service, the configured deployment label and a current
+timestamp. Anonymous and cookie-bearing requests were consistent. Liveness
+and HEAD returned 200 with PostgreSQL unavailable, readiness returned 503,
+both endpoints returned no-store and POST to liveness returned 405. The
+local fixture covered default and configured deployment labels. Hosted
+reverse-proxy regression now asserts both cache directives.
+
+This qualifies one of the 79 handler files and one of the 110 methods at
+isolated production HTTP scope for the pending follow-up. The other 78
+handler files and 109 methods remain partial. Readiness keeps its partial
+classification with the new regression for all 25 migration-journal entries.
+
+The PostgreSQL 18.7 invitation regression verifies expiry, reissue, revoked
+token denial, duplicate conflict behavior, scoped listing, and two concurrent
+redemptions resulting in one membership and one acceptance audit event.
+Invitation handlers stay partial pending full role, licensing and browser
+coverage. The advanced qualification workspace retains procedure and logs.
+
+### Offline licensing lifecycle
+
+The guarded PostgreSQL fixture verifies allowed and denied reads and installs
+for an explicit platform owner, ordinary administrator, operator, viewer and
+anonymous caller. It checks organization binding, invalid signatures, grace
+and expiry, seat and module enforcement, concurrent renewal replay and
+auditing. In a separate simulated audit-write interruption, installation
+returned a safe error, retained the previous license, and committed one
+license and audit event after the failure was removed and installation retried.
+
+Chromium against the production standalone build exercised the installed
+license panel and real file control. The route rejected a non-owner, the
+form refused an incomplete envelope, and a valid signed file installed.
+Duplicate input kept the existing license, renewal changed the displayed
+module list, and the older valid file was rejected. After reload the
+renewal was still displayed. PostgreSQL contained exactly two licenses and
+their two installation events. Candidate CI separately verified persistence
+after application restart and authenticated restore in isolated Compose.
+
+At this scope, the isolated licensing lifecycle and both of its HTTP methods
+are qualified. Together with public liveness, the follow-up has 2 of 79
+handler files and 3 of 110 methods qualified in isolation. The remaining
+77 handler files and 107 methods are partial. Retain exact follow-up CI,
+physical offline acceptance, and customer signing-key custody separately.
+
+### Inventory lifecycle
+
+The Chromium fixture reproduced a multi-bin selection defect. Clicking
+the secondary bin opened the primary bin for the same SKU. The drawer now
+uses the selected SKU, location and bin, with a native keyboard-focusable
+control on each stock row. Movement history remains intentionally per SKU.
+
+A guarded PostgreSQL 18.7 browser fixture selected the secondary bin by
+keyboard and checked the prefilled location and bin for receipt, issue,
+transfer and cycle count. All four operations passed. The balances
+reconciled independently as 2, 3 and 2 units, with seven units total.
+Enabling Auto Reorder opened one internal purchase request for four units.
+Manual recheck produced zero duplicates and disabling retained the request.
+The browser verified the location filter, SKU or bin search and read-only
+viewer controls. Existing role, multi-tenant restricted-role, movement
+ledger, concurrent replay and aborted-transaction fixtures provide the
+corresponding backend and persistence evidence.
+
+This qualifies the seven supported inventory HTTP methods across three
+handler files in isolation. Combined with licensing and liveness, the
+follow-up has 5 of 79 handler files and 10 of 110 HTTP methods qualified.
+Inventory and offline licensing are the two qualified supported business
+lifecycles. The remaining 74 handlers and 100 methods remain partial.
+Exact follow-up hosted checks remain open. The route and page source
+reconciliation counted eight pages, including the recovery page, and
+eight gateway interfaces.
+
+### Suppliers and purchase orders
+
+Chromium verified supplier and order creation, status transitions, receiving,
+cancellation confirmation, and persisted display after reload. The fixture
+let the database commit a receipt before dropping its browser response.
+Before the fix, the unchanged retry returned 201 again, creating two
+receipts for four units. The corrected form retained its key while the
+attempt remained unresolved. Retry returned the prior result with HTTP 200.
+One two-unit receipt, one stock increment and one project-cost entry
+persisted. This behavior applies to unchanged retries in the same open
+workspace. The API also retains its durable replay checks.
+
+Twenty targeted PostgreSQL tests passed across purchasing, manufacturing
+integration and two licensed tenants. An induced audit-write failure left
+the prior order status and stock intact. Scoped lists exposed only the
+current tenant's supplier and order. Foreign supplier and receipt-line
+references caused no partial writes. The tests covered role restrictions,
+invalid supplier data, duplicate supplier keys, overage and cancellation.
+
+This qualifies the supported supplier and purchase-order lifecycle, including
+four handler files and six HTTP methods. Cross-module legacy purchase requests,
+reservations and related reports retain their separate coverage. The follow-up
+totals are nine qualified handlers and 16 qualified methods, with 70 handlers
+and 94 methods partial. The exact pushed candidate requires its own CI.
+
+### Assigned maintenance work
+
+A viewer with an active assignment received the order from the maintenance
+API while the page hid every work-order picker. The picker now follows
+the API's scoped result. Plan and work-order creation remain restricted
+to operations roles. The browser fixture verified that the assigned
+viewer could open, start and complete the order, and that an attempt
+to complete a pending required checklist returned a visible error.
+The unassigned order stayed hidden and an administrator closed the
+completed order with the expected audit history.
+
+The same Chromium fixture measured requests after initial page load.
+In an 1,800 ms idle interval the old effect requested authentication,
+equipment and work orders once more each. The corrected page issued
+none of those requests over the same interval. Initial device and order
+lists still loaded, and changing the reliability window still refreshes
+dashboard data. This is browser request evidence. The separate hosted
+endurance workload measures production HTTP directly.
+
+The supported assigned-work-order path has isolated evidence. Remaining
+maintenance plan, part/cost and report combinations retain their partial
+status. The verified API counts remain nine handlers and 16 methods
+across public liveness, offline licensing, inventory and the supported
+supplier/purchase-order lifecycle.
+
+The follow-up standalone production build also passed Chromium scenarios
+for inventory, purchasing, and assigned-order maintenance. A production
+browser exercised the maintenance calendar, generated one due order and
+zero duplicates, paused and reactivated the plan, issued two parts,
+returned one, added labor and closed the reconciled order. PostgreSQL
+retained four stock units, two part events and three cost entries. The
+page displayed 15.00 in net cost. Full role and field coverage for the
+remaining maintenance methods is still open.
+
+### Modular licensing across operations workspaces
+
+An isolated signed license granting only Inventory and Projects made the
+operations workspace hide a persisted project when an Engineering request
+returned `MODULE_NOT_LICENSED`. Both workspaces now start with the operations
+overview and fetch only the modules granted by the verified license. The
+overview adds an entitlement header while retaining its existing JSON body.
+Each API route continues to enforce its own authenticated entitlement.
+
+Chromium verified project visibility and available tabs in both workspaces,
+then verified a Projects-only renewal and an Inventory-only renewal. In the
+last state the record was absent from the workspace and the direct Projects
+API returned 403. The project remained persisted. The two-tenant PostgreSQL
+suite passed 15 tests, including independent entitlement headers and no
+header disclosure to unsigned callers. This advances workspace and entitlement
+coverage. Full project and reporting lifecycle qualification remain open.

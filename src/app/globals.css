@@ -95,3 +95,6 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
   .table-footer { align-items: flex-start; gap: 8px; flex-direction: column; }
   .auth-card { padding: 25px 20px; }
 }
+
+.stock-item-button { border: 0; padding: 0; background: transparent; cursor: pointer; text-align: left; }
+.stock-item-button:focus-visible { outline: 2px solid #285e58; outline-offset: 3px; border-radius: 3px; }

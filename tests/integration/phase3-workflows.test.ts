@@ -73,6 +73,20 @@ describe("Phase 3 cross-department workflows", () => {
       body: { code: "CTRL-SUP", name: "Controls Supply", email: "orders@example.test", leadTimeDays: 14 },
     });
     expect(supplier.status).toBe(201);
+    const supplierWrite = (cookie: string, data: object) => call(suppliersRoute.POST, {
+      method: "POST", cookie, body: data,
+    });
+    expect((await supplierWrite(actors.viewer.cookie, { code: "DENIED-SUP", name: "Denied Supplier" })).status).toBe(403);
+    expect(await supplierWrite(actors.operator.cookie, { code: "CTRL-SUP", name: "Duplicate" })).toMatchObject({
+      status: 409, body: { code: "DUPLICATE" },
+    });
+    expect(await supplierWrite(actors.operator.cookie, { code: "INVALID-SUP", name: "Invalid", leadTimeDays: -1 })).toMatchObject({
+      status: 400, body: { code: "INVALID_SUPPLIER" },
+    });
+    const suppliers = await call(suppliersRoute.GET, { cookie: actors.viewer.cookie });
+    expect(suppliers.body.suppliers).toEqual([expect.objectContaining({
+      id: supplier.body.id, code: "CTRL-SUP", name: "Controls Supply", leadTimeDays: 14,
+    })]);
     const po = await call(purchaseOrders.POST, {
       method: "POST", cookie: actors.operator.cookie,
       body: {
@@ -147,6 +161,31 @@ describe("Phase 3 cross-department workflows", () => {
     expect(projectPlan.body.purchaseOrders).toEqual(expect.arrayContaining([
       expect.objectContaining({ poNumber: "P3-PO-001", status: "received" }),
     ]));
+
+    const cancel = (id: string, cookie: string) => dynamicCall(purchaseStatus.POST, { id }, {
+      method: "POST", cookie, body: { status: "cancelled" },
+    });
+    expect(await cancel(orderId, actors.operator.cookie)).toMatchObject({
+      status: 409, body: { code: "INVALID_TRANSITION" },
+    });
+    const draft = await call(purchaseOrders.POST, {
+      method: "POST", cookie: actors.operator.cookie,
+      body: { poNumber: "P3-PO-CANCEL", supplierId: supplier.body.id,
+        lines: [{ sku: stockSku, quantity: "2", unitPrice: "12.5" }] },
+    });
+    expect(draft.status).toBe(201);
+    expect((await cancel(draft.body.id, actors.viewer.cookie)).status).toBe(403);
+    expect(await cancel(draft.body.id, actors.operator.cookie)).toMatchObject({
+      status: 200, body: { status: "cancelled" },
+    });
+    const listings = await call(purchaseOrders.GET, { cookie: actors.viewer.cookie });
+    expect(listings.body.purchaseOrders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poNumber: "P3-PO-CANCEL", status: "cancelled" }),
+    ]));
+    const cancellationAudit = await testPool().query(
+      "SELECT details FROM audit_events WHERE entity_id=$1 AND action='purchase_order.status_changed'", [draft.body.id],
+    );
+    expect(cancellationAudit.rows).toEqual([{ details: { from: "draft", to: "cancelled" } }]);
   });
 
   it("reserves stock atomically, consumes reservations with production issues, and reports shortages", async () => {

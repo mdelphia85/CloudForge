@@ -5,6 +5,7 @@ import { errorResponse } from "@/server/errors";
 import { listOverview } from "@/server/operations";
 import { inTransaction } from "@/server/db";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
+import { OPERATIONS_MODULES_HEADER } from "@/lib/operations-overview";
 
 async function handleGET(request:Request) {
   try {
@@ -14,7 +15,9 @@ async function handleGET(request:Request) {
     const allowed=commercial
       ? new Set((await inTransaction(client=>requireValidatedOrganizationLicense(client,user.organizationId))).claims.modules)
       : undefined;
-    return NextResponse.json(await listOverview(user,allowed), {headers:{"Cache-Control":"no-store"}});
+    const headers = new Headers({ "Cache-Control": "no-store" });
+    if (allowed) headers.set(OPERATIONS_MODULES_HEADER, [...allowed].join(","));
+    return NextResponse.json(await listOverview(user, allowed), { headers });
   } catch(error) { return errorResponse(error); }
 }
 

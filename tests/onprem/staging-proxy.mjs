@@ -128,6 +128,8 @@ try {
   ]);
   assert.equal(readyWhileDown.status, 503);
   assert.equal(liveWhileDown.status, 200);
+  assert.equal(readyWhileDown.headers.get("cache-control"), "no-store");
+  assert.equal(liveWhileDown.headers.get("cache-control"), "no-store");
   await Promise.all([readyWhileDown.arrayBuffer(), liveWhileDown.arrayBuffer()]);
   const affectedReads = (await activeReads).filter(result => result.status === "rejected").length;
   const unavailable = await Promise.allSettled(Array.from({ length: 4 }, read));

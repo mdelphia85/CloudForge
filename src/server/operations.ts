@@ -4,12 +4,10 @@ import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import type { AuthenticatedUser } from "@/server/auth";
 import { initializeSimulatedTelemetry } from "@/server/phase4/default-tags";
+import { OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
 
-export type Resource = "projects" | "tasks" | "assets" | "bom" | "documents" |
-  "production" | "purchasing" | "service";
-export const RESOURCES: Resource[] = [
-  "projects", "tasks", "assets", "bom", "documents", "production", "purchasing", "service",
-];
+export type Resource = OperationsResource;
+export const RESOURCES = Object.keys(OPERATIONS_RESOURCE_MODULES) as Resource[];
 
 type FieldType = "text" | "uuid" | "positive" | "date" | "choice" | "sku";
 type Field = { key: string; type: FieldType; required?: boolean; max?: number; values?: readonly string[] };
@@ -178,11 +176,6 @@ export async function listResource(
   const result=await database.query(sql,parameters);
   return result.rows;
 }
-const OVERVIEW_MODULES: Record<Resource,string> = {
-  projects:"projects",tasks:"projects",assets:"equipment",bom:"engineering",
-  documents:"engineering",production:"production",purchasing:"purchasing",
-  service:"field_service",
-};
 export async function listOverview(
   user: AuthenticatedUser,
   licensedModules?: ReadonlySet<string>,
@@ -190,7 +183,7 @@ export async function listOverview(
   const overview = Object.fromEntries<Record<string, unknown>[]>(RESOURCES.map(resource => [resource, []])) as
     Record<Resource, Record<string, unknown>[]>;
   const allowed = RESOURCES.filter(resource =>
-    !licensedModules || licensedModules.has(OVERVIEW_MODULES[resource]));
+    !licensedModules || licensedModules.has(OPERATIONS_RESOURCE_MODULES[resource]));
   if (allowed.length) {
     // Keep the verified tenant scope on one connection instead of queuing a
     // separate pool checkout and transaction for every overview resource.

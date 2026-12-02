@@ -1,20 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { fetchOperationsOverview } from "@/lib/operations-overview";
+import type { LicenseModule } from "@/server/licensing";
 
 type Row = Record<string, unknown>;
 type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
+type ReceiptAttempt = { fingerprint: string; key: string; pending: boolean };
 type Tab = "purchasing" | "engineering" | "projects" | "production" | "service";
 
-const tabs: { id: Tab; label: string }[] = [
-  { id: "purchasing", label: "Inventory & Purchasing" },
-  { id: "engineering", label: "Engineering Control" },
-  { id: "projects", label: "Project Planning" },
-  { id: "production", label: "Production Floor" },
-  { id: "service", label: "Field Service" },
+const tabs: { id: Tab; label: string; modules: LicenseModule[] }[] = [
+  { id: "purchasing", label: "Inventory & Purchasing", modules: ["inventory", "purchasing"] },
+  { id: "engineering", label: "Engineering Control", modules: ["engineering"] },
+  { id: "projects", label: "Project Planning", modules: ["projects"] },
+  { id: "production", label: "Production Floor", modules: ["production"] },
+  { id: "service", label: "Field Service", modules: ["field_service"] },
 ];
+const emptyProduction = { workCenters: [], shifts: [], assignments: [], downtime: [] };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
@@ -60,8 +64,8 @@ function SelectField({ label, name, options, required = false, defaultValue = ""
   </label>;
 }
 
-function Submit({ children = "Save" }: { children?: ReactNode }) {
-  return <button className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">
+function Submit({ children = "Save", disabled = false }: { children?: ReactNode; disabled?: boolean }) {
+  return <button disabled={disabled} className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
     {children}
   </button>;
 }
@@ -97,47 +101,58 @@ export default function Phase3Workspace() {
   const [boms, setBoms] = useState<Row[]>([]);
   const [changes, setChanges] = useState<Row[]>([]);
   const [approvedRevisions, setApprovedRevisions] = useState<Row[]>([]);
-  const [production, setProduction] = useState<{ workCenters: Row[]; shifts: Row[]; assignments: Row[]; downtime: Row[] }>({
-    workCenters: [], shifts: [], assignments: [], downtime: [],
-  });
+  const [production, setProduction] = useState<{ workCenters: Row[]; shifts: Row[]; assignments: Row[]; downtime: Row[] }>(emptyProduction);
   const [projectId, setProjectId] = useState("");
   const [planning, setPlanning] = useState<Record<string, unknown> | null>(null);
   const [serviceId, setServiceId] = useState("");
   const [service, setService] = useState<Record<string, unknown> | null>(null);
-  const [tab, setTab] = useState<Tab>("purchasing");
+  const [selectedTab, setSelectedTab] = useState<Tab>("purchasing");
+  const [availableTabs, setAvailableTabs] = useState<typeof tabs>([]);
+  const [canUseInventory, setCanUseInventory] = useState(false);
+  const [canUsePurchasing, setCanUsePurchasing] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [lineCount, setLineCount] = useState(1);
   const [bomLineCount, setBomLineCount] = useState(1);
   const [changeLinkType, setChangeLinkType] = useState<"bomRevision" | "document" | "asset" | "productionJob">("bomRevision");
   const [dependencyType, setDependencyType] = useState<"task" | "milestone">("task");
   const [reservationKind, setReservationKind] = useState<"project" | "production_job" | "field_service_job">("project");
   const [busy, setBusy] = useState(false);
+  const receiptAttempts = useRef(new Map<string, ReceiptAttempt>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const refresh = useCallback(async () => {
-    const [data, optionData, supplierData, orderData, reserveData, shortageData, bomData, changeData, revisionData, floorData] = await Promise.all([
-      api<Record<string, Row[]>>("/api/operations/overview"),
+    const { data, hasModule } = await fetchOperationsOverview<Record<string, Row[]>>();
+    const inventoryLicensed = hasModule("inventory");
+    const purchasingLicensed = hasModule("purchasing");
+    const engineeringLicensed = hasModule("engineering");
+    const [optionData, supplierData, orderData, reserveData, shortageData, bomData, changeData, revisionData, floorData] = await Promise.all([
       api<{ users: Row[]; items: Row[] }>("/api/operations/phase3/options"),
-      api<{ suppliers: Row[] }>("/api/operations/suppliers"),
-      api<{ purchaseOrders: Row[] }>("/api/operations/purchase-orders"),
-      api<{ reservations: Row[] }>("/api/operations/reservations"),
-      api<{ shortages: Row[] }>("/api/operations/material-shortages"),
-      api<{ revisions: Row[] }>("/api/operations/engineering/bom-revisions"),
-      api<{ changeOrders: Row[] }>("/api/operations/engineering/change-orders"),
-      api<{ revisions: Row[] }>("/api/operations/engineering/approved-revisions"),
-      api<typeof production>("/api/operations/production/resources"),
+      purchasingLicensed ? api<{ suppliers: Row[] }>("/api/operations/suppliers") : undefined,
+      purchasingLicensed ? api<{ purchaseOrders: Row[] }>("/api/operations/purchase-orders") : undefined,
+      inventoryLicensed ? api<{ reservations: Row[] }>("/api/operations/reservations") : undefined,
+      inventoryLicensed ? api<{ shortages: Row[] }>("/api/operations/material-shortages") : undefined,
+      engineeringLicensed ? api<{ revisions: Row[] }>("/api/operations/engineering/bom-revisions") : undefined,
+      engineeringLicensed ? api<{ changeOrders: Row[] }>("/api/operations/engineering/change-orders") : undefined,
+      engineeringLicensed ? api<{ revisions: Row[] }>("/api/operations/engineering/approved-revisions") : undefined,
+      hasModule("production") ? api<typeof production>("/api/operations/production/resources") : undefined,
     ]);
     setOverview(data);
+    setAvailableTabs(tabs.filter(item => item.modules.some(hasModule)));
+    setCanUseInventory(inventoryLicensed);
+    setCanUsePurchasing(purchasingLicensed);
+    setLoaded(true);
     setInventory(optionData.items);
     setTeam(optionData.users);
-    setSuppliers(supplierData.suppliers);
-    setOrders(orderData.purchaseOrders);
-    setReservations(reserveData.reservations);
-    setShortages(shortageData.shortages);
-    setBoms(bomData.revisions);
-    setChanges(changeData.changeOrders);
-    setApprovedRevisions(revisionData.revisions);
-    setProduction(floorData);
+    setSuppliers(supplierData?.suppliers ?? []);
+    setOrders(orderData?.purchaseOrders ?? []);
+    setReservations(reserveData?.reservations ?? []);
+    setShortages(shortageData?.shortages ?? []);
+    setBoms(bomData?.revisions ?? []);
+    setChanges(changeData?.changeOrders ?? []);
+    setApprovedRevisions(revisionData?.revisions ?? []);
+    setProduction(floorData ?? emptyProduction);
+    return hasModule;
   }, []);
 
   useEffect(() => {
@@ -179,16 +194,17 @@ export default function Phase3Workspace() {
   const users = team;
   const assets = overview.assets ?? [];
   const canEdit = user?.role === "admin" || user?.role === "operator";
+  const tab = availableTabs.find(item => item.id === selectedTab)?.id ?? availableTabs[0]?.id;
 
   async function mutate<T>(url: string, body: Record<string, unknown>, success: string, method = "POST"): Promise<T | undefined> {
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await api<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      await refresh();
-      if (projectId) {
+      const hasModule = await refresh();
+      if (projectId && hasModule("projects")) {
         setPlanning(await api<Record<string, unknown>>(`/api/operations/projects/${projectId}/planning`));
       }
-      if (serviceId) {
+      if (serviceId && hasModule("field_service")) {
         setService(await api<Record<string, unknown>>(`/api/operations/service/${serviceId}/worklog`));
       }
       setNotice(success);
@@ -206,6 +222,34 @@ export default function Phase3Workspace() {
     const body = build ? build(data) : Object.fromEntries([...data.entries()].filter(([, entry]) => entry !== ""));
     const result = await mutate(url, body, success);
     if (result) formElement.reset();
+  }
+
+  async function receiveOrderLine(event: FormEvent<HTMLFormElement>, orderId: string, lineId: string) {
+    event.preventDefault();
+    const previous = receiptAttempts.current.get(lineId);
+    if (previous?.pending) return;
+
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const receipt = {
+      lineId, quantity: fields.get("quantity"), location: fields.get("location"), bin: fields.get("bin"),
+      authorizeOverage: fields.get("authorizeOverage") === "on",
+    };
+    const fingerprint = JSON.stringify(receipt);
+    // An unchanged retry may follow a completed write whose response was lost.
+    const key = previous?.fingerprint === fingerprint ? previous.key : crypto.randomUUID();
+    const attempt = { fingerprint, key, pending: true };
+    receiptAttempts.current.set(lineId, attempt);
+    try {
+      const result = await mutate(`/api/operations/purchase-orders/${orderId}/receive`,
+        { ...receipt, idempotencyKey: key }, "Receipt posted to inventory.");
+      if (result) {
+        receiptAttempts.current.delete(lineId);
+        form.reset();
+      }
+    } finally {
+      attempt.pending = false;
+    }
   }
 
   const projectOptions = projects.map((row) => ({ value: String(row.id), label: `${value(row, "code")} · ${value(row, "name")}` }));
@@ -229,18 +273,23 @@ export default function Phase3Workspace() {
         <p className="mt-1 text-xs text-slate-500">Live shared records · {user.displayName} · {user.role}</p></div>
       <div className="flex gap-3"><Link href="/operations" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 1/2 workspace</Link>
         <Link href="/operations/equipment" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 4 equipment</Link>
-        <button disabled={busy} onClick={() => void refresh()} className="rounded-md bg-slate-800 px-3 py-2 text-xs font-semibold text-white">Refresh data</button></div>
+        <button disabled={busy} onClick={() => {
+          setError("");
+          void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Unable to load the workspace."));
+        }} className="rounded-md bg-slate-800 px-3 py-2 text-xs font-semibold text-white">Refresh data</button></div>
     </header>
     <div className="mx-auto max-w-[1600px] space-y-5 p-5 lg:p-8">
       <nav className="flex flex-wrap gap-2" aria-label="Phase 3 areas">
-        {tabs.map((item) => <button key={item.id} onClick={() => { setTab(item.id); setError(""); setNotice(""); }}
+        {availableTabs.map((item) => <button key={item.id} onClick={() => { setSelectedTab(item.id); setError(""); setNotice(""); }}
           className={`rounded-md px-4 py-2 text-xs font-semibold ${tab === item.id ? "bg-teal-800 text-white" : "border bg-white text-slate-700"}`}>
           {item.label}</button>)}
       </nav>
       {error && <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
       {notice && <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+      {loaded && !tab && <p>Your license does not include modules in this workspace.</p>}
 
       {tab === "purchasing" && <div className="space-y-5">
+        {canUsePurchasing && <>
         <div className="grid gap-5 xl:grid-cols-2">
           {canEdit && <Panel title="Add supplier"><form onSubmit={(event) => void sendForm(event, "/api/operations/suppliers", "Supplier added.")} className="grid gap-3 md:grid-cols-2">
             <TextField name="code" label="Supplier code" required/><TextField name="name" label="Supplier name" required/>
@@ -248,7 +297,7 @@ export default function Phase3Workspace() {
             <TextField name="phone" label="Phone"/><TextField name="leadTimeDays" label="Lead time (days)" type="number" min="0" defaultValue="0"/>
             <div className="md:col-span-2"><Submit>Add supplier</Submit></div>
           </form></Panel>}
-          {canEdit && <Panel title="Create purchase order"><form onSubmit={(event) => void sendForm(event, "/api/operations/purchase-orders", "Purchase order created.", (form) => ({
+          {canEdit && canUseInventory && <Panel title="Create purchase order"><form onSubmit={(event) => void sendForm(event, "/api/operations/purchase-orders", "Purchase order created.", (form) => ({
             poNumber: form.get("poNumber"), supplierId: form.get("supplierId"), projectId: form.get("projectId"),
             orderDate: form.get("orderDate"), expectedDelivery: form.get("expectedDelivery"), notes: form.get("notes"),
             lines: Array.from({ length: lineCount }, (_, index) => ({
@@ -281,24 +330,30 @@ export default function Phase3Workspace() {
               <span className="text-xs text-slate-500">{value(order, "projectCode")} · ETA {value(order, "expectedDelivery")}</span>
               {canEdit && status === "draft" && <button onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "submitted" }, "Order submitted.")} className="text-teal-700 underline">Submit</button>}
               {canEdit && status === "submitted" && <button onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "ordered" }, "Order marked ordered.")} className="text-teal-700 underline">Mark ordered</button>}
+              {canEdit && ["draft", "submitted", "ordered"].includes(status) &&
+                <button type="button" disabled={busy} className="text-rose-700 underline disabled:opacity-50" onClick={() => {
+                  if (window.confirm(`Cancel purchase order ${value(order, "poNumber")}?`)) {
+                    void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "cancelled" }, "Order cancelled.");
+                  }
+                }}>Cancel order</button>}
             </div>
             {lines.map((line) => <div key={String(line.id)} className="grid gap-3 border-t py-3 text-xs md:grid-cols-6">
               <span>{value(line, "sku")} · {value(line, "itemName")}</span>
               <span>Ordered {value(line, "orderedQty")}</span><span>Received {value(line, "receivedQty")}</span>
               {canEdit && ["submitted", "ordered", "partially_received"].includes(status) &&
-                <form onSubmit={(event) => void sendForm(event, `/api/operations/purchase-orders/${order.id}/receive`, "Receipt posted to inventory.", (form) => ({
-                  lineId: line.id, quantity: form.get("quantity"), location: form.get("location"), bin: form.get("bin"),
-                    idempotencyKey: crypto.randomUUID(), authorizeOverage: form.get("authorizeOverage") === "on",
-                }))} className="grid gap-2 md:col-span-3 md:grid-cols-4">
+                <form onSubmit={(event) => void receiveOrderLine(event, String(order.id), String(line.id))}
+                  className="grid gap-2 md:col-span-3 md:grid-cols-4">
                   <input name="quantity" type="number" step="0.001" min="0.001" required placeholder="Receive qty" className="rounded border px-2 py-1"/>
                   <input name="location" required placeholder="Location" className="rounded border px-2 py-1"/>
                   <input name="bin" required placeholder="Bin" className="rounded border px-2 py-1"/>
                     {user.role === "admin" && <label className="flex items-center gap-1"><input name="authorizeOverage" type="checkbox"/>Authorize overage</label>}
-                  <Submit>Receive</Submit>
+                  <Submit disabled={busy}>Receive</Submit>
                 </form>}
             </div>)}
           </div>;
         })}{!orders.length && <p className="text-sm text-slate-500">No purchase orders recorded.</p>}</div></Panel>
+        </>}
+        {canUseInventory && <>
         <div className="grid gap-5 xl:grid-cols-2">
           {canEdit && <Panel title="Reserve inventory"><form onSubmit={(event) => void sendForm(event, "/api/operations/reservations", "Inventory reserved.", (form) => ({
             sku: form.get("sku"), quantity: form.get("quantity"), location: form.get("location"), bin: form.get("bin"),
@@ -328,11 +383,12 @@ export default function Phase3Workspace() {
           ["sku","SKU"],["itemName","Item"],["quantity","Qty"],["consumedQty","Consumed"],["location","Location"],["bin","Bin"],
           ["projectCode","Project"],["jobCode","Production job"],["serviceTitle","Service job"],
         ]} actions={canEdit ? (row) => <button onClick={() => void mutate(`/api/operations/reservations/${row.id}`, {}, "Reservation released.", "DELETE")} className="text-rose-700 underline">Release</button> : undefined}/></Panel>
+        </>}
       </div>}
 
       {tab === "engineering" && <div className="space-y-5">
         {canEdit && <div className="grid gap-5 xl:grid-cols-2">
-          <Panel title="Create BOM revision"><form onSubmit={(event) => void sendForm(event, "/api/operations/engineering/bom-revisions", "BOM revision drafted.", (form) => ({
+          {canUseInventory && <Panel title="Create BOM revision"><form onSubmit={(event) => void sendForm(event, "/api/operations/engineering/bom-revisions", "BOM revision drafted.", (form) => ({
             projectId: form.get("projectId"), revisionCode: form.get("revisionCode"), changeNotes: form.get("changeNotes"),
             lines: Array.from({ length: bomLineCount }, (_, index) => ({
               itemId: form.get(`bomItem${index}`), requiredQty: form.get(`bomQty${index}`), notes: form.get(`bomNotes${index}`),
@@ -349,7 +405,7 @@ export default function Phase3Workspace() {
             </div>)}
             <div className="flex gap-2"><button type="button" onClick={() => setBomLineCount((count) => Math.min(count + 1, 100))} className="rounded border px-3 py-2 text-xs">Add line</button>
               <Submit>Create draft</Submit></div>
-          </form></Panel>
+          </form></Panel>}
           <Panel title="Create engineering change order"><form onSubmit={(event) => void sendForm(event, "/api/operations/engineering/change-orders", "Change order created.", (form) => {
             const type = form.get("linkType");
             const linkedId = form.get("linkId");
