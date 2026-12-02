@@ -1388,3 +1388,31 @@ PostgreSQL 18.7 and Chromium over a loopback TLS proxy. Evidence is retained
 in `/workspace/shared/cloudforge-production-verification/emergency-qualification`.
 Use draft PR #24’s checks to verify the submitted source SHA and hosted
 environment. Physical equipment was outside this fixture.
+
+### Diagnostic snapshot contention regression
+
+The baseline production build at
+`286735add94ac4427d5b3213955656c8956106a2` took exclusive row locks for
+snapshots. The follow-up uses shared row locks on the opt-in record and the
+approved request. Mutations still require exclusive locks in the same order.
+The restricted-role regression proves two snapshot reads complete while
+shared locks are held, observes the revocation waiting on those locks and
+verifies denial after revocation returns.
+
+A one-tenant PostgreSQL 18.7 fixture compared one-minute windows on a local
+standalone build behind the same TLS proxy and a 2-CPU, 8 GiB execution limit.
+Each window covers telemetry reads, SOP list/detail, diagnostic list/snapshot
+and idempotent acknowledgement replay. All responses succeeded. Both builds
+retained a single acknowledgement and scoped approval state.
+
+| Clients | Baseline p95 | Follow-up p95 | Snapshot p95 before | Snapshot p95 after |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 481.29 ms | 452.81 ms | 579.07 ms | 481.52 ms |
+| 200 | 1124.97 ms | 995.56 ms | 1294.43 ms | 1031.80 ms |
+
+Throughput was effectively unchanged. At 100 clients overall p99 rose from
+596.50 ms to 694.22 ms. At 200 clients it fell from 1428.55 ms to 1361.48 ms.
+The 200-client workload still exceeds the provisional target. Retain the raw
+JSON and regression output in the emergency qualification evidence directory.
+The observations are short isolated comparisons. Production-equivalent
+load, repeated windows, and emergency-module endurance remain open.

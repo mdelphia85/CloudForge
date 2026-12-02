@@ -41,17 +41,17 @@ async function assetExists(client: PoolClient, user: AuthenticatedUser, assetId:
   )).rowCount) throw new HttpError(404, "DIAGNOSTICS_ASSET", "Equipment not found.");
 }
 
-// Every state change and every scoped read locks the opt-in row before the
-// request row. A disable or revoke waits for any earlier in-flight read.
-async function lockSetting(client: PoolClient, user: AuthenticatedUser, assetId: string) {
+// Lock the opt-in row before the request row. Readers can run together,
+// and a disable or revoke waits for any earlier in-flight read.
+async function lockSetting(client: PoolClient, user: AuthenticatedUser, assetId: string, mode: "read" | "write" = "write") {
   const result = await client.query<{ enabled: boolean }>(
-    "SELECT enabled FROM diagnostic_settings WHERE organization_id=$1 AND asset_id=$2 FOR UPDATE",
+    `SELECT enabled FROM diagnostic_settings WHERE organization_id=$1 AND asset_id=$2 FOR ${mode === "read" ? "SHARE" : "UPDATE"}`,
     [user.organizationId, assetId],
   );
   return result.rows[0]?.enabled === true;
 }
 
-async function lockRequest(client: PoolClient, user: AuthenticatedUser, id: string) {
+async function lockRequest(client: PoolClient, user: AuthenticatedUser, id: string, mode: "read" | "write" = "write") {
   const found = await client.query<DiagnosticRequest>(
     "SELECT * FROM diagnostic_requests WHERE organization_id=$1 AND id=$2",
     [user.organizationId, id],
@@ -59,10 +59,10 @@ async function lockRequest(client: PoolClient, user: AuthenticatedUser, id: stri
   if (!found.rows[0] || (user.role !== "admin" && found.rows[0].requester_id !== user.id)) {
     throw new HttpError(404, "DIAGNOSTICS_REQUEST", "Diagnostic request not found.");
   }
-  const enabled = await lockSetting(client, user, found.rows[0].asset_id);
+  const enabled = await lockSetting(client, user, found.rows[0].asset_id, mode);
   const current = await client.query<DiagnosticRequest & { active: boolean }>(
     `SELECT *, status='approved' AND expires_at>clock_timestamp() AS active
-     FROM diagnostic_requests WHERE organization_id=$1 AND id=$2 FOR UPDATE`,
+     FROM diagnostic_requests WHERE organization_id=$1 AND id=$2 FOR ${mode === "read" ? "SHARE" : "UPDATE"}`,
     [user.organizationId, id],
   );
   if (!current.rows[0]) throw new HttpError(404, "DIAGNOSTICS_REQUEST", "Diagnostic request not found.");
@@ -196,7 +196,7 @@ async function requireReadSession(client: PoolClient, user: AuthenticatedUser, r
 
 export async function getDiagnosticSnapshot(user: AuthenticatedUser, id: string, report: boolean) {
   return inTransaction(async client => {
-    const { record, enabled } = await lockRequest(client, user, id);
+    const { record, enabled } = await lockRequest(client, user, id, "read");
     await requireReadSession(client, user, record, enabled);
     const params = [user.organizationId, record.asset_id];
     const commercial = process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
