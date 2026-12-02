@@ -1,15 +1,19 @@
 #!/bin/sh
-# Shared by the application runner and PostgreSQL images. Package verification
-# uses the Alpine keys already present in the pinned base image.
+# Verify signed Alpine packages using the base image's trusted keys.
 set -eu
 directory=$(mktemp -d)
 trap 'rm -rf "$directory"' EXIT
 architecture=$(apk --print-arch)
 repository="https://dl-cdn.alpinelinux.org/alpine/v3.24/main/$architecture"
-version=3.5.9-r2
-for package in libcrypto3 libssl3; do
-  wget -q "$repository/$package-$version.apk" -O "$directory/$package.apk"
+pins='libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32'
+for pin in $pins; do
+  package=${pin%%=*}
+  version=${pin#*=}
+  archive="$directory/$package-$version.apk"
+  wget -q "$repository/$package-$version.apk" -O "$archive"
+  set -- "$@" "$archive"
 done
-apk add --no-cache "$@" "$directory/libcrypto3.apk" "$directory/libssl3.apk"
-apk info -e "libcrypto3=$version"
-apk info -e "libssl3=$version"
+apk add --no-cache "$@"
+for pin in $pins; do
+  apk info -e "$pin"
+done

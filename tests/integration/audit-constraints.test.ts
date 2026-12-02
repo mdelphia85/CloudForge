@@ -70,7 +70,7 @@ describe("audit trail coverage", () => {
     expect(orphans.rows[0]).toEqual({ audit: 0, moves: 0 });
   });
 
-  it("restricts anonymous audit events to authentication failures", async () => {
+  it("rejects anonymous inventory audit events", async () => {
     const invalid = await rejects(
       "INSERT INTO audit_events (actor_user_id, action, entity_type, entity_id) VALUES (NULL,'inventory.issue','inventory',NULL)",
     );
@@ -186,6 +186,7 @@ describe("migrations", () => {
       "022_tenant_audit_visibility.sql",
       "023_inventory_movement_tenant_keys.sql",
       "024_operational_tenant_idempotency.sql",
+      "025_password_recovery.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -197,6 +198,7 @@ describe("migrations", () => {
     expect(tables.rows.map((r) => r.table_name)).toEqual([
       "asset_downtime_events", "asset_telemetry_hourly_rollups", "asset_telemetry_samples",
       "asset_telemetry_sources", "asset_telemetry_tags", "audit_events", "auth_login_attempts",
+      "auth_password_recovery", "auth_recovery_budget", "auth_recovery_recipients",
       "engineering_assets", "engineering_bom_lines",
       "engineering_bom_revision_lines", "engineering_bom_revisions", "engineering_change_approvals",
       "engineering_change_implementation_evidence", "engineering_change_links", "engineering_change_orders",

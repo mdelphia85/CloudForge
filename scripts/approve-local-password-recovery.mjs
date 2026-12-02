@@ -12,6 +12,10 @@ const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await client.connect();
 try {
   await client.query("BEGIN");
+  const authorized = await client.query(
+    "SELECT pg_has_role(current_user, datdba, 'USAGE') AS allowed FROM pg_database WHERE datname=current_database()",
+  );
+  if (!authorized.rows[0]?.allowed) throw new Error("Local approval requires the database owner role.");
   const membership = await client.query(
     `SELECT m.organization_id
        FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id

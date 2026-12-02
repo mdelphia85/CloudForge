@@ -27,7 +27,7 @@ verified local address before approving the request. The operator runs:
 
     node scripts/approve-local-password-recovery.mjs ACCOUNT_UUID VERIFIED_EMAIL ADMINISTRATOR_UUID
 
-Use only the customer's approved host and database credential. The
+Use only the customer's approved host and database-owner credential. The
 administrator UUID must belong to a different active administrator in
 the same single organization. The CLI's database credential is the
 operator authentication boundary. The UUID is an audit attribution, so
@@ -42,3 +42,10 @@ without relying on a live internet connection.
 No recovery request signs a user in, resets MFA, or changes organization
 membership. MFA remains required on the next sign-in where enabled. Every
 successful password replacement expires all existing sessions.
+
+For an authorized on-premises staging activation, add
+`deploy/onprem/compose.password-recovery.yaml` to your Compose file list.
+Set the relay URL and host path to a protected key file. The overlay mounts
+the bearer key as a Docker secret and defaults to local approval. Ensure
+the chosen local relay is reachable on the isolated deployment network.
+The standard Compose and air-gap files leave password recovery disabled.

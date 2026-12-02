@@ -46,6 +46,8 @@ try {
   await client.query("GRANT CONNECT ON DATABASE " + client.escapeIdentifier(database) + " TO cloudforge_app");
   await client.query("GRANT USAGE ON SCHEMA public TO cloudforge_app");
   await client.query("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO cloudforge_app");
+  await client.query("REVOKE INSERT,UPDATE,DELETE ON auth_recovery_recipients FROM cloudforge_app");
+  await client.query("GRANT UPDATE (local_approval_expires_at) ON auth_recovery_recipients TO cloudforge_app");
   await client.query("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO cloudforge_app");
   await client.query(
     "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO cloudforge_app",

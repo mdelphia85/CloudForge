@@ -128,3 +128,24 @@ it("requires explicit local administrator approval and consumes it on delivery",
   await flush();
   expect(notices.at(-1)).toEqual({ kind: "password-recovered", recipient: target.email });
 });
+
+it("keeps a generic response when rate limited, suspended, or without membership", async () => {
+  vi.stubEnv("CLOUDFORGE_RECOVERY_LOCAL_APPROVAL_REQUIRED", "false");
+  const admin = (await testPool().query("SELECT id,email FROM users WHERE role='admin'")).rows[0];
+  const count = notices.length;
+  await allowNextRequest();
+  await testPool().query("UPDATE auth_recovery_budget SET requests=60,window_started_at=now()");
+  await recover(admin.email);
+  expect(notices).toHaveLength(count);
+  await testPool().query("UPDATE auth_recovery_budget SET window_started_at=now()-interval '2 minutes'");
+  await testPool().query("UPDATE users SET is_active=false WHERE id=$1", [admin.id]);
+  await recover(admin.email);
+  expect(notices).toHaveLength(count);
+  await testPool().query("UPDATE users SET is_active=true WHERE id=$1", [admin.id]);
+  await testPool().query("DELETE FROM organization_memberships WHERE user_id=$1", [admin.id]);
+  await recover(admin.email);
+  expect(notices).toHaveLength(count);
+  expect((await post(finishRecovery.POST, {
+    token: "Z".repeat(43), password: "Invalid-Credential-2026!",
+  })).body.code).toBe("INVALID_RECOVERY");
+});
