@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`6ada1a16566a211e9c92ff45f991b0a5cab8ee32`. The reviewed source traceability
+`19339decce1f8dcde675adca999401b8ac94c041`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -23,7 +23,7 @@ principal and tenant-scoped transaction.
 
 | File | Change |
 | --- | --- |
-| `migrations/025_enterprise_authorization_audit.sql` | Add tenant-scoped roles, membership bindings, policy rules, scope references, policy revision and audit correlation fields. Enforce composite tenant FKs, deny-by-default RLS, append-only audit privileges and indexed policy lookups. |
+| `migrations/026_enterprise_authorization_audit.sql` | Add tenant-scoped roles, membership bindings, policy rules, scope references, policy revision and audit correlation fields. Enforce composite tenant FKs, deny-by-default RLS, append-only audit privileges and indexed policy lookups. |
 | `src/server/authorization.ts` | Resolve active membership and approved grants, match action/resource/record scope, apply explicit deny, expose field read/write projections and emit decision identifiers. |
 | `src/server/audit.ts` | Provide typed, allowlisted audit payloads, correlation IDs, safe outcomes and an atomic mutation/event API. |
 | `src/server/auth.ts`, `src/server/tenant-context.ts`, `src/server/db.ts` | Reuse current session and transaction handling. Bind policy context to authenticated membership and tenant. Avoid request-supplied scope authority. |
@@ -130,7 +130,7 @@ and offline deployment smoke tests passing.
 
 | Increment | Deliverable | Acceptance before continuing |
 | --- | --- | --- |
-| 1. Additive policy schema | Migration 025 adds `enterprise_roles`, `enterprise_role_bindings`, `enterprise_policy_rules` and `enterprise_policy_revisions`. Bindings reference the existing tenant membership and a role from the same tenant. Use composite foreign keys and FORCE RLS. | Restricted-role tests prove cross-tenant binding and policy writes are rejected. Existing membership writes and the legacy app pass against the new schema. |
+| 1. Additive policy schema | Migration 026 adds `enterprise_roles`, `enterprise_role_bindings`, `enterprise_policy_rules` and `enterprise_policy_revisions`. Bindings reference the existing tenant membership and a role from the same tenant. Use composite foreign keys and FORCE RLS. | Restricted-role tests prove cross-tenant binding and policy writes are rejected. Existing membership writes and the legacy app pass against the new schema. |
 | 2. Authorization evaluator | Add `src/server/authorization.ts`. Resolve published revision and membership on the current tenant transaction. Reuse database and session helpers. Implement action, resource, record, department, location and field checks. | Two-tenant fixtures verify defaults, deny precedence, invalid scope and revocation while a session is open. |
 | 3. Audit writer and field boundaries | Add `src/server/audit.ts` with a typed event envelope. Protect append-only events using grants and existing constraints. Integrate explicit read projections and atomic write rejection with one bounded pilot resource. | Seed restricted sentinel values and confirm they are absent from unauthorized API, export, jobs, notifications, cache and audit output. Restore the database and repeat permit and deny checks. |
 | 4. Administrative API and UI | Add policy read/write routes and member UI on the existing organization administration surface. Add audit list endpoint with pagination. Keep enterprise routes disabled until schema and role checks pass. | Verify a delegated admin can manage approved scopes, cannot self-escalate, and cannot overwrite a concurrent revision. Run authenticated browser and offline installation checks. |
@@ -251,7 +251,7 @@ open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 27 foundation nodes and eight later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
-025 remains provisional since the inspected candidate ends at 024.
+026 remains provisional. Migration 025 is reserved by password recovery on the commercial candidate.
 
 The evaluator defines the authorization contract before data consumers are
 enabled. Reports, exports, indexed search, and AI retrieval are consumers
@@ -289,7 +289,7 @@ files continue to use their current authentication and tenant boundaries.
 
 | Increment | Affected files and new paths | Automated acceptance and rollback boundary |
 | --- | --- | --- |
-| 1 | Add `migrations/025_enterprise_policy_foundation.sql` after confirming migration 024 remains the current head. Extend the database migration fixture in `tests/integration/candidate-upgrade-rollback.test.ts`. Add `tests/integration/enterprise-policy-schema.test.ts`. | Verify existing memberships and licenses survive migration. Use the restricted role for same- and cross-tenant constraints. An older binary may continue running before enterprise writes are enabled. Restore the pre-migration snapshot only after freezing writes and reconciling subsequent activity. |
+| 1 | Add `migrations/026_enterprise_authorization_audit.sql` after confirming migration 025 remains the current head. Extend the database migration fixture in `tests/integration/candidate-upgrade-rollback.test.ts`. Add `tests/integration/enterprise-policy-schema.test.ts`. | Verify existing memberships and licenses survive migration. Use the restricted role for same- and cross-tenant constraints. An older binary may continue running before enterprise writes are enabled. Restore the pre-migration snapshot only after freezing writes and reconciling subsequent activity. |
 | 2 | Add `src/server/authorization.ts` and `tests/integration/enterprise-authorization.test.ts`. Reuse `src/server/auth.ts`, `src/server/tenant-context.ts`, and `src/server/db.ts`. | Resolve the current membership and published revision in one tenant transaction. Lock the revision row in shared mode for a protected write. Publication takes an exclusive update lock on that same row. Cover both commit orders in integration tests. Disable the new route surface to roll back before altering existing roles or legacy endpoints. |
 | 3 | Add `src/server/enterprise-audit.ts`, `src/server/enterprise-field-policy.ts`, and `tests/integration/enterprise-field-audit.test.ts`. Use `tests/integration/audit-constraints.test.ts` and the encrypted restore fixture as baselines. | Test omitted fields, atomic rejection of denied writes, redacted append-only events, restricted-role UPDATE and DELETE denial, and restored audit privileges. Preserve enterprise audit records even if the pilot write surface is disabled. |
 | 4 | Add `src/app/api/organizations/enterprise-policy/route.ts`, `src/app/api/organizations/enterprise-policy/audit/route.ts`, and `src/components/enterprise-policy-admin.tsx`. Integrate with `src/app/organization/members/page.tsx` behind the pilot gate. Reuse `tests/browser/role-modules.mjs` and `tests/onprem/fresh-airgap-install.mjs`. | Test current and stale revision submissions, forbidden delegation, offline publication, restart persistence, and safe display of denied decisions. Disable the administration entry point and freeze publication during rollback. Keep the published revision and audit history for reconciliation. |
@@ -317,4 +317,22 @@ but has not been imported and reconciled against the register. Keep the
 foundation package incomplete until every original clause has a disposition
 and the four increments cover the resulting prerequisite and consumer edges.
 
-Current recommended base `6ada1a16566a211e9c92ff45f991b0a5cab8ee32` passed all five jobs in [candidate CI 46664734591](https://github.com/mdelphia85/CloudForge/actions/runs/46664734591). Owner approval remains pending.
+Current recommended base `19339decce1f8dcde675adca999401b8ac94c041` passed all five jobs in [candidate CI 46793728588](https://github.com/mdelphia85/CloudForge/actions/runs/46793728588). Owner approval remains pending.
+
+### Password recovery integration boundary
+
+The commercial candidate's migration 025 adds verified recovery addresses,
+hashed expiring credentials, and a bounded request budget. The password
+replacement transaction advances the account session epoch and deletes
+existing sessions while preserving MFA. A future enterprise evaluator
+must validate both current membership and the session epoch before
+accepting a cached decision. Password replacement itself grants no policy
+role or membership.
+
+The disconnected fixture uses an audited database-owner approval and a
+private relay. Keep recovery enrollment and relay secrets outside tenant
+administration. An approval, password replacement, or membership change
+must never produce enterprise policy grants. Add regression coverage for
+concurrent policy evaluation and password replacement, revoked membership
+after recovery, and preservation of audit append-only constraints after
+backup restoration.
