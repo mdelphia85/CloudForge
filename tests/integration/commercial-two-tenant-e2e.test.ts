@@ -631,3 +631,11 @@ it("keeps purchase receipts and production event keys independent across organiz
   expect(events[0].body.id).not.toEqual(events[1].body.id);
   for (const row of jobs) expect((await event(row)).status).toBe(200);
 });
+
+// Registered only in the dedicated endurance workflow or an explicit isolated pilot.
+if (process.env.CLOUDFORGE_ENDURANCE_SECONDS) {
+  it("runs the dedicated production HTTP endurance workload", async () => {
+    const { runEndurance } = await import("./endurance-load");
+    await runEndurance(root, [aOrg, bOrg], a.admin.email, Number(process.env.CLOUDFORGE_ENDURANCE_SECONDS));
+  }, 7_500_000);
+}
