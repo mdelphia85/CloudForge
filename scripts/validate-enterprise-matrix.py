@@ -24,7 +24,7 @@ FIELDS = (
 )
 ID = re.compile(r"CF-\d+(?:\.\d+)?-\d+")
 BASE_DEPENDENCY = re.compile(r"Stage [1-7] prerequisites in gap analysis")
-PATH = re.compile(r"(?:src|tests|scripts|migrations|deploy|docs|\.github)/[\w./-]+")
+PATH = re.compile(r"(?<![\w./-])(?:src|tests|scripts|migrations|deploy|docs|\.github|gateway)/[\w./-]+")
 TEST_FILE = re.compile(r"[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?")
 
 
@@ -132,7 +132,11 @@ def validate(matrix, register, dependency_file):
     partial = 0
     ids = Counter(row.get("ID") for row in rows)
     counts = Counter(row.get("Classification") for row in rows)
-    tests = {path.name for path in (ROOT / "tests").rglob("*") if path.is_file()}
+    tests = {
+        path.name
+        for directory in (ROOT / "tests", ROOT / "gateway/test")
+        for path in directory.rglob("*") if path.is_file()
+    }
     duplicates = sorted(str(i) for i, count in ids.items() if count > 1)
     for label, values in (
         ("Duplicate IDs", duplicates),

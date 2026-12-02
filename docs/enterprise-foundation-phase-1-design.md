@@ -264,14 +264,14 @@ Keep both draft release PRs separate from enterprise application work.
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
 payroll or employment reviews are outside this estimate. The first policy
-graph has 39 detailed first-slice rows and 40 later contracts. The full
+graph has 44 detailed first-slice rows and 51 later contracts. The full
 first-slice dependency review remains
 open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 
 ### Dependency closure of the declared scope
 
 [The dependency graph](enterprise-foundation-dependencies.csv) enumerates
-39 foundation nodes and 40 later consumer acceptance contracts. Direct
+44 foundation nodes and 51 later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
 026 remains provisional. Migration 025 is reserved by password recovery on the commercial candidate.
@@ -283,6 +283,13 @@ is a reference for worker acceptance. Future workers must reauthorize
 at execution and delivery after membership, field grant, or policy
 revision changes. Document export, retention, and provider features can
 be implemented later under separate approval.
+
+Increment 3 defines expected safe error codes and required audit outcomes
+for denied fields, stale revisions, and rollback. Increment 4 publishes
+the local policy API contract and validates accessibility, regression and
+recovery across the supported deployment profiles. Generic API versioning,
+webhooks, business connectors and event delivery remain consumers. Their
+current industrial analogues do not share authority with the policy API.
 
 The graph has no unresolved internal references or cycles. Completion
 of its declared scope does not establish coverage of all 585 source
@@ -336,7 +343,7 @@ revocation commits, subsequent mutations must be denied.
 
 The [tracked owner specification](enterprise-expansion-owner-specification.md)
 and source extract reconcile all 585 requirement statements. The declared
-79-node graph covers the first-slice requirements reviewed so far and
+95-node graph covers the first-slice requirements reviewed so far and
 selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
