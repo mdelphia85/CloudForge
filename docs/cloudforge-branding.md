@@ -135,3 +135,13 @@ footer, focus and screenshot checks alongside the corrected inventory-bin,
 purchase receipt retry, maintenance and module entitlement behavior.
 The branding CI run for this merge verifies the combined application on
 its own exact commit. Verify screenshot/index SHA agreement before review.
+
+The `2e5c305` screenshot ZIP showed Phase 3 and equipment document widths
+of 822 px and 818 px at a 320 px viewport. The previous browser assertion
+had measured the logo and controls, so that CI reported success while the
+documents overflowed. The follow-up applies the commercial panel sizing
+fix and verifies the document width before saving each compact-logo
+screenshot. Wide data tables can still scroll inside their own panels.
+The browser suite also blocks the full artwork at each of the seven
+viewport widths and checks that the exact tagline and credit remain
+visible with no document overflow.

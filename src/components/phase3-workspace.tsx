@@ -36,7 +36,7 @@ function value(row: Row, key: string): string {
 }
 
 function Panel({ children, title }: { children: ReactNode; title: string }) {
-  return <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
     <h2 className="mb-4 text-base font-bold text-slate-800">{title}</h2>{children}
   </section>;
 }

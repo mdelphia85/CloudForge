@@ -52,6 +52,19 @@ async function signIn(page, email, accountPassword) {
   return navigation;
 }
 
+async function verifyWorkspaceWidth(page, surface) {
+  const viewport = page.viewportSize();
+  try {
+    for (const width of [320, 375, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.equal(scrollWidth, width, `${surface} must fit the ${width}px viewport`);
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
 const browser = await chromium.launch();
 let viewerId;
 const screenshots = process.env.CLOUDFORGE_BRANDING_SCREENSHOTS;
@@ -95,9 +108,11 @@ async function captureCompactBrand(page, surface, heading, control, mask = []) {
       await verifyFooter(page);
       const bounds = await control.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, surface);
+      const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.equal(scrollWidth, width, `${surface} must fit the ${width}px viewport`);
       await captureBrandScreenshot(page, `${surface}-${width}.png`, surface, "compact wordmark",
-        "Approved compact artwork, footer and primary control fit the viewport",
-        "Artwork decoded and fit, footer matched, and primary control fit", mask);
+        "Approved compact artwork, footer, primary control and document fit the viewport",
+        "Artwork decoded and fit, footer matched, control fit, and document did not overflow", mask);
     }
     console.log(surface + " branding verified at all seven widths.");
   } finally {
@@ -158,12 +173,17 @@ try {
       assert.equal(new URL(await page.locator('link[rel="icon"]').first().getAttribute("href"), origin).pathname,
         "/favicon.ico");
       await page.route("**/branding/cloudforge.webp", route => route.abort());
-      const failedLogo = page.waitForEvent("requestfailed", request => request.url().endsWith("/branding/cloudforge.webp"));
-      await page.reload();
-      await failedLogo;
-      await verifyFooter(page);
-      await captureBrandScreenshot(page, "login-image-unavailable.png", "sign-in image unavailable", "none",
-        "Text tagline and credit remain visible if artwork fails", "Image request failed and footer text matched");
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 1000 });
+        const failedLogo = page.waitForEvent("requestfailed", request => request.url().endsWith("/branding/cloudforge.webp"));
+        await page.reload();
+        await failedLogo;
+        await verifyFooter(page);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await captureBrandScreenshot(page, `login-image-unavailable-${width}.png`, "sign-in image unavailable", "none",
+          "Text tagline and credit remain visible without horizontal overflow if artwork fails",
+          "Image request failed, footer text remained visible, and document fit the viewport");
+      }
       for (const path of ["/favicon.ico", "/branding/cloudforge-icon.png", "/branding/cloudforge-social.jpg"]) {
         const response = await page.request.get(origin + path);
         assert.equal(response.status(), 200, path);
@@ -422,6 +442,10 @@ try {
         await auditBrandControls(page, page.locator("main > header"));
       }
       if (role === "operator") await verifyPurchaseReceiptRetry(page, origin);
+      if (role === "viewer") {
+        await page.getByRole("heading", { name: "Material availability and shortages", exact: true }).waitFor();
+        await verifyWorkspaceWidth(page, "Phase 3 operations");
+      }
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       if (screenshots && role === "viewer") {
@@ -442,6 +466,8 @@ try {
       if (role === "viewer") {
         const assigned = page.getByRole("combobox", { name: /^Open a work order/ });
         assert.equal(await assigned.locator("option").filter({ hasText: "Browser corrective work" }).count(), 0);
+        await assigned.locator("option").filter({ hasText: "Browser assigned maintenance" }).waitFor({ state: "attached" });
+        await verifyWorkspaceWidth(page, "Equipment operations");
         await assigned.selectOption({ label: "BROWSER-ASSET · Browser assigned maintenance · scheduled" });
         await page.getByRole("heading", { name: "Work order · Browser assigned maintenance", exact: true }).waitFor();
         await page.getByRole("button", { name: "Start", exact: true }).click();

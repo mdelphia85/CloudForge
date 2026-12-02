@@ -55,7 +55,7 @@ function seconds(value: number | null): string {
 }
 
 function Panel({ children, title, className = "" }: { children: ReactNode; title: string; className?: string }) {
-  return <section className={`rounded-xl border border-slate-200 bg-white p-5 shadow-sm ${className}`}>
+  return <section className={`min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm ${className}`}>
     <h2 className="mb-4 text-base font-bold text-slate-800">{title}</h2>{children}
   </section>;
 }
@@ -393,7 +393,7 @@ export default function EquipmentWorkspace() {
       {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
-        <Panel title="Equipment register" className="min-w-0">
+        <Panel title="Equipment register">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <label className="min-w-[220px] flex-1 text-xs font-semibold">
               Selected equipment
