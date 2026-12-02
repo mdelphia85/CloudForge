@@ -483,6 +483,9 @@ jobs:
           docker image rm cloudforge-postgres:ci-retain
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
 
+      - name: Verify encrypted backup retention selection
+        run: PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/backup-retention.test.py
+
       - name: Verify offline signature archive recovery
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/signature-archive.test.py

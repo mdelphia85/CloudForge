@@ -163,3 +163,9 @@ upstream digest identified in the scan and uses that same installer.
 CI uses the derived image for scanning, bundled-signature operation,
 offline packaging, and recovery. The image gate continues to fail on
 high or critical findings.
+
+CI [46791250569](https://github.com/mdelphia85/CloudForge/actions/runs/46791250569)
+reported a later OpenSSL advisory against 3.5.9-r2 and a BusyBox advisory
+against 1.37.0-r31. The shared Alpine installer pins signed OpenSSL
+3.5.10-r0 for CVE-2026-107494 and BusyBox 1.37.0-r32 for CVE-2026-140044.
+The image gate continues to fail on high and critical findings.

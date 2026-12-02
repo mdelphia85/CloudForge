@@ -42,6 +42,13 @@ if (process.env.BOOTSTRAP_ADMIN_TOKEN_FILE) {
   env.BOOTSTRAP_ADMIN_TOKEN = readSecret(process.env.BOOTSTRAP_ADMIN_TOKEN_FILE, "Bootstrap token");
 }
 
+if (process.env.CLOUDFORGE_PASSWORD_RECOVERY_ENABLED === "true" &&
+    process.env.CLOUDFORGE_RECOVERY_DELIVERY_KEY_FILE) {
+  env.CLOUDFORGE_RECOVERY_DELIVERY_KEY = readSecret(
+    process.env.CLOUDFORGE_RECOVERY_DELIVERY_KEY_FILE, "Password recovery delivery key",
+  );
+}
+
 // Database and licensing credentials are never printed or persisted by this entrypoint.
 async function run(args) {
   const child = spawn(process.execPath, args, { env, stdio: "inherit" });

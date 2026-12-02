@@ -12,13 +12,20 @@ export default function RecoverPassword() {
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    function readFragment() {
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       if (window.location.hash) window.history.replaceState(null, "", "/recover");
       setToken(fragment.get("token"));
+      setFinished(false);
+      setError("");
       setReady(true);
-    }, 0);
-    return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(readFragment, 0);
+    window.addEventListener("hashchange", readFragment);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", readFragment);
+    };
   }, []);
 
   const replacing = token !== null;

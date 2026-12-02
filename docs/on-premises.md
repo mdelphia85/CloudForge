@@ -325,3 +325,20 @@ Check `clamdscan --version`, readiness, and clean/EICAR fixture behavior.
 If a generation later fails scanner startup, re-import the last approved
 archive and recreate the container. Signature age restrictions still apply.
 No generation is pruned automatically.
+
+### Encrypted backup retention
+
+Configure the site scheduler to run the encrypted backup at its approved
+cadence. Run retention separately as the backup-directory operator. Use
+a protected directory writable only by the backup operator and its
+scheduler. Start with a dry run using the approved age and minimum count:
+
+    python3 deploy/onprem/prune-encrypted-backups.py /backups/cloudforge --max-age-days 30 --keep-at-least 7
+
+The values above are examples. Review the listed pairs before adding
+`--apply` to an approved cleanup job. The command considers only named,
+regular CloudForge backup pairs with matching ciphertext checksums. It
+keeps the newest minimum count, skips corrupt and incomplete pairs, and
+does not follow symbolic links. Retain independent off-host recovery
+points and perform periodic authenticated restores. The retention checksum
+does not verify possession of the recovery identity or restore viability.
