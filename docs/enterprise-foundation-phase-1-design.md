@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`353fc092b22b2eed00aa68e5c36c157ca8ecc070`. The reviewed source traceability
+`acad8eee927da02fd8bb1c62496561fa9b5916a3`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -272,14 +272,14 @@ Keep both draft release PRs separate from enterprise application work.
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
 payroll or employment reviews are outside this estimate. The first policy
-graph has 44 detailed first-slice rows and 51 later contracts. The full
+graph has 44 detailed first-slice rows and 55 later contracts. The full
 first-slice dependency review remains
 open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 
 ### Dependency closure of the declared scope
 
 [The dependency graph](enterprise-foundation-dependencies.csv) enumerates
-44 foundation nodes and 51 later consumer acceptance contracts. Direct
+44 foundation nodes and 55 later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
 026 remains provisional. Migration 025 is reserved by password recovery on the commercial candidate.
@@ -351,13 +351,13 @@ revocation commits, subsequent mutations must be denied.
 
 The [tracked owner specification](enterprise-expansion-owner-specification.md)
 and source extract reconcile all 585 requirement statements. The declared
-95-node graph covers the first-slice requirements reviewed so far and
+99-node graph covers the first-slice requirements reviewed so far and
 selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
 
-Current recommended base `353fc092b22b2eed00aa68e5c36c157ca8ecc070`
-passed all five jobs in [candidate CI 46871389765](https://github.com/mdelphia85/CloudForge/actions/runs/46871389765).
+Current recommended base `acad8eee927da02fd8bb1c62496561fa9b5916a3`
+passed all five jobs in [candidate CI 46874055352](https://github.com/mdelphia85/CloudForge/actions/runs/46874055352).
 The separate endurance run verified the earlier `ebcfe5f` runtime.
 Owner approval remains pending.
 
