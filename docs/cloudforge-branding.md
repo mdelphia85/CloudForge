@@ -90,3 +90,38 @@ the seven-width compact logo, footer and control-fit checks and the
 same scoped axe policy as the other account surfaces. The screenshot
 masks the password field. Manual assistive-technology review remains
 separate.
+
+## Visual qualification and screenshot index
+
+The approved master has SHA-256
+`dc7f5563643a3ceb8b50ad85849b65e1c1f1d2effb851a264bb3eb0f3338df4a`.
+Visual inspection of [CI artifact 15563150903](https://github.com/mdelphia85/CloudForge/actions/runs/46793290351/artifacts/15563150903)
+at `e1f483e9d7d3365e70da951839b4d42c8822f21b` matched the master to the
+uncropped 390 px and 1440 px public entry screenshots. The mobile
+dashboard showed the compact wordmark above the main navigation. The
+same screenshot exposed account actions overflowing the mobile header.
+The header wraps those actions within the available width, and the
+browser suite checks action fit and horizontal overflow at each width.
+
+The signed-out operations and manufacturing screens, authenticated
+manufacturing header, and 404 page use the existing approved compact
+wordmark. The browser suite checks the signed-out equipment surface as
+well. The `cloudforge-branding` CI artifact includes
+`screenshot-index.csv` with filename, screen, viewport, exact tested SHA,
+artwork variant, expected appearance, and observed result. The public
+entry checks also verify the social image and favicon references.
+
+The local Chromium fixture passed 49 checks across seven widths on the
+public landing page, three sign-in-required views, the 404 page, the
+authenticated dashboard, and the Phase 3 navigation. Scoped axe checks
+passed at 390 and 1440 px for each surface. The hosted artifact remains
+the source for exact-commit production-build evidence.
+
+The read-only public HTTPS comparison found the production title
+`Cloud Forge | Inventory`, no image in the initial HTML, and HTTP 404
+from `/branding/cloudforge.webp`. The fetched production page and the
+draft branch show different release states. Production observations
+were checked from HTTPS responses because local Chromium could not
+validate the execution environment's TLS chain. Draft screenshot
+verification used the disposable application environment. Production
+publication and owner visual acceptance remain separate release steps.

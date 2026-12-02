@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -56,6 +56,14 @@ let viewerId;
 const screenshots = process.env.CLOUDFORGE_BRANDING_SCREENSHOTS;
 const widths = [320, 375, 390, 768, 1024, 1440, 1920];
 
+async function captureBrandScreenshot(page, file, surface, variant, expected, observed, mask = []) {
+  await page.screenshot({ path: join(screenshots, file), fullPage: true, mask });
+  const { width, height } = page.viewportSize();
+  const fields = [file, surface, `${width}x${height}`, process.env.CANDIDATE_SHA, variant, expected, observed];
+  const row = fields.map(field => `"${String(field).replaceAll('"', '""')}"`).join(",");
+  await appendFile(join(screenshots, "screenshot-index.csv"), row + "\n");
+}
+
 async function verifyFooter(page) {
   const footer = page.getByRole("contentinfo");
   await footer.getByText("Built to Connect. Engineered to Perform.", { exact: true }).waitFor();
@@ -86,7 +94,9 @@ async function captureCompactBrand(page, surface, heading, control, mask = []) {
       await verifyFooter(page);
       const bounds = await control.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, surface);
-      await page.screenshot({ path: join(screenshots, `${surface}-${width}.png`), fullPage: true, mask });
+      await captureBrandScreenshot(page, `${surface}-${width}.png`, surface, "compact wordmark",
+        "Approved compact artwork, footer and primary control fit the viewport",
+        "Artwork decoded and fit, footer matched, and primary control fit", mask);
     }
     console.log(surface + " branding verified at all seven widths.");
   } finally {
@@ -123,7 +133,10 @@ async function completeAuthenticatorSetup(page, surface, heading) {
 
 try {
   if (screenshots) {
+    assert.match(process.env.CANDIDATE_SHA ?? "", /^[a-f0-9]{40}$/);
     await mkdir(screenshots, { recursive: true });
+    await writeFile(join(screenshots, "screenshot-index.csv"),
+      "file,screen,viewport,tested_sha,logo_variant,expected_appearance,observed_result\n");
     const page = await browser.newPage();
     try {
       for (const width of widths) {
@@ -133,16 +146,23 @@ try {
         await verifyBrand(page, width, "cloudforge");
         await verifyFooter(page);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-        await page.screenshot({ path: join(screenshots, `login-${width}.png`), fullPage: true });
+        await captureBrandScreenshot(page, `login-${width}.png`, "public landing and sign-in", "full artwork",
+          "Full approved artwork and footer without horizontal overflow",
+          "Full artwork decoded and fit, footer matched, and page had no horizontal overflow");
       }
       assert.equal(await page.title(), "CloudForge | Built to Connect. Engineered to Perform.");
       assert.equal(await page.locator('meta[property="og:title"]').getAttribute("content"), await page.title());
+      assert.equal(new URL(await page.locator('meta[property="og:image"]').getAttribute("content"), origin).pathname,
+        "/branding/cloudforge-social.jpg");
+      assert.equal(new URL(await page.locator('link[rel="icon"]').first().getAttribute("href"), origin).pathname,
+        "/favicon.ico");
       await page.route("**/branding/cloudforge.webp", route => route.abort());
       const failedLogo = page.waitForEvent("requestfailed", request => request.url().endsWith("/branding/cloudforge.webp"));
       await page.reload();
       await failedLogo;
       await verifyFooter(page);
-      await page.screenshot({ path: join(screenshots, "login-image-unavailable.png"), fullPage: true });
+      await captureBrandScreenshot(page, "login-image-unavailable.png", "sign-in image unavailable", "none",
+        "Text tagline and credit remain visible if artwork fails", "Image request failed and footer text matched");
       for (const path of ["/favicon.ico", "/branding/cloudforge-icon.png", "/branding/cloudforge-social.jpg"]) {
         const response = await page.request.get(origin + path);
         assert.equal(response.status(), 200, path);
@@ -164,6 +184,17 @@ try {
       await page.getByRole("alert").filter({ hasText: "Sign in to continue." }).waitFor();
       await captureCompactBrand(page, "platform-sign-in-required", "Platform license administration",
         page.getByRole("link", { name: "Back to CloudForge", exact: true }));
+      for (const [path, surface, heading] of [
+        ["/operations", "operations-sign-in-required", "CloudForge Operations"],
+        ["/operations/phase3", "phase3-sign-in-required", "CloudForge Phase 3"],
+        ["/operations/equipment", "equipment-sign-in-required", "Sign in required"],
+      ]) {
+        await page.goto(origin + path);
+        await captureCompactBrand(page, surface, heading, page.getByRole("link", { name: "Go to sign in" }));
+      }
+      const missingPage = await page.goto(origin + "/cloudforge-missing-page-fixture");
+      assert.equal(missingPage.status(), 404);
+      await captureCompactBrand(page, "not-found", "Page not found", page.getByRole("link", { name: "Return to CloudForge" }));
     } finally {
       await page.close();
     }
@@ -212,9 +243,16 @@ try {
           await nav.getByRole("link", { name: "Operations", exact: true }).waitFor();
           await verifyBrand(page, width, "cloudforge-wordmark");
           await verifyFooter(page);
-          await page.screenshot({ path: join(screenshots, `dashboard-${width}.png`), fullPage: true });
+          await page.getByLabel("Active Organization", { exact: true }).waitFor();
+          const accountControls = await page.getByRole("button", { name: "Manage accounts", exact: true }).boundingBox();
+          assert.ok(accountControls && accountControls.x >= 0 && accountControls.x + accountControls.width <= width + 1);
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+          await captureBrandScreenshot(page, `dashboard-${width}.png`, "authenticated dashboard", "compact wordmark",
+            "Approved compact artwork, footer, operations navigation, and account controls within viewport",
+            "Artwork decoded and fit, footer matched, account controls fit, and page had no horizontal overflow");
         }
         await page.setViewportSize({ width: 1280, height: 900 });
+        await auditBrandControls(page, page.locator(".sidebar"));
         console.log("Dashboard logo and operations navigation verified at all seven widths.");
       }
       const add = page.getByRole("button", { name: "Add item", exact: true });
@@ -352,6 +390,11 @@ try {
       }
       await page.goto(origin + "/operations/phase3");
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();
+      if (screenshots && role === "viewer") {
+        await captureCompactBrand(page, "phase3-navigation", "Phase 3 Operations",
+          page.getByRole("link", { name: "Phase 1/2 workspace", exact: true }));
+        await auditBrandControls(page, page.locator("main > header"));
+      }
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       if (screenshots && role === "viewer") {

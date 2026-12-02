@@ -237,7 +237,7 @@ export default function OperationsWorkspace(){
 
   if(loading)return <main className="min-h-screen grid place-items-center bg-slate-100 text-slate-600">Connecting to CloudForge operations…</main>;
   if(!user)return <main className="min-h-screen grid place-items-center bg-slate-100 p-5">
-    <Panel className="max-w-md p-8 text-center"><ShieldCheck size={36} className="mx-auto text-teal-700 mb-4"/>
+    <Panel className="max-w-md p-8 text-center"><div className="mb-4 flex justify-center"><CloudForgeBrand /></div>
       <h1 className="text-2xl font-bold">CloudForge Operations</h1>
       <p className="text-slate-500 mt-3 mb-6">Sign in to access your organization&apos;s protected engineering and production records.</p>
       <Link href="/" className="text-teal-700 font-semibold underline">Go to sign in</Link>
