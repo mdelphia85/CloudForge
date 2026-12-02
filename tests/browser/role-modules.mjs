@@ -51,6 +51,19 @@ async function signIn(page, email, accountPassword) {
   return navigation;
 }
 
+async function verifyWorkspaceWidth(page, surface) {
+  const viewport = page.viewportSize();
+  try {
+    for (const width of [320, 375, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.equal(scrollWidth, width, `${surface} must fit the ${width}px viewport`);
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
 const browser = await chromium.launch();
 let viewerId;
 try {
@@ -230,6 +243,10 @@ try {
       await page.goto(origin + "/operations/phase3");
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();
       if (role === "operator") await verifyPurchaseReceiptRetry(page, origin);
+      if (role === "viewer") {
+        await page.getByRole("heading", { name: "Material availability and shortages", exact: true }).waitFor();
+        await verifyWorkspaceWidth(page, "Phase 3 operations");
+      }
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       const createWork = page.getByRole("button", { name: "Create work order", exact: true });
@@ -245,6 +262,8 @@ try {
       if (role === "viewer") {
         const assigned = page.getByRole("combobox", { name: /^Open a work order/ });
         assert.equal(await assigned.locator("option").filter({ hasText: "Browser corrective work" }).count(), 0);
+        await assigned.locator("option").filter({ hasText: "Browser assigned maintenance" }).waitFor({ state: "attached" });
+        await verifyWorkspaceWidth(page, "Equipment operations");
         await assigned.selectOption({ label: "BROWSER-ASSET · Browser assigned maintenance · scheduled" });
         await page.getByRole("heading", { name: "Work order · Browser assigned maintenance", exact: true }).waitFor();
         await page.getByRole("button", { name: "Start", exact: true }).click();

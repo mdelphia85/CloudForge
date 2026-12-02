@@ -196,3 +196,19 @@ API returned 403. The project remained persisted. The two-tenant PostgreSQL
 suite passed 15 tests, including independent entitlement headers and no
 header disclosure to unsigned callers. This advances workspace and entitlement
 coverage. Full project and reporting lifecycle qualification remain open.
+
+### Responsive operations and equipment layouts
+
+Full-page Chromium screenshots from the branding integration exposed
+horizontal overflow that the earlier logo and control checks missed. At a
+320 px viewport the Phase 3 and equipment captures were 822 px and 818 px
+wide. Their grid panels were expanding to fit their tables. The panel fix
+allows each column to shrink and keeps wide tables scrollable inside the
+panel.
+
+The standalone candidate build and disposable PostgreSQL 18.7 fixture
+verified this viewer workflow with persisted supplier, purchase order,
+equipment and assigned work-order data. Both page scroll widths equaled
+the viewport at 320, 375, 390, 768, 1024, 1440 and 1920 px. The Phase 3
+table retained its horizontal scroll at 320 px. The hosted browser suite
+now measures the whole document after the relevant fixture data loads.
