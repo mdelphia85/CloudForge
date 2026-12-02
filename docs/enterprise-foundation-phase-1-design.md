@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f`. The reviewed source traceability
+`353fc092b22b2eed00aa68e5c36c157ca8ecc070`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -227,6 +227,14 @@ additional restriction for that dimension and are only writable by a
 delegator authorized for the complete affected scope. The first migration
 does not grant protected data access to existing roles.
 
+Reserve department and location as scope dimensions. The first slice tests
+their evaluator against synthetic, tenant-scoped records. Production
+bindings for either dimension require a registered resource with trusted
+persisted ownership. Reject writes to unsupported scope dimensions and
+deny reads when the resource cannot supply a required scope value. The
+corporate records in CF-3.1-03 and CF-3.1-04 can then adopt the contract
+without making the entire corporate module a policy schema prerequisite.
+
 Propose a one-time, audited, enterprise policy administrator binding for
 an owner-approved active tenant administrator. Use the existing owner
 authorization and recovery boundary. Require a narrow delegation scope,
@@ -348,7 +356,10 @@ selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
 
-Current recommended base `ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f` passed all five jobs in [candidate CI 46798652281](https://github.com/mdelphia85/CloudForge/actions/runs/46798652281). Owner approval remains pending.
+Current recommended base `353fc092b22b2eed00aa68e5c36c157ca8ecc070`
+passed all five jobs in [candidate CI 46871389765](https://github.com/mdelphia85/CloudForge/actions/runs/46871389765).
+The separate endurance run verified the earlier `ebcfe5f` runtime.
+Owner approval remains pending.
 
 ### Password recovery integration boundary
 
