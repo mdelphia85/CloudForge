@@ -247,6 +247,22 @@ try {
         await page.getByRole("heading", { name: "Material availability and shortages", exact: true }).waitFor();
         await verifyWorkspaceWidth(page, "Phase 3 operations");
       }
+      if (role === "operator") {
+        await page.goto(origin);
+        await page.getByRole("link", { name: "SOP Builder", exact: true }).click();
+        await page.getByRole("button", { name: "New procedure", exact: true }).click();
+        await page.getByRole("heading", { name: "New procedure", exact: true }).waitFor();
+        await verifyWorkspaceWidth(page, "SOP Builder draft");
+        await page.getByRole("link", { name: "PLC Live Monitoring", exact: true }).click();
+        await page.getByRole("heading", { name: "PLC Live Monitoring", exact: true }).waitFor();
+        await page.getByRole("heading", { name: "Machine monitoring" }).waitFor();
+        await verifyWorkspaceWidth(page, "PLC Live Monitoring");
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Remote Diagnostics", exact: true }).click();
+        await page.getByRole("heading", { name: "Remote Diagnostics", exact: true }).waitFor();
+        await page.getByRole("alert").filter({ hasText: "Use the configured secure CloudForge address" }).waitFor();
+        await verifyWorkspaceWidth(page, "Remote Diagnostics TLS-required state");
+      }
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
       const createWork = page.getByRole("button", { name: "Create work order", exact: true });

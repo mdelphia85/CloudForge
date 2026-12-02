@@ -59,12 +59,12 @@ function Panel({ children, title, className = "" }: { children: ReactNode; title
   </section>;
 }
 
-function Field({ label, name, type = "text", required = false, defaultValue, min, step }: {
-  label: string; name: string; type?: string; required?: boolean; defaultValue?: string; min?: string; step?: string;
+function Field({ label, name, type = "text", required = false, defaultValue, min, step, maxLength }: {
+  label: string; name: string; type?: string; required?: boolean; defaultValue?: string; min?: string; step?: string; maxLength?: number;
 }) {
   return <label className="block text-xs font-semibold text-slate-700">
     <span className="mb-1 block">{label}{required ? " *" : ""}</span>
-    <input name={name} type={type} required={required} defaultValue={defaultValue} min={min} step={step}
+    <input name={name} type={type} required={required} defaultValue={defaultValue} min={min} step={step} maxLength={maxLength}
       className="h-10 w-full rounded-md border border-slate-300 px-2 text-sm"/>
   </label>;
 }
@@ -92,7 +92,7 @@ function Select({ label, name, options, required = false, defaultValue = "" }: {
   </label>;
 }
 
-export default function EquipmentWorkspace() {
+export default function EquipmentWorkspace({ monitoring = false }: { monitoring?: boolean }) {
   const [user, setUser] = useState<User | null>(null);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [plans, setPlans] = useState<Row[]>([]);
@@ -188,13 +188,14 @@ export default function EquipmentWorkspace() {
     return () => { active = false; };
   }, [loadDashboard, role, showDashboard]);
 
-  const loadTelemetry = useCallback(async () => {
+  const loadTelemetry = useCallback(async (signal?: AbortSignal) => {
     if (!selectedAssetId) return;
     const [status, downtimeData, alarms] = await Promise.all([
-      api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`),
-      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`),
-      api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`),
+      api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`, { signal }),
+      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`, { signal }),
+      api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`, { signal }),
     ]);
+    if (signal?.aborted) return;
     setTelemetry(status);
     setAlarmData({ assetId: selectedAssetId, ...alarms });
     setDowntime(downtimeData.downtime);
@@ -205,36 +206,24 @@ export default function EquipmentWorkspace() {
   }, [selectedAssetId, sourceChoice]);
 
   useEffect(() => {
-    let active = true;
     if (!selectedAssetId) return;
-    void Promise.all([
-      api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`),
-      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`),
-      api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`),
-    ]).then(([status, downtimeData, alarms]) => {
-      if (!active) return;
-      setTelemetry(status);
-      setAlarmData({ assetId: selectedAssetId, ...alarms });
-      setDowntime(downtimeData.downtime);
-      setDowntimeAssetId(selectedAssetId);
-      setSelectedTagId((current) => current && status.tags.some((tag) => tag.id === current)
-        ? current
-        : String(status.tags.find((tag) => tag.semanticType === "metric" && tag.dataType === "number")?.id ?? ""));
-    }).catch((reason: unknown) => {
-      if (active) setError(reason instanceof Error ? reason.message : "Unable to load equipment telemetry.");
-    });
-    return () => { active = false; };
-  }, [selectedAssetId, sourceChoice]);
-
-  useEffect(() => {
-    if (!selectedAssetId) return;
-    const timer = setInterval(() => {
-      void loadTelemetry().catch((reason: unknown) => {
-        setTelemetry(null);
-        setError(reason instanceof Error ? reason.message : "Unable to refresh telemetry.");
-      });
-    }, 15_000);
-    return () => clearInterval(timer);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        await loadTelemetry(controller.signal);
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          setTelemetry(null);
+          setAlarmData(null);
+          setError(reason instanceof Error ? reason.message : "Unable to refresh telemetry.");
+        }
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 15_000);
+      }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [loadTelemetry, selectedAssetId]);
 
   useEffect(() => {
@@ -374,11 +363,12 @@ export default function EquipmentWorkspace() {
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">CloudForge · Equipment operations</p>
-          <h1 className="mt-1 text-2xl font-bold">Equipment, maintenance & monitoring</h1>
+          <h1 className="mt-1 text-2xl font-bold">{monitoring ? "PLC Live Monitoring" : "Equipment, maintenance & monitoring"}</h1>
           <p className="mt-1 text-xs text-slate-300">Read-only equipment monitoring · simulator and customer gateway sources</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/operations" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">Integrated operations</Link>
+          {!monitoring && <Link href="/operations/plc-monitoring" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">PLC Live Monitoring</Link>}
           <Link href="/operations/phase3" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">Phase 3 workflows</Link>
           <Button tone="secondary" disabled={busy} onClick={reload}>Refresh</Button>
         </div>
@@ -391,6 +381,8 @@ export default function EquipmentWorkspace() {
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
         <Panel title="Equipment register">
+          {selectedAsset && <Link className="mb-3 inline-block text-sm text-teal-900 underline" href={"/operations/sop?equipment=" + selectedAsset.id}>Equipment procedures</Link>}
+
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <label className="min-w-[220px] flex-1 text-xs font-semibold">
               Selected equipment
@@ -518,6 +510,7 @@ export default function EquipmentWorkspace() {
         </Panel>
 
         <Panel title="Machine monitoring">
+          {monitoring && <p className="mb-3 text-sm text-slate-700">Readings refresh every 15 seconds. Simulator observations are labeled separately.</p>}
           {!selectedAsset && <p className="text-sm text-slate-500">Register or select equipment to view telemetry.</p>}
           {selectedAsset && <>
             <label className="mb-3 block text-xs font-semibold">Telemetry source
@@ -670,6 +663,33 @@ export default function EquipmentWorkspace() {
 
       {user.role === "admin" && selectedAsset && <Panel title="Customer gateway administration">
         <p className="mb-3 text-xs text-slate-600">Register an Ed25519 public key and explicitly allowed tags. Never paste a private key or password here. One gateway source per equipment is supported.</p>
+        <details className="mb-4 rounded border p-3">
+          <summary className="cursor-pointer text-xs font-semibold">Configure a read-only telemetry tag</summary>
+          <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = new FormData(form);
+            void run(async () => {
+              await api(`/api/operations/equipment/${selectedAsset.id}/telemetry`, {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ tagName: data.get("tagName"), label: data.get("label"), dataType: data.get("dataType"),
+                  unit: data.get("unit"), allowCurrentGateway: data.has("allowCurrentGateway") }),
+              });
+              form.reset();
+            }, "Telemetry tag saved. Map its tag name in the customer gateway configuration.");
+          }}>
+            <Field label="Gateway tag name" name="tagName" required maxLength={120}/>
+            <Field label="Display label" name="label" required maxLength={160}/>
+            <Select label="Value type" name="dataType" required options={[
+              { value: "number", label: "Number" }, { value: "boolean", label: "Boolean" }, { value: "string", label: "Text" },
+            ]}/>
+            <Field label="Unit for numeric values" name="unit" maxLength={24}/>
+            {selectedTelemetry?.availableSources.includes("gateway") && <label className="text-xs sm:col-span-2">
+              <input type="checkbox" name="allowCurrentGateway"/> Allow the equipment’s registered gateway to report this tag
+            </label>}
+            <div><Button type="submit" disabled={busy}>Save telemetry tag</Button></div>
+          </form>
+        </details>
         <form className="grid gap-3 md:grid-cols-2" onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
