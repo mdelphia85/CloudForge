@@ -52,12 +52,15 @@ before selecting integration milestones.
 
 ### Approval baseline and recovery proposals
 
-Approve the exact candidate `19339decce1f8dcde675adca999401b8ac94c041`
-for `feature/cloudforge-enterprise-foundation-phase-1` only once its
-required CI is green. Approve the four increments in the design together
+Approve the exact candidate `ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f`
+for `feature/cloudforge-enterprise-foundation-phase-1` after dependency
+reconciliation. The five standard CI jobs passed in
+[run 46798652281](https://github.com/mdelphia85/CloudForge/actions/runs/46798652281).
+Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
-The 35 enriched requirements are enumerated in the matrix guide. Remaining
-dependency reconciliation is an implementation planning gate.
+The matrix guide enumerates 53 enriched requirements and links the complete
+owner specification. Remaining dependency reconciliation is an
+implementation planning gate.
 
 Recommend first formal commercial release treatment. Retain Railway's
 active main commit `499440f14b4e58c0a72c43248ba580a630cce5f1` as evidence

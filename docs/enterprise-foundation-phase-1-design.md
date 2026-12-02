@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`19339decce1f8dcde675adca999401b8ac94c041`. The reviewed source traceability
+`ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -242,13 +242,14 @@ Keep both draft release PRs separate from enterprise application work.
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
 payroll or employment reviews are outside this estimate. The first policy
-subset has 35 detailed rows. The full first-slice dependency review remains
+graph has 31 detailed first-slice rows and 22 later contracts. The full
+first-slice dependency review remains
 open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 
 ### Dependency closure of the declared scope
 
 [The dependency graph](enterprise-foundation-dependencies.csv) enumerates
-27 foundation nodes and eight later consumer acceptance contracts. Direct
+31 foundation nodes and 22 later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
 026 remains provisional. Migration 025 is reserved by password recovery on the commercial candidate.
@@ -311,13 +312,14 @@ lock ordering consistent. Test user removal racing with a protected mutation.
 A mutation authorized first may complete while revocation waits. Once
 revocation commits, subsequent mutations must be denied.
 
-The checkout contains the preliminary requirements register and the 35-row
-source extract. The full original source is available in the project handoff
-but has not been imported and reconciled against the register. Keep the
-foundation package incomplete until every original clause has a disposition
-and the four increments cover the resulting prerequisite and consumer edges.
+The [tracked owner specification](enterprise-expansion-owner-specification.md)
+and source extract reconcile all 585 requirement statements. The declared
+53-node graph covers the first-slice requirements reviewed so far and
+selected downstream acceptance. Closure of the declared graph does not
+resolve every remaining cross-workstream dependency. Approve only after
+those dependencies and delegated authority boundaries are resolved.
 
-Current recommended base `19339decce1f8dcde675adca999401b8ac94c041` passed all five jobs in [candidate CI 46793728588](https://github.com/mdelphia85/CloudForge/actions/runs/46793728588). Owner approval remains pending.
+Current recommended base `ebcfe5f5d85d5b2cab68815b1d9ef8acdf731d2f` passed all five jobs in [candidate CI 46798652281](https://github.com/mdelphia85/CloudForge/actions/runs/46798652281). Owner approval remains pending.
 
 ### Password recovery integration boundary
 

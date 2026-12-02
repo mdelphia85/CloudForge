@@ -28,6 +28,28 @@ PATH = re.compile(r"(?:src|tests|scripts|migrations|deploy|docs|\.github)/[\w./-
 TEST_FILE = re.compile(r"[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?")
 
 
+def read_owner_specification(path):
+    requirements = {}
+    indexes = Counter()
+    group = None
+    performance_targets = False
+    for line in path.read_text().splitlines():
+        phase = re.fullmatch(r"## PHASE ([1-8]) — .+", line)
+        subsection = re.fullmatch(r"### ([1-5]\.\d+) .+", line)
+        if phase or subsection:
+            group = (phase or subsection).group(1)
+            performance_targets = False
+        elif line.startswith("## "):
+            group = None
+        elif group == "1.3" and line == "Performance targets under defined representative workloads:":
+            performance_targets = True
+        elif group and (line.startswith("* [ ] ") or (performance_targets and line.startswith("* "))):
+            indexes[group] += 1
+            key = f"CF-{group}-{indexes[group]:02}"
+            requirements[key] = line.removeprefix("* [ ] ") if line.startswith("* [ ] ") else line[2:]
+    return requirements
+
+
 def validate_dependencies(path, matrix):
     errors = []
     with path.open(newline="") as stream:
@@ -96,7 +118,15 @@ def validate(matrix, register, dependency_file):
         rows = list(reader)
 
     with (DOCS / "enterprise-foundation-source-extract.csv").open(newline="") as stream:
-        original = {row["ID"]: row["Original wording"] for row in csv.DictReader(stream)}
+        source_rows = list(csv.DictReader(stream))
+    original = {row["ID"]: row["Original wording"] for row in source_rows}
+    owner_requirements = read_owner_specification(DOCS / "enterprise-expansion-owner-specification.md")
+    if len(source_rows) != len(original):
+        errors.append("The owner source extract repeats requirement IDs.")
+    if set(owner_requirements) != expected:
+        errors.append("The owner specification and requirement register cover different IDs.")
+    if original != owner_requirements:
+        errors.append("The owner source extract differs from the tracked specification.")
     reviewed = 0
     reconciled = 0
     partial = 0
@@ -129,6 +159,8 @@ def validate(matrix, register, dependency_file):
             errors.append(f"{name}: missing acceptance criteria")
         source_matches = name in original and row.get("Requirement") == original[name]
         reconciled += source_matches
+        if not source_matches:
+            errors.append(f"{name}: requirement wording differs from the owner specification")
         review = row.get("Traceability review") or ""
         if review == "Fully enriched":
             evidence_fields = ("Existing source files", "Models", "Endpoints", "Routes",

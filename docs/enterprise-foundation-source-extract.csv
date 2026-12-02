@@ -93,3 +93,494 @@ CF-8-26,Remove all remaining placeholders.
 CF-8-27,Resolve release-blocking defects.
 CF-8-28,Document remaining limitations.
 CF-8-29,Obtain approval before production deployment.
+CF-1.1-01,Transparent subscription pricing.
+CF-1.1-02,Clearly defined module pricing.
+CF-1.1-03,Transparent implementation costs.
+CF-1.1-04,Clear renewal terms.
+CF-1.1-05,Flexible module activation.
+CF-1.1-06,Subscription management dashboard.
+CF-1.1-07,AI usage and cost tracking.
+CF-1.1-08,Configurable spending limits.
+CF-1.1-09,Transparent cancellation process.
+CF-1.1-10,No undisclosed mandatory fees.
+CF-1.2-01,Consistent navigation across all modules.
+CF-1.2-02,Role-based dashboards.
+CF-1.2-03,Customizable dashboards.
+CF-1.2-05,Quick actions for frequently performed tasks.
+CF-1.2-06,Minimize unnecessary clicks.
+CF-1.2-07,Automatic form draft saving.
+CF-1.2-08,Recovery of unsaved work.
+CF-1.2-09,Contextual help.
+CF-1.2-10,Interactive onboarding.
+CF-1.2-11,"Responsive desktop, tablet and mobile interfaces."
+CF-1.2-12,Accessibility compliance.
+CF-1.2-13,Configurable notifications.
+CF-1.2-14,User interface preferences.
+CF-1.3-01,Database query optimization.
+CF-1.3-02,Appropriate database indexing.
+CF-1.3-03,Caching where appropriate.
+CF-1.3-04,Server-side pagination.
+CF-1.3-05,Lazy loading.
+CF-1.3-06,Asynchronous large report processing.
+CF-1.3-08,Performance monitoring.
+CF-1.3-09,Load and stress testing.
+CF-1.3-10,Automated regression testing.
+CF-1.3-11,Database migration validation.
+CF-1.3-12,Upgrade compatibility testing.
+CF-1.3-13,Backup and restoration testing.
+CF-1.3-14,Documented rollback and recovery procedures.
+CF-1.3-15,Actionable error messages.
+CF-1.3-16,System health monitoring.
+CF-1.3-17,Routine application interactions under 500 milliseconds where practical.
+CF-1.3-18,Standard dashboards loaded within two seconds.
+CF-1.3-19,Large reports must not block normal application usage.
+CF-1.4-01,Guided company setup wizard.
+CF-1.4-02,Industry-specific configuration templates.
+CF-1.4-03,Department setup wizard.
+CF-1.4-04,User and permission configuration wizard.
+CF-1.4-05,CSV and Excel imports.
+CF-1.4-06,Data field mapping.
+CF-1.4-07,Import validation.
+CF-1.4-08,Duplicate detection.
+CF-1.4-09,Import previews.
+CF-1.4-10,Import error reporting.
+CF-1.4-11,Failed import recovery.
+CF-1.4-13,Document and attachment exports.
+CF-1.4-14,Configuration exports.
+CF-1.4-15,Migration audit history.
+CF-1.5-01,Visual report builder.
+CF-1.5-02,Drag-and-drop report configuration.
+CF-1.5-03,Custom report fields.
+CF-1.5-04,Cross-module reporting.
+CF-1.5-05,Scheduled reports.
+CF-1.5-06,Automated report distribution.
+CF-1.5-07,Real-time dashboards.
+CF-1.5-08,Historical trend analysis.
+CF-1.5-09,Configurable KPI tracking.
+CF-1.5-10,Drill-down reporting.
+CF-1.5-11,"PDF, CSV and Excel exports."
+CF-1.5-13,Natural-language reporting.
+CF-1.5-14,AI-generated charts with traceable source data.
+CF-1.6-01,Custom fields.
+CF-1.6-02,Custom forms.
+CF-1.6-03,Configurable business rules.
+CF-1.6-04,No-code workflow builder.
+CF-1.6-05,Conditional workflow logic.
+CF-1.6-06,Configurable approval chains.
+CF-1.6-07,Workflow templates.
+CF-1.6-08,Automated notifications.
+CF-1.6-09,Scheduled workflow execution.
+CF-1.6-10,Event-triggered workflows.
+CF-1.6-11,Workflow execution history.
+CF-1.6-12,Workflow version control.
+CF-1.6-13,Upgrade-compatible customization framework.
+CF-1.6-14,Workflow failure diagnostics.
+CF-1.6-15,Workflow testing and preview environment.
+CF-1.7-01,Documented REST APIs.
+CF-1.7-02,API versioning.
+CF-1.7-03,Webhook support.
+CF-1.7-04,Secure API authentication.
+CF-1.7-05,Integration management dashboard.
+CF-1.7-06,Integration health monitoring.
+CF-1.7-07,Synchronization status.
+CF-1.7-08,Failed synchronization recovery.
+CF-1.7-09,Configurable retry policies.
+CF-1.7-10,Third-party connector framework.
+CF-1.7-11,Cross-module event architecture.
+CF-1.7-12,Shared business records.
+CF-1.7-13,Eliminate unnecessary duplicate data entry.
+CF-1.8-02,Company document retrieval.
+CF-1.8-03,Natural-language business queries.
+CF-1.8-04,AI-generated reports.
+CF-1.8-05,Source citations.
+CF-1.8-06,Workflow recommendations.
+CF-1.8-07,Business trend analysis.
+CF-1.8-08,Anomaly detection.
+CF-1.8-09,AI-assisted document generation.
+CF-1.8-10,AI-assisted SOP generation.
+CF-1.8-11,AI-assisted maintenance recommendations.
+CF-1.8-12,Voice-to-work-order functionality.
+CF-1.8-13,Human approval for consequential actions.
+CF-1.8-14,AI activity audit logs.
+CF-1.8-15,AI usage monitoring.
+CF-1.8-16,Configurable AI provider architecture.
+CF-1.8-17,Customer-controlled AI access.
+CF-1.8-18,Local AI deployment support where feasible.
+CF-1.9-01,Integrated support ticket system.
+CF-1.9-02,Ticket ownership.
+CF-1.9-03,Ticket priority management.
+CF-1.9-04,Support escalation workflows.
+CF-1.9-05,Customer-facing ticket status.
+CF-1.9-06,Configurable response targets.
+CF-1.9-07,Knowledge base.
+CF-1.9-08,Self-service troubleshooting.
+CF-1.9-09,Product defect tracking.
+CF-1.9-10,Feature request submission.
+CF-1.9-11,System incident notifications.
+CF-1.9-12,Product release notes.
+CF-1.10-01,Cloud deployment.
+CF-1.10-04,Configurable deployment architecture.
+CF-1.10-08,Single sign-on support.
+CF-1.10-14,Disaster recovery procedures.
+CF-1.10-16,Customer-controlled remote diagnostics.
+CF-1.10-17,Read-only remote access by default.
+CF-1.10-18,Separate approval for elevated remote access.
+CF-1.10-19,Maintain industrial OT network isolation.
+CF-1.10-20,Offline operation and synchronization where appropriate.
+CF-2.1-01,Centralized employee records.
+CF-2.1-02,Employee identification numbers.
+CF-2.1-03,Employment history.
+CF-2.1-04,Employment classifications.
+CF-2.1-05,Employee contact information.
+CF-2.1-06,Emergency contact management.
+CF-2.1-07,Department assignments.
+CF-2.1-08,Manager assignments.
+CF-2.1-09,Position and job title management.
+CF-2.1-10,Employment status tracking.
+CF-2.1-11,Compensation history.
+CF-2.1-12,Employee document management.
+CF-2.1-13,Employment agreements.
+CF-2.1-14,Employee skills and qualifications.
+CF-2.1-15,Employee record change history.
+CF-2.1-16,Restricted access to sensitive employee information.
+CF-2.2-01,Company hierarchy.
+CF-2.2-02,Interactive organizational chart.
+CF-2.2-03,Multiple company locations.
+CF-2.2-04,Multiple departments.
+CF-2.2-05,Multiple business entities.
+CF-2.2-06,Reporting relationships.
+CF-2.2-07,Position management.
+CF-2.2-08,Department budgets.
+CF-2.2-09,Workforce planning.
+CF-2.2-10,Headcount tracking.
+CF-2.2-11,Vacancy tracking.
+CF-2.2-12,Succession planning.
+CF-2.3-01,Employee clock-in and clock-out.
+CF-2.3-02,Manual timesheet entry.
+CF-2.3-03,Manager timesheet approval.
+CF-2.3-04,Shift scheduling.
+CF-2.3-05,Employee availability.
+CF-2.3-06,Attendance tracking.
+CF-2.3-07,Break tracking.
+CF-2.3-08,Regular hours.
+CF-2.3-09,Overtime hours.
+CF-2.3-10,Legally permitted compensatory time.
+CF-2.3-11,Shift differentials.
+CF-2.3-12,Flexible schedules.
+CF-2.3-13,Holiday schedules.
+CF-2.3-14,Travel time tracking.
+CF-2.3-15,Project-based time tracking.
+CF-2.3-16,Department labor allocation.
+CF-2.3-17,Timesheet correction requests.
+CF-2.3-18,Timekeeping audit history.
+CF-2.3-19,Payroll-ready time exports.
+CF-2.4-01,Vacation balances.
+CF-2.4-02,Sick leave balances.
+CF-2.4-03,Personal time.
+CF-2.4-04,Compensatory time balances where legally permitted.
+CF-2.4-05,Configurable accrual rules.
+CF-2.4-06,Real-time balance calculations.
+CF-2.4-07,Projected future balances.
+CF-2.4-08,Carryover rules.
+CF-2.4-09,Leave requests.
+CF-2.4-10,Manager approval workflows.
+CF-2.4-11,Leave calendars.
+CF-2.4-12,Leave conflict detection.
+CF-2.4-13,Extended leave management.
+CF-2.4-14,Configurable jurisdiction-specific leave policies.
+CF-2.4-15,Restricted access to medical and protected leave information.
+CF-2.5-01,Hourly compensation.
+CF-2.5-02,Salaried compensation.
+CF-2.5-03,Overtime calculations.
+CF-2.5-04,Legally compliant comp time configurations.
+CF-2.5-05,Commission tracking.
+CF-2.5-06,Bonus tracking.
+CF-2.5-07,Shift differentials.
+CF-2.5-08,Contractor compensation.
+CF-2.5-09,Expense reimbursement.
+CF-2.5-10,Travel reimbursement.
+CF-2.5-11,Labor cost allocation.
+CF-2.5-12,Compensation change approvals.
+CF-2.5-13,Payroll provider integrations.
+CF-2.5-14,Pre-payroll validation.
+CF-2.5-15,Payroll reconciliation.
+CF-2.5-16,Payroll discrepancy alerts.
+CF-2.5-17,Payroll export history.
+CF-2.6-01,Benefits eligibility tracking.
+CF-2.6-02,Benefits enrollment.
+CF-2.6-03,Health insurance records.
+CF-2.6-04,Retirement plan information.
+CF-2.6-05,Open enrollment workflows.
+CF-2.6-06,Employee benefit elections.
+CF-2.6-07,Benefits provider integrations.
+CF-2.6-08,Employee benefits self-service.
+CF-2.6-09,Benefits change history.
+CF-2.7-01,Employee training records.
+CF-2.7-02,Certification management.
+CF-2.7-03,Certification expiration tracking.
+CF-2.7-04,Automated renewal reminders.
+CF-2.7-05,Required training assignments.
+CF-2.7-06,Training completion tracking.
+CF-2.7-07,Skills matrix.
+CF-2.7-08,Qualification verification.
+CF-2.7-09,SOP acknowledgments.
+CF-2.7-10,Safety training records.
+CF-2.7-11,Department-specific training requirements.
+CF-2.7-12,Job-specific qualification requirements.
+CF-2.7-13,Prevent unauthorized assignments requiring expired or missing qualifications.
+CF-2.8-01,Employee performance reviews.
+CF-2.8-02,Configurable review cycles.
+CF-2.8-03,Employee goals.
+CF-2.8-04,Manager feedback.
+CF-2.8-05,Employee self-evaluations.
+CF-2.8-06,Development plans.
+CF-2.8-07,Career progression.
+CF-2.8-08,Promotion recommendations.
+CF-2.8-09,Performance improvement plans.
+CF-2.8-10,Employee recognition.
+CF-2.8-11,Historical performance records.
+CF-2.8-12,Human-reviewed performance decisions.
+CF-2.9-01,Employee dashboard.
+CF-2.9-02,Personal information updates.
+CF-2.9-03,Timesheet access.
+CF-2.9-04,PTO balance access.
+CF-2.9-05,Leave requests.
+CF-2.9-06,Schedule access.
+CF-2.9-07,Payroll document access through authorized integrations.
+CF-2.9-08,Benefits information.
+CF-2.9-09,Training assignments.
+CF-2.9-10,Company announcements.
+CF-2.9-11,Company policies.
+CF-2.9-12,Document acknowledgments.
+CF-2.9-13,HR support requests.
+CF-2.9-14,Mobile-friendly interface.
+CF-2.10-01,Department dashboard.
+CF-2.10-02,Employee availability.
+CF-2.10-03,Timesheet approvals.
+CF-2.10-04,Leave approvals.
+CF-2.10-05,Department scheduling.
+CF-2.10-06,Staffing requests.
+CF-2.10-07,Employee performance reviews.
+CF-2.10-08,Training compliance.
+CF-2.10-09,Department labor costs.
+CF-2.10-10,Employee qualification tracking.
+CF-2.10-11,Workforce analytics.
+CF-3.1-01,Company information management.
+CF-3.1-02,Business entity management.
+CF-3.1-03,Location management.
+CF-3.1-04,Department management.
+CF-3.1-05,Company policies.
+CF-3.1-06,Administrative task management.
+CF-3.1-07,Configurable approval workflows.
+CF-3.1-08,Internal announcements.
+CF-3.1-09,Company calendars.
+CF-3.1-10,Administrative dashboards.
+CF-3.1-11,Business license tracking.
+CF-3.1-12,Insurance document tracking.
+CF-3.1-13,Contract renewal tracking.
+CF-3.1-14,Compliance deadline tracking.
+CF-3.2-01,Centralized document repository.
+CF-3.2-02,Document categorization.
+CF-3.2-03,Document version control.
+CF-3.2-04,Document approval workflows.
+CF-3.2-05,Document access permissions.
+CF-3.2-06,Document expiration tracking.
+CF-3.2-07,Electronic acknowledgment.
+CF-3.2-08,Electronic signature integrations.
+CF-3.2-09,Document search.
+CF-3.2-10,Document retention policies.
+CF-3.2-11,Document audit history.
+CF-3.2-12,Secure document sharing.
+CF-3.3-01,Employee equipment assignments.
+CF-3.3-02,Computer assignments.
+CF-3.3-03,Mobile device assignments.
+CF-3.3-04,Tool assignments.
+CF-3.3-05,Vehicle assignments.
+CF-3.3-06,Uniform and PPE assignments.
+CF-3.3-07,Software license assignments.
+CF-3.3-08,Access request workflows.
+CF-3.3-09,Access approval workflows.
+CF-3.3-10,IT provisioning integrations.
+CF-3.3-11,Asset return tracking.
+CF-3.3-12,Access revocation workflows.
+CF-3.3-13,Asset assignment history.
+CF-4.1-01,Department staffing requests.
+CF-4.1-02,New position requests.
+CF-4.1-03,Replacement employee requests.
+CF-4.1-04,Hiring budget approval.
+CF-4.1-05,Management approval workflows.
+CF-4.1-06,Job description builder.
+CF-4.1-07,Required qualification configuration.
+CF-4.1-08,Preferred qualification configuration.
+CF-4.1-09,Salary range configuration.
+CF-4.1-10,Employment type configuration.
+CF-4.1-11,Work schedule configuration.
+CF-4.1-12,"Remote, hybrid and on-site classification."
+CF-4.1-13,Requisition status tracking.
+CF-4.1-14,Position expiration dates.
+CF-4.1-15,Vacancy verification.
+CF-4.1-16,Automatic removal of closed job postings.
+CF-4.2-01,Company-branded careers page.
+CF-4.2-02,Public job listings.
+CF-4.2-03,Job search.
+CF-4.2-04,Department filtering.
+CF-4.2-05,Location filtering.
+CF-4.2-06,Employment type filtering.
+CF-4.2-07,Compensation transparency.
+CF-4.2-08,Mobile-friendly applications.
+CF-4.2-09,Accessible application forms.
+CF-4.2-10,Accommodation request process.
+CF-4.2-11,Job alerts.
+CF-4.2-12,Job sharing.
+CF-4.2-13,Authorized external job board integrations.
+CF-4.3-01,Reusable applicant profiles.
+CF-4.3-02,Résumé uploads.
+CF-4.3-03,Automatic résumé parsing.
+CF-4.3-04,Applicant verification of parsed information.
+CF-4.3-05,Cover letter uploads.
+CF-4.3-06,Portfolio links.
+CF-4.3-07,GitHub and professional profile links.
+CF-4.3-08,Education records.
+CF-4.3-09,Employment history.
+CF-4.3-10,Skills and certifications.
+CF-4.3-11,Applicant preferences.
+CF-4.3-12,Application draft saving.
+CF-4.3-13,Duplicate application detection.
+CF-4.3-14,Eliminate unnecessary résumé data reentry.
+CF-4.3-15,Applicant consent management.
+CF-4.3-16,Applicant data correction and deletion workflows subject to applicable retention requirements.
+CF-4.4-01,Application submission confirmation.
+CF-4.4-02,Configurable recruitment stages.
+CF-4.4-03,Applicant pipeline dashboard.
+CF-4.4-04,Recruiter assignment.
+CF-4.4-05,Hiring manager assignment.
+CF-4.4-06,Application review history.
+CF-4.4-07,Candidate communication history.
+CF-4.4-08,Internal hiring team notes.
+CF-4.4-09,Candidate comparison tools.
+CF-4.4-10,Qualification review.
+CF-4.4-11,Application withdrawal.
+CF-4.4-12,Candidate talent pools.
+CF-4.4-13,Reapplication management.
+CF-4.4-14,Application aging reports.
+CF-4.4-15,Recruiter workload tracking.
+CF-4.5-01,Real-time application status.
+CF-4.5-02,Application timeline.
+CF-4.5-03,Last status update.
+CF-4.5-04,Expected next update when available.
+CF-4.5-05,Interview scheduling.
+CF-4.5-06,Assessment status.
+CF-4.5-07,Offer status.
+CF-4.5-08,Candidate communication center.
+CF-4.5-09,Document submission.
+CF-4.5-10,Application withdrawal.
+CF-4.5-11,Candidate support requests.
+CF-4.5-12,Automated application updates.
+CF-4.5-13,"Meaningful, human-approved rejection feedback."
+CF-4.5-14,Clear final application decisions.
+CF-4.6-01,Configurable application response deadlines.
+CF-4.6-02,Recruiter reminders for overdue applications.
+CF-4.6-03,Hiring manager reminders.
+CF-4.6-04,Escalation of overdue decisions.
+CF-4.6-05,Automatic candidate status notifications.
+CF-4.6-06,Communication compliance reporting.
+CF-4.6-07,Stalled application detection.
+CF-4.6-08,Hiring process bottleneck reporting.
+CF-4.6-09,Require appropriate application closure.
+CF-4.6-10,Notify applicants when positions are canceled or filled.
+CF-4.7-01,Calendar integrations.
+CF-4.7-02,Candidate self-scheduling.
+CF-4.7-03,Interview availability management.
+CF-4.7-04,Automated interview reminders.
+CF-4.7-05,Interview rescheduling.
+CF-4.7-06,Interview cancellation.
+CF-4.7-07,Virtual meeting integrations.
+CF-4.7-08,Structured interview questions.
+CF-4.7-09,Job-related interview scorecards.
+CF-4.7-10,Interview panel management.
+CF-4.7-11,Interview feedback.
+CF-4.7-12,Technical assessment management.
+CF-4.7-13,Assessment submission.
+CF-4.7-14,Assessment results.
+CF-4.7-15,Reusable assessments where appropriate.
+CF-4.7-16,Accessible assessment alternatives.
+CF-4.7-17,Accommodation management.
+CF-4.7-18,Assessment relevance validation.
+CF-4.8-01,Skills-based candidate matching.
+CF-4.8-02,Transferable experience recognition.
+CF-4.8-03,Job-related qualification matching.
+CF-4.8-04,Explainable candidate recommendations.
+CF-4.8-05,Evidence supporting recommendations.
+CF-4.8-06,AI-assisted job description generation.
+CF-4.8-07,AI-assisted interview question generation.
+CF-4.8-08,AI-assisted candidate communication drafts.
+CF-4.8-09,Human approval of consequential hiring decisions.
+CF-4.8-10,Human approval of rejection decisions.
+CF-4.8-11,Bias and discrimination testing.
+CF-4.8-12,Accessibility testing.
+CF-4.8-13,AI recommendation audit history.
+CF-4.8-14,Candidate correction of inaccurate information.
+CF-4.8-15,Configurable AI recruitment controls.
+CF-4.8-16,No fabricated candidate qualifications.
+CF-4.8-17,No facial expression or emotion-based candidate scoring.
+CF-4.8-18,No protected-characteristic-based candidate ranking.
+CF-4.8-19,No autonomous final hiring or rejection decisions.
+CF-4.9-01,Offer letter generation.
+CF-4.9-02,Compensation approval.
+CF-4.9-03,Offer approval workflows.
+CF-4.9-04,Electronic signature integrations.
+CF-4.9-05,Candidate offer acceptance.
+CF-4.9-06,Candidate offer rejection.
+CF-4.9-07,Offer expiration.
+CF-4.9-08,Negotiation tracking.
+CF-4.9-09,Conditional offer management.
+CF-4.9-10,Authorized background screening integrations.
+CF-4.9-11,Candidate consent tracking.
+CF-4.9-12,Offer audit history.
+CF-4.10-01,Time to hire.
+CF-4.10-02,Time to first response.
+CF-4.10-03,Cost per hire.
+CF-4.10-04,Application conversion rates.
+CF-4.10-05,Interview conversion rates.
+CF-4.10-06,Offer acceptance rates.
+CF-4.10-07,Recruitment source effectiveness.
+CF-4.10-08,Candidate withdrawal rates.
+CF-4.10-09,Application abandonment rates.
+CF-4.10-10,Recruiter response performance.
+CF-4.10-11,Hiring manager response performance.
+CF-4.10-12,Recruitment bottleneck identification.
+CF-4.10-13,Candidate experience surveys.
+CF-4.10-14,"Legally appropriate, privacy-preserving fairness analytics."
+CF-5.1-01,Convert accepted candidates into employee records.
+CF-5.1-02,Preserve appropriate recruitment history.
+CF-5.1-03,Generate onboarding checklists.
+CF-5.1-04,Assign onboarding responsibilities.
+CF-5.1-05,Collect required employment documents.
+CF-5.1-06,Employment verification workflows.
+CF-5.1-07,Tax document workflows.
+CF-5.1-08,Benefits enrollment.
+CF-5.1-09,Equipment requests.
+CF-5.1-10,IT account provisioning.
+CF-5.1-11,Software access requests.
+CF-5.1-12,Safety training assignments.
+CF-5.1-13,Department-specific training.
+CF-5.1-14,Company policy acknowledgments.
+CF-5.1-15,Manager introductions.
+CF-5.1-16,Onboarding progress dashboard.
+CF-5.1-17,Overdue onboarding alerts.
+CF-5.1-18,Probationary review scheduling.
+CF-5.2-01,Employee separation workflows.
+CF-5.2-02,Resignation processing.
+CF-5.2-03,Retirement processing.
+CF-5.2-04,Termination processing.
+CF-5.2-05,Management approvals.
+CF-5.2-06,Account access revocation.
+CF-5.2-07,Software license recovery.
+CF-5.2-08,Equipment return tracking.
+CF-5.2-09,Knowledge transfer.
+CF-5.2-10,Exit interviews.
+CF-5.2-11,Final payroll coordination.
+CF-5.2-12,Benefits termination coordination.
+CF-5.2-13,Employee record retention.
+CF-5.2-14,Offboarding completion verification.
+CF-5.2-15,Complete offboarding audit history.
