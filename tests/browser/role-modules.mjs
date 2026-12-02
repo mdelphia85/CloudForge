@@ -168,6 +168,34 @@ try {
       await page.close();
     }
   }
+  const recoveryPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await recoveryPage.goto(origin + "/recover");
+    if (screenshots) {
+      await auditBrandControls(recoveryPage, recoveryPage.getByRole("main"));
+      await captureCompactBrand(recoveryPage, "password-recovery-request", "Recover your password",
+        recoveryPage.getByRole("button", { name: "Send recovery link" }));
+    }
+    await recoveryPage.getByLabel("Email", { exact: true }).fill("isolated-recovery@example.test");
+    await recoveryPage.keyboard.press("Tab");
+    assert.ok(await recoveryPage.getByRole("button", { name: "Send recovery link" })
+      .evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+    await recoveryPage.keyboard.press("Enter");
+    await recoveryPage.getByRole("status").filter({ hasText: "If a verified recovery address is available" }).waitFor();
+    await recoveryPage.getByRole("link", { name: "Return to sign in" }).click();
+    await recoveryPage.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
+    console.log("Password recovery request and generic confirmation verified by keyboard.");
+    if (screenshots) {
+      await recoveryPage.goto(origin + "/recover#token=fixture-only");
+      await recoveryPage.getByLabel("New password", { exact: true }).waitFor();
+      assert.equal(new URL(recoveryPage.url()).hash, "");
+      await auditBrandControls(recoveryPage, recoveryPage.getByRole("main"));
+      await captureCompactBrand(recoveryPage, "password-recovery-replacement", "Choose a new password",
+        recoveryPage.getByRole("button", { name: "Change password" }));
+    }
+  } finally {
+    await recoveryPage.close();
+  }
   for (const role of roles) {
     const context = await browser.newContext({
       viewport: role === "viewer" ? { width: 390, height: 844 } : { width: 1280, height: 900 },
