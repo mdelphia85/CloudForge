@@ -264,14 +264,14 @@ Keep both draft release PRs separate from enterprise application work.
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
 payroll or employment reviews are outside this estimate. The first policy
-graph has 38 detailed first-slice rows and 31 later contracts. The full
+graph has 39 detailed first-slice rows and 40 later contracts. The full
 first-slice dependency review remains
 open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 
 ### Dependency closure of the declared scope
 
 [The dependency graph](enterprise-foundation-dependencies.csv) enumerates
-38 foundation nodes and 31 later consumer acceptance contracts. Direct
+39 foundation nodes and 40 later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
 026 remains provisional. Migration 025 is reserved by password recovery on the commercial candidate.
@@ -336,7 +336,7 @@ revocation commits, subsequent mutations must be denied.
 
 The [tracked owner specification](enterprise-expansion-owner-specification.md)
 and source extract reconcile all 585 requirement statements. The declared
-69-node graph covers the first-slice requirements reviewed so far and
+79-node graph covers the first-slice requirements reviewed so far and
 selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.

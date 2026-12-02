@@ -36,11 +36,11 @@ the requirement register and the current matrix. It checks phase order,
 IDs, wording, code and test paths, accepted classification values and
 in-scope dependency relationships. The 585 statements are source-reconciled.
 
-The [foundation graph](enterprise-foundation-dependencies.csv) has 69
-fully enriched rows, including 38 first-slice requirements and 31 later
+The [foundation graph](enterprise-foundation-dependencies.csv) has 79
+fully enriched rows, including 39 first-slice requirements and 40 later
 consumer or acceptance contracts. These rows have specific repository
 evidence, measurable acceptance conditions, estimates, and checked direct
-and transitive dependencies. The 516 incomplete rows include 23 partial
+and transitive dependencies. The 506 incomplete rows include 21 partial
 Phase 6 reviews with individual ownership and acceptance notes. The
 validator found zero structural errors or cycles in the declared graph.
 Do not use graph validation as evidence that the product features exist.
@@ -50,7 +50,8 @@ connected/disconnected deployment, local revocation, signed module
 entitlements, migration validation, recovery and readiness checks.
 Downstream rows include legal holds, consent, AI audit provenance, incident
 response, privacy assessment, physical OT network acceptance, corporate
-entity/location/department ownership and candidate identity and review. These
+entity/location/department ownership, candidate identity and review,
+customer-controlled diagnostics, offboarding and cross-module permission checks. These
 contracts give the future user-facing work explicit prerequisites. The
 program still needs full dependency reconciliation and evidence review.
 The [implementation sequence](enterprise-expansion-implementation-plan.md),
