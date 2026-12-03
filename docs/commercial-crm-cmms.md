@@ -54,7 +54,7 @@ key with a different payload is rejected.
 
 ## Deployment and migration
 
-Apply migrations through 031 with the supported migration runner. Take a
+Apply migrations through 032 with the supported migration runner. Take a
 verified encrypted backup and preserve the compatible application artifact
 before an upgrade. Migration 028 creates tenant-scoped customers and their
 related records with forced row-level security, and adds customer references
@@ -63,6 +63,20 @@ orders and status/audit constraints. Rows and scheduled processes from the
 earlier application remain valid. Migration 030 adds tenant-scoped quote and
 revision records, exact database-calculated prices and a scoped project
 relationship.
+
+An administrator in an active customer account can turn an accepted quote
+into a Field Service job. Customers & CRM requires the Equipment and Field
+Service entitlements and lists only serviceable equipment linked to that
+account. The job starts open with the approved quote title and appears in
+the existing Field Service workspace and customer history. The quote's
+recorded acceptance remains unchanged. Replaying the same conversion for
+the same equipment returns the original job. A different asset conflicts.
+The server checks entitlements and locks the quote while saving the job,
+scoped relationship and audit records in one transaction.
+
+Migration 032 adds nullable service job and equipment references to the
+quote. Composite foreign keys bind the quote, equipment and job to the
+same tenant and customer. Existing quotes retain their original records.
 
 To roll back a failed upgrade, stop application writes, restore a verified
 pre-upgrade snapshot to the compatible database version and start the previous

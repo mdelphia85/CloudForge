@@ -6,7 +6,16 @@ import { requireLicensedModule } from "@/server/license-entitlements";
 import { audit, optionalText, parseDate, requireUuid, shortText } from "@/server/phase4/shared";
 
 type Customer = { id: string; status: string; company_name: string };
-type Quote = { id: string; status: string; current_revision: number; project_id: string | null; expired: boolean; created_by: string };
+type Quote = {
+  status: string;
+  current_revision: number;
+  project_id: string | null;
+  service_asset_id: string | null;
+  service_job_id: string | null;
+  title: string;
+  expired: boolean;
+  created_by: string;
+};
 type Body = Record<string, unknown>;
 
 function identifier(value: unknown, label: string) {
@@ -56,11 +65,12 @@ async function saveRevision(client: PoolClient, user: AuthenticatedUser, custome
   await audit(client,user,"customer.quote.revised","customer",customer.id,{ quoteId, revision, lineCount: lines.length });
 }
 
-export async function listCustomerQuotes(client: PoolClient, organization: string, customer: string) {
+export async function listCustomerQuotes(client: PoolClient, organization: string, customer: string, includeService: boolean) {
   const scope = [organization,customer];
   const quotes = await client.query(
-    `SELECT id,quote_number,opportunity_id,project_id,current_revision,status,decision_reference
-       FROM customer_quotes WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 50`, scope,
+    `SELECT id,quote_number,opportunity_id,project_id,CASE WHEN $3 THEN service_job_id END AS service_job_id,
+       current_revision,status,decision_reference
+       FROM customer_quotes WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 50`, [...scope,includeService],
   );
   if (!quotes.rows.length) return [];
   const revisions = await client.query(
@@ -112,7 +122,7 @@ export async function changeCustomerQuote(client: PoolClient, user: Authenticate
   }
   const id = requireUuid(body.id, "Quote");
   const { rows } = await client.query<Quote>(
-    `SELECT q.id,q.status,q.current_revision,q.project_id,r.created_by,
+    `SELECT q.status,q.current_revision,q.project_id,q.service_asset_id,q.service_job_id,r.title,r.created_by,
        r.valid_until < (now() AT TIME ZONE 'UTC')::date AS expired
        FROM customer_quotes q JOIN customer_quote_revisions r
          ON r.organization_id=q.organization_id AND r.customer_id=q.customer_id AND r.quote_id=q.id AND r.revision=q.current_revision
@@ -134,6 +144,33 @@ export async function changeCustomerQuote(client: PoolClient, user: Authenticate
     return { id };
   }
   requireRole(user,"admin");
+  if (action === "convert_service") {
+    if (quote.status !== "accepted") throw new HttpError(409,"QUOTE_NOT_ACCEPTED","Record the customer's acceptance before creating a field service job.");
+    if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
+      await requireLicensedModule(client,user.organizationId,"field_service");
+      await requireLicensedModule(client,user.organizationId,"equipment");
+    }
+    const assetId = requireUuid(body.asset_id, "Equipment").toLowerCase();
+    if (quote.service_job_id) {
+      if (assetId !== quote.service_asset_id) throw new HttpError(409,"QUOTE_SERVICE_CONFLICT","This quote already created a field service job for different equipment.");
+      return { id, serviceJobId: quote.service_job_id };
+    }
+    if (customer.status !== "active") throw new HttpError(409,"CUSTOMER_NOT_ACTIVE","Activate this customer before creating a field service job.");
+    const asset = await client.query<{ project_id: string | null }>(
+      `SELECT project_id FROM engineering_assets WHERE organization_id=$1 AND customer_id=$2 AND id=$3 AND status<>'retired' FOR SHARE`,
+      [...scope,assetId],
+    );
+    if (!asset.rowCount) throw new HttpError(404,"CUSTOMER_EQUIPMENT_NOT_FOUND","Serviceable equipment was not found for this customer.");
+    const job = await client.query<{ id: string }>(
+      `INSERT INTO field_service_jobs(organization_id,project_id,asset_id,title,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id`,
+      [user.organizationId,asset.rows[0].project_id,assetId,quote.title,user.id],
+    );
+    const serviceJobId = job.rows[0].id;
+    await client.query("UPDATE customer_quotes SET service_asset_id=$4,service_job_id=$5 WHERE organization_id=$1 AND customer_id=$2 AND id=$3",[...scope,id,assetId,serviceJobId]);
+    await audit(client,user,"field service job.created","field_service_jobs",serviceJobId,{quoteId:id,assetId});
+    await audit(client,user,"customer.quote.converted_to_service","customer",customer.id,{quoteId:id,serviceJobId});
+    return { id, serviceJobId };
+  }
   if (action === "convert") {
     if (quote.status !== "accepted") throw new HttpError(409,"QUOTE_NOT_ACCEPTED","Record the customer's acceptance before creating a project.");
     if (quote.project_id) return { id, projectId: quote.project_id };

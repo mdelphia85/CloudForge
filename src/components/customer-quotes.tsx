@@ -9,7 +9,7 @@ export type QuoteRevision = {
 };
 export type CustomerQuote = {
   id: string; quote_number: string; current_revision: number; status: string;
-  project_id: string | null; decision_reference: string; revisions: QuoteRevision[];
+  project_id: string | null; service_job_id: string | null; decision_reference: string; revisions: QuoteRevision[];
 };
 type Props = {
   quotes: CustomerQuote[];
@@ -19,6 +19,7 @@ type Props = {
   editable: boolean;
   isAdmin: boolean;
   canCreateProject: boolean;
+  serviceEquipment: { id: string; code?: string; name: string }[] | null;
   busy: boolean;
   save: (payload: Record<string, unknown>) => Promise<boolean>;
 };
@@ -28,7 +29,7 @@ const button = "rounded border border-teal-800 bg-white px-3 py-2 text-sm font-s
 const control = "mt-1 block w-full min-w-0 rounded border border-slate-500 p-2 text-sm";
 const blank = { description: "", quantity: "1", unit_price: "", discount_percent: "0" };
 
-export default function CustomerQuotes({ quotes, opportunities, customerId, actorId, editable, isAdmin, canCreateProject, busy, save }: Props) {
+export default function CustomerQuotes({ quotes, opportunities, customerId, actorId, editable, isAdmin, canCreateProject, serviceEquipment, busy, save }: Props) {
   const [editor, setEditor] = useState<{ quote?: CustomerQuote; previous?: QuoteRevision }>();
   const [lines, setLines] = useState<(Line & { key: number })[]>([]);
   const [selected, setSelected] = useState<{ quote: string; detail: QuoteRevision }>();
@@ -115,6 +116,7 @@ export default function CustomerQuotes({ quotes, opportunities, customerId, acto
         <p className="text-sm">Revision {current.revision} · {current.expired && ["draft","approved"].includes(quote.status) ? "expired" : quote.status} · {current.currency} {current.total}</p>
         {quote.decision_reference && <p className="break-words text-sm">Recorded customer reference: {quote.decision_reference}</p>}
         {quote.project_id && <p className="text-sm">Created project appears in this customer’s project history.</p>}
+        {quote.service_job_id && <p className="text-sm">Created job appears in this customer’s field service history.</p>}
         <div className="flex flex-wrap gap-2">
           {quote.revisions.map(revision => <button className={button} key={revision.revision} disabled={busy || historyPending} onClick={() => void openRevision(quote,revision.revision)}>View revision {revision.revision}</button>)}
           {editable && quote.status !== "accepted" && quote.current_revision < 20 && <button className={button} onClick={() => edit(quote)}>Revise quote</button>}
@@ -140,6 +142,18 @@ export default function CustomerQuotes({ quotes, opportunities, customerId, acto
           <label>Project name<input className={control} name="project_name" required maxLength={200} defaultValue={current.title} /></label>
           <button className={button}>Create project from quote</button>
         </form>}
+        {editable && isAdmin && quote.status === "accepted" && !quote.service_job_id && serviceEquipment && (
+          serviceEquipment.length ? <form className="space-y-2" onSubmit={event => {
+            event.preventDefault();
+            void action("convert_service", Object.fromEntries(new FormData(event.currentTarget)));
+          }}>
+            <label>Equipment for field service<select className={control} name="asset_id" defaultValue="" required>
+              <option value="">Choose equipment</option>
+              {serviceEquipment.map(asset => <option key={asset.id} value={asset.id}>{asset.code ? `${asset.code} · ${asset.name}` : asset.name}</option>)}
+            </select></label>
+            <button className={button} disabled={busy}>Create field service job from quote</button>
+          </form> : <p className="text-sm text-slate-600">Link serviceable equipment to this customer before creating a field service job.</p>
+        )}
         {selected?.quote === quote.id && <div className="rounded border border-slate-300 p-3 text-sm">
           <h5 className="font-semibold">Revision {selected.detail.revision} · {selected.detail.title}</h5>
           <p>Valid through {selected.detail.valid_until} (UTC)</p>

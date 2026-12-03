@@ -1451,3 +1451,12 @@ persisted service request tests. Customer project, document, maintenance and
 report publication, external security review and site support policy remain
 part of the approved scope and require qualification. Hosted evidence is
 associated with the exact head of draft PR #24.
+
+The follow-up for gates 1, 6, 7, 8 and 12 applies migration 032 and turns
+an accepted customer quote into one existing Field Service job. The
+PostgreSQL 18.7 integration fixture uses two signed tenants and distinct
+customers in the same tenant. It checks administrator approval, replay,
+cross-customer and cross-tenant denial, and field-service entitlement
+withdrawal. The job follows the existing scheduled, in-progress and
+completed lifecycle, with the final status visible in customer history.
+The new association remains subject to full commercial gate qualification.

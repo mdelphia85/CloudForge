@@ -27,6 +27,7 @@ type CustomerDetail = {
   unlinkedEquipment: Option[];
   canLinkProjects: boolean;
   canLinkEquipment: boolean;
+  canCreateQuoteService: boolean;
 };
 type List = { customers: Customer[]; next: string | null; canEdit: boolean; isAdmin: boolean };
 type Kind = "update" | "facility" | "contact" | "opportunity" | "activity";
@@ -325,6 +326,7 @@ export default function CustomerWorkspace() {
           {detail && <CustomerQuotes key={detail.customer.id} customerId={detail.customer.id}
             quotes={detail.quotes} opportunities={detail.opportunities} actorId={detail.actorId}
             editable={editableCustomer} busy={busy} isAdmin={list.isAdmin} canCreateProject={detail.canLinkProjects}
+            serviceEquipment={detail.canCreateQuoteService ? detail.equipment.filter(asset => asset.status !== "retired") : null}
             save={payload => run(async () => {
               await request("/api/customers/" + detail.customer.id, "PATCH", { action: "quote", ...payload });
               setNotice("Quote updated.");
