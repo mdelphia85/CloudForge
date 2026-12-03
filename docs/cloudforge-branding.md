@@ -215,6 +215,18 @@ See [draft PR #25](https://github.com/mdelphia85/CloudForge/pull/25) for the
 exact branding SHA, hosted results and screenshot artifact. Manual
 assistive-technology and owner visual acceptance remain open.
 
+### Accepted quote to Field Service
+
+The branding build incorporates commercial candidate
+`8503355f48bf48206f998e869f25995381aec2f1`. A Chromium fixture running
+against disposable PostgreSQL 18.7 exercised approved quote conversion to
+an existing customer asset, reloaded the customer record and checked the
+persisted Field Service job. The CRM and maintenance views fit all seven
+widths without a scoped axe violation. With branding assets blocked at
+390 px, the shared footer kept the exact tagline and developer credit.
+The responsive proof files use the `branding-quote-service` prefix in
+the CMMS and CRM evidence directory. The approved artwork is unchanged.
+
 ### Customer Portal
 
 The branding branch incorporates the dedicated customer portal from commercial

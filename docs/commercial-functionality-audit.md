@@ -271,3 +271,10 @@ denial, replay prevention, service request reconciliation, cross-customer
 and cross-tenant denial, recovery-mode restrictions, and session revocation.
 The customer app can serve approved customer data without sharing internal
 CRM contacts, pricing, or operational files.
+
+The existing customer detail mutation also converts an accepted quote into
+a scoped Field Service job. Migration 032 adds the foreign keys without
+changing the handler inventory. The restricted-role integration fixture
+checks one job after concurrent calls, entitlement revocation, denial
+before customer acceptance, unrelated customers and tenants, audited
+creation, and closure using the existing Field Service API.

@@ -34,6 +34,7 @@ import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/ro
 import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
 import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
 import * as workOrderChecklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
+import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
@@ -1116,7 +1117,7 @@ it("qualifies controlled maintenance intake, scheduling, completion and independ
   ]);
 });
 
-it("calculates exact quote revisions and converts approved customer acceptance into one linked project", async () => {
+it("calculates exact quote revisions and converts accepted quotes into scoped project and service records", async () => {
   const create = (code: string, cookie: string) => call(customers.POST,{
     method:"POST",path:"/api/customers",cookie,body:{code,company_name:"Synthetic Quote Customer",status:"active"},
   });
@@ -1126,6 +1127,23 @@ it("calculates exact quote revisions and converts approved customer acceptance i
   expect(secondAccount.status).toBe(201);
   const customerId = account.body.id;
   const path = "/api/customers/" + customerId;
+  const equipment = async (code: string, cookie: string, owner?: string) => {
+    const asset = await call(request=>resources.POST(request,{params:Promise.resolve({resource:"assets"})}),{
+      method:"POST",path:"/api/operations/assets",cookie,body:{asset_tag:code,name:code,customer_site:"Synthetic quote site"},
+    });
+    expect(asset.status,JSON.stringify(asset.body)).toBe(201);
+    if (owner) {
+      const link = await call(request=>customerDetail.PATCH(request,{params:Promise.resolve({id:owner})}),{
+        method:"PATCH",path:"/api/customers/"+owner,cookie:a.admin.cookie,body:{action:"link",resource:"equipment",id:asset.body.id},
+      });
+      expect(link.status,JSON.stringify(link.body)).toBe(200);
+    }
+    return asset.body.id;
+  };
+  const assetId = await equipment("QUOTE-SERVICE-ASSET",a.operator.cookie,customerId);
+  const alternateAssetId = await equipment("QUOTE-ALTERNATE-ASSET",a.operator.cookie,customerId);
+  const unrelatedAssetId = await equipment("QUOTE-UNRELATED-ASSET",a.operator.cookie,secondAccount.body.id);
+  const foreignAssetId = await equipment("QUOTE-FOREIGN-ASSET",bCookie);
   const change = (cookie: string, payload: object, id = customerId) => call(
     request => customerDetail.PATCH(request,{params:Promise.resolve({id})}),
     { method:"PATCH",path:"/api/customers/"+id,cookie,body:{action:"quote",...payload} },
@@ -1167,6 +1185,8 @@ it("calculates exact quote revisions and converts approved customer acceptance i
   expect(revision3.status).toBe(200);
   expect((await transition("approve",a.admin.cookie,3)).status).toBe(200);
   expect((await transition("convert",a.admin.cookie,3,{project_code:"CRM-Q-PROJECT",project_name:"Accepted quote project"})).status).toBe(409);
+  const service = (actor: string, asset_id = assetId) => transition("convert_service",actor,3,{asset_id});
+  expect((await service(a.admin.cookie)).status).toBe(409);
   expect((await transition("accept",a.admin.cookie,3,{decision_reference:"Synthetic approval reference"})).status).toBe(200);
   const conversion = await Promise.all([
     transition("convert",a.admin.cookie,3,{project_code:"CRM-Q-PROJECT",project_name:"Accepted quote project"}),
@@ -1179,6 +1199,41 @@ it("calculates exact quote revisions and converts approved customer acceptance i
   expect((await read(a.admin.cookie)).body.quotes).toMatchObject([{
     id:quote,status:"accepted",project_id:conversion[0].body.projectId,decision_reference:"Synthetic approval reference",
   }]);
+  expect((await service(a.operator.cookie)).status).toBe(403);
+  expect((await service(bCookie)).status).toBe(404);
+  expect((await service(a.admin.cookie,unrelatedAssetId)).status).toBe(404);
+  expect((await service(a.admin.cookie,foreignAssetId)).status).toBe(404);
+  const serviceConversions = await Promise.all([service(a.admin.cookie),service(a.admin.cookie)]);
+  expect(serviceConversions.map(result=>result.status),JSON.stringify(serviceConversions)).toEqual([200,200]);
+  const serviceJobId = serviceConversions[0].body.serviceJobId;
+  expect(serviceConversions[1].body.serviceJobId).toBe(serviceJobId);
+  expect((await service(a.admin.cookie,alternateAssetId)).status).toBe(409);
+  const records = await testPool().query("SELECT id,asset_id,title,status FROM field_service_jobs WHERE organization_id=$1 AND title='Service proposal'",[aOrg]);
+  expect(records.rows).toEqual([{id:serviceJobId,asset_id:assetId,title:"Service proposal",status:"open"}]);
+  const updatedAccount = (await read(a.admin.cookie)).body;
+  expect(updatedAccount.quotes).toMatchObject([{id:quote,service_job_id:serviceJobId}]);
+  expect(updatedAccount.service).toMatchObject([{id:serviceJobId,status:"open",equipment:"QUOTE-SERVICE-ASSET"}]);
+  expect(updatedAccount.history.filter((entry:{action:string})=>entry.action==="customer.quote.converted_to_service")).toHaveLength(1);
+  const serviceLicenseRestricted = await license(aOrg,3,["crm","equipment"],5_000);
+  try {
+    expect(await service(a.admin.cookie)).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+    expect((await read(a.admin.cookie)).body).toMatchObject({quotes:[{service_job_id:null}],service:[],canCreateQuoteService:false});
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[serviceLicenseRestricted]);
+  }
+  const updateService = (cookie: string,status: string) => call(
+    request=>fieldServiceUpdate.POST(request,{params:Promise.resolve({id:serviceJobId})}),{
+      method:"POST",path:`/api/operations/service/${serviceJobId}/updates`,cookie,
+      body:{updateType:"status",status,notes:"Synthetic quote-to-service lifecycle verification"},
+    },
+  );
+  expect((await updateService(a.operator.cookie,"completed")).status).toBe(409);
+  expect((await updateService(bCookie,"scheduled")).status).toBe(404);
+  for (const status of ["scheduled","in_progress","completed"]) {
+    expect((await updateService(a.operator.cookie,status)).status).toBe(201);
+  }
+  expect((await read(a.admin.cookie)).body.service).toMatchObject([{id:serviceJobId,status:"completed"}]);
+  await expect(testPool().query("UPDATE customer_quotes SET service_asset_id=$2 WHERE id=$1",[quote,unrelatedAssetId])).rejects.toThrow();
   await expect(testPool().query("UPDATE customer_quote_lines SET unit_price=99 WHERE quote_id=$1 AND revision=1",[quote])).rejects.toThrow();
 });
 

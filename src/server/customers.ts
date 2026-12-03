@@ -154,7 +154,8 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     const facilities = (await client.query("SELECT * FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 200", scope)).rows;
     const contacts = (await client.query("SELECT * FROM customer_contacts WHERE organization_id=$1 AND customer_id=$2 ORDER BY name,id LIMIT 200", scope)).rows;
     const opportunities = (await client.query("SELECT * FROM customer_opportunities WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 200", scope)).rows;
-    const quotes = await listCustomerQuotes(client,user.organizationId,id);
+    const fieldServiceAllowed = !modules || modules.includes("field_service");
+    const quotes = await listCustomerQuotes(client,user.organizationId,id,fieldServiceAllowed);
     const portalAccounts = await listPortalAccounts(client,user,id);
     const activities = (await client.query("SELECT * FROM customer_activities WHERE organization_id=$1 AND customer_id=$2 ORDER BY occurred_at DESC,id LIMIT 100", scope)).rows;
     const history = (await client.query("SELECT action,actor_user_id,details,occurred_at FROM audit_events WHERE organization_id=$1 AND entity_type='customer' AND entity_id=$2 ORDER BY occurred_at DESC LIMIT 100", scope)).rows;
@@ -164,14 +165,15 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     const maintenance = (!modules || modules.includes("equipment")) ? (await client.query(
       "SELECT m.id,m.title,m.status,a.asset_tag AS equipment FROM maintenance_work_orders m JOIN engineering_assets a ON a.id=m.asset_id AND a.organization_id=m.organization_id WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY m.created_at DESC,m.id LIMIT 100", scope,
     )).rows : [];
-    const service = (!modules || modules.includes("field_service")) ? (await client.query(
+    const service = fieldServiceAllowed ? (await client.query(
       "SELECT j.id,j.title,j.status,a.asset_tag AS equipment FROM field_service_jobs j JOIN engineering_assets a ON a.id=j.asset_id AND a.organization_id=j.organization_id WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY j.created_at DESC,j.id LIMIT 100", scope,
     )).rows : [];
     const canLinkProjects = user.role === "admin" && (!modules || modules.includes("projects"));
     const canLinkEquipment = user.role === "admin" && (!modules || modules.includes("equipment"));
+    const canCreateQuoteService = record.status === "active" && canLinkEquipment && fieldServiceAllowed;
     const unlinkedProjects = canLinkProjects ? (await client.query("SELECT id,code,name FROM projects WHERE organization_id=$1 AND customer_id IS NULL ORDER BY code LIMIT 200", [user.organizationId])).rows : [];
     const unlinkedEquipment = canLinkEquipment ? (await client.query(`SELECT a.id,a.asset_tag AS code,a.name FROM engineering_assets a LEFT JOIN projects p ON p.id=a.project_id AND p.organization_id=a.organization_id WHERE a.organization_id=$1 AND a.customer_id IS NULL AND (p.customer_id IS NULL OR p.customer_id=$2) ORDER BY a.asset_tag LIMIT 200`, scope)).rows : [];
-    return { customer: record, facilities, contacts, opportunities, quotes, portalAccounts, activities, history, members, projects, equipment, maintenance, service, unlinkedProjects, unlinkedEquipment, canLinkProjects, canLinkEquipment, actorId: user.id };
+    return { customer: record, facilities, contacts, opportunities, quotes, portalAccounts, activities, history, members, projects, equipment, maintenance, service, unlinkedProjects, unlinkedEquipment, canLinkProjects, canLinkEquipment, canCreateQuoteService, actorId: user.id };
   });
 }
 
