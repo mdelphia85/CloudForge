@@ -27,7 +27,7 @@ type ReorderRequest = {
   id: string; sku: string; name: string; quantity: string; status: string;
   createdAt: string; reference: string; autoReorderEnabled: boolean;
 };
-type AuthStatus = { setupRequired: boolean; setupEnabled: boolean; user: User | null; mfaRequired?:boolean; passwordRecoveryEnabled?: boolean };
+type AuthStatus = { setupRequired: boolean; setupEnabled: boolean; user: User | null; mfaRequired?:boolean; passwordRecoveryEnabled?: boolean; canOpenCustomers?: boolean };
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
@@ -42,6 +42,7 @@ function formatTime(value: string) {
 
 export default function InventoryWorkspace() {
   const [user, setUser] = useState<User | null>(null);
+  const [canOpenCustomers, setCanOpenCustomers] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [setupEnabled, setSetupEnabled] = useState(false);
   const [passwordRecoveryEnabled, setPasswordRecoveryEnabled] = useState(false);
@@ -83,6 +84,7 @@ export default function InventoryWorkspace() {
       setMfaRequired(Boolean(status.mfaRequired));
       setPasswordRecoveryEnabled(Boolean(status.passwordRecoveryEnabled));
       setUser(status.user);
+      setCanOpenCustomers(Boolean(status.canOpenCustomers));
       if (status.user && (!status.mfaRequired || status.user.mfaEnabled)) await refreshItems();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to connect to CloudForge.");
@@ -101,6 +103,7 @@ export default function InventoryWorkspace() {
         setMfaRequired(Boolean(status.mfaRequired));
         setPasswordRecoveryEnabled(Boolean(status.passwordRecoveryEnabled));
         setUser(status.user);
+        setCanOpenCustomers(Boolean(status.canOpenCustomers));
         if (status.user && (!status.mfaRequired || status.user.mfaEnabled)) {
           const [result,queue] = await Promise.all([
             requestJson<{ items: Item[] }>("/api/inventory"),
@@ -162,6 +165,8 @@ export default function InventoryWorkspace() {
       });
       if (result.user && endpoint.startsWith("/api/auth/")) {
         setUser(result.user);
+        const status = await requestJson<AuthStatus>("/api/auth/status");
+        setCanOpenCustomers(Boolean(status.canOpenCustomers));
         if (endpoint === "/api/auth/bootstrap") setSetupRequired(false);
       }
       setModal(null);
@@ -390,6 +395,7 @@ export default function InventoryWorkspace() {
           <p className="nav-label">Modules</p>
           <span className="nav-item active" aria-current="page"><Package size={17} /><span>Inventory</span><span className="nav-count">{items.length}</span></span>
           <Link className="nav-item" href="/operations"><ClipboardList size={17} /><span>Operations</span></Link>
+          {canOpenCustomers && <Link className="nav-item" href="/operations/customers"><Users size={17} /><span>Customers &amp; CRM</span></Link>}
           <Link className="nav-item" href="/operations/phase3"><Truck size={17} /><span>Purchasing & planning</span></Link>
           <Link className="nav-item" href="/operations/equipment"><Wrench size={17} /><span>Equipment & maintenance</span></Link>
           <Link className="nav-item" href="/operations/plc-monitoring"><span>PLC Live Monitoring</span></Link>

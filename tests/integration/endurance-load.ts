@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { STRONG_PASSWORD, testPool } from "./harness";
 
-type Tenant = { id: string; email: string; location: string; cookie: string; receipts: number; planId: string };
+type Tenant = {
+  id: string; email: string; location: string; cookie: string; receipts: number; planId: string;
+  customerId: string; assetId: string; workRequests: number;
+};
 type RequestOptions = { cookie?: string; data?: object; status?: number };
 const origin = "http://127.0.0.1:3024";
 const sku = "ENDURANCE-FIXTURE";
@@ -15,7 +18,7 @@ const reads = [
   "/api/operations/documents", "/api/operations/production/resources",
   "/api/operations/maintenance/work-orders", "/api/operations/service",
   "/api/operations/analytics/reliability", "/api/operations/overview",
-  "/api/operations/phase3/options", "/api/auth/organization",
+  "/api/operations/phase3/options", "/api/auth/organization", "/api/customers",
 ];
 
 export async function runEndurance(root: string, ids: [string, string], firstEmail: string, seconds: number) {
@@ -29,9 +32,10 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     appendFileSync(join(evidenceDirectory, name + ".jsonl"), JSON.stringify(value) + "\n");
   const tenants: Tenant[] = ids.map((id, index) => ({
     id, email: index ? "second-tenant-admin@example.test" : firstEmail,
-    location: "Endurance Plant " + index, cookie: "", receipts: 0, planId: "",
+    location: "Endurance Plant " + index, cookie: "", receipts: 0, planId: "", customerId: "", assetId: "", workRequests: 0,
   }));
-  const clients = short ? 4 : 50;
+  const clients = short ? Number(process.env.CLOUDFORGE_ENDURANCE_PILOT_CLIENTS ?? "4") : 50;
+  assert.ok([4,50,100,200].includes(clients), "Pilot client count must be 4, 50, 100 or 200.");
   const database = testPool();
   const protocol = await database.query("SELECT current_setting('server_version') AS version, pg_current_wal_lsn() AS wal");
   assert.match(protocol.rows[0].version, /^18\.7\b/);
@@ -41,7 +45,8 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   };
   assert.ok(diskMiB() >= (short ? 64 : 6144), "Insufficient post-build free disk.");
   record("run", { sha: process.env.CANDIDATE_SHA ?? null, database: protocol.rows[0].version, clients, seconds,
-    productionBuild: "Next.js standalone", postBuildDiskMiB: diskMiB(), pilot: short });
+    productionBuild: "Next.js standalone", postBuildDiskMiB: diskMiB(), pilot: short,
+    readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true });
 
   let child: ChildProcess | undefined;
   async function start() {
@@ -142,6 +147,11 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       const asset = await request("/api/operations/assets", { cookie: tenant.cookie, status: 201, data: {
         asset_tag: "ENDURANCE-ASSET", name: tenant.location, customer_site: tenant.location, project_id: project.body.id,
       } });
+      tenant.assetId = asset.body.id;
+      const account = await request("/api/customers", { cookie: tenant.cookie, status: 201, data: {
+        code: "ENDURANCE-CUSTOMER", company_name: tenant.location, status: "active",
+      } });
+      tenant.customerId = account.body.id;
       const plan = await request("/api/operations/maintenance/plans", { cookie: tenant.cookie, status: 201, data: {
         assetId: asset.body.id, name: "Endurance maintenance plan", triggerType: "calendar", intervalDays: 7,
         nextDueAt: new Date(Date.now() - 3_600_000).toISOString(),
@@ -189,14 +199,28 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
                 await recordWork("/api/inventory/movements", { cookie: tenant.cookie, data, status: 409 });
                 duplicates++;
                 await recordWork("/api/operations/maintenance/scheduler", { cookie: tenant.cookie, data: {} });
+                const work = { assetId: tenant.assetId, title: "Endurance controlled work",
+                  controlledWorkflow: true, idempotencyKey: "endurance-controlled-" + phase + "-" + index + "-" + step };
+                const created = await recordWork("/api/operations/maintenance/work-orders", { cookie: tenant.cookie, data: work, status: 201 });
+                const duplicate = await recordWork("/api/operations/maintenance/work-orders", { cookie: tenant.cookie, data: work, status: 201 });
+                assert.equal(duplicate.body.id,created.body.id);
+                tenant.workRequests++;
+                duplicates++;
                 await recordWork("/api/inventory", { status: 401 });
                 denials++;
                 await recordWork("/api/auth/organization", { cookie: tenant.cookie,
                   data: { organizationId: tenants[1 - index].id }, status: 403 });
                 denials++;
+                await recordWork("/api/customers/" + tenants[1 - index].customerId, { cookie: tenant.cookie, status: 404 });
+                denials++;
               }
-              const path = reads[step % reads.length];
+              const path = step % (reads.length + 1) === reads.length ? "/api/customers/" + tenant.customerId : reads[step % (reads.length + 1)];
               const result = await recordWork(path, { cookie: tenant.cookie });
+              if (path.startsWith("/api/customers/")) assert.equal(result.body.customer.company_name, tenant.location);
+              if (path === "/api/customers") {
+                const accounts = result.body.customers.filter((value: { code: string }) => value.code === "ENDURANCE-CUSTOMER");
+                assert.deepEqual(accounts.map((account: { id: string }) => account.id), [tenant.customerId]);
+              }
               if (path === "/api/auth/organization") await verifyScope(tenant, result);
               if (path === "/api/operations/projects") {
                 const matches = result.body.records.filter((item: { code: string }) => item.code === "ENDURANCE-PROJECT");
@@ -243,7 +267,12 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       [tenants.map(tenant => tenant.planId)],
     );
     assert.deepEqual(scheduled.rows, expected.map(row => ({ organization_id: row.organization_id, jobs: 1 })));
-    record("reconciliation", { tenants: expected, scheduled: scheduled.rows, passed: true });
+    const controlled = await database.query(
+      "SELECT organization_id,count(*)::int AS work_requests FROM maintenance_work_orders WHERE intake_key LIKE 'endurance-controlled-%' GROUP BY organization_id ORDER BY organization_id",
+    );
+    assert.deepEqual(controlled.rows, tenants.map(tenant => ({ organization_id: tenant.id, work_requests: tenant.workRequests }))
+      .sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
+    record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, passed: true });
     assert.ok(measuredMs >= seconds * 1000);
   } catch (error) {
     failure ??= error;

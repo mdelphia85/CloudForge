@@ -1416,3 +1416,26 @@ The 200-client workload still exceeds the provisional target. Retain the raw
 JSON and regression output in the emergency qualification evidence directory.
 The observations are short isolated comparisons. Production-equivalent
 load, repeated windows, and emergency-module endurance remain open.
+
+## CRM and CMMS qualification additions
+
+The owner-confirmed current-release scope includes comprehensive CMMS,
+centralized CRM and the original AI and voice capabilities. Migrations 028
+through 030 add customer identity and relationships, controlled maintenance,
+and exact-decimal quote revisions. The [scope register](original-product-traceability.md)
+tracks open requirements and the [module guide](commercial-crm-cmms.md)
+records operator workflows and rollback prerequisites.
+
+New fixture evidence advances gates 1, 6, 7, 8 and 12. The two-license sandbox
+verifies the CRM entitlement and tenant scope, quote-to-project conversion,
+work-order scheduling and completion, alarm-to-maintenance linkage, and
+preservation of historical customer text during migration. Full module and
+role qualification, the restricted customer portal, financial reports,
+broader AI workflows and production-equivalent staging remain open.
+
+The revised production-mode test harness includes customer reads and
+controlled maintenance writes and checks transactional reconciliation in
+both tenants. Prior environment and endurance figures retain their original
+commit and workload scope. The expanded commercial candidate requires
+its own performance and recovery evidence. The technical and commercial
+release decisions remain NO-GO.

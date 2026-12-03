@@ -2,7 +2,7 @@ import "server-only";
 import { createPublicKey, verify } from "node:crypto";
 
 const MODULES = [
-  "inventory", "projects", "engineering", "production", "purchasing", "field_service", "equipment", "telemetry",
+  "inventory", "projects", "engineering", "production", "purchasing", "field_service", "equipment", "telemetry", "crm",
 ] as const;
 export type LicenseModule = typeof MODULES[number];
 export type LicenseClaims = {

@@ -205,17 +205,25 @@ describe("Phase 2 BOM migration provenance", () => {
     expect(migrated.status, migrated.output).toBe(0);
     const organization = (await testPool().query("SELECT id FROM organizations WHERE identifier='existing-installation'")).rows[0].id;
     for (const [index, table] of tables.entries()) {
-      // New inventory columns are intentionally additive; compare all original
-      // business fields and separately assert the safe default-off policy.
-      const newInventoryColumns = table === "inventory_items"
-        ? " - 'auto_reorder_enabled' - 'auto_reorder_quantity'"
-        : table === "sessions" ? " - 'mfa_verified' - 'mfa_recovery_authenticated'" : "";
+      // Compare the original fields. Verify defaults and unassigned customer
+      // relationships separately so legacy records cannot be silently linked.
+      const addedFields: Record<string, string[]> = {
+        inventory_items: ["auto_reorder_enabled", "auto_reorder_quantity"],
+        sessions: ["mfa_verified", "mfa_recovery_authenticated"],
+        projects: ["customer_id"],
+        engineering_assets: ["customer_id", "customer_facility_id"],
+      };
       const rows = await testPool().query(
-        `SELECT to_jsonb(t) - 'organization_id'${newInventoryColumns} AS data, organization_id FROM ${table} t ORDER BY 1`,
+        `SELECT to_jsonb(t) - 'organization_id' - $1::text[] AS data, organization_id FROM ${table} t ORDER BY 1`,
+        [addedFields[table] ?? []],
       );
       expect(rows.rows.map((row) => ({ data: row.data }))).toEqual(snapshots[index]);
       expect(rows.rows.every((row) => row.organization_id === organization)).toBe(true);
     }
+    expect((await testPool().query("SELECT customer_id FROM projects WHERE id=$1", [project.rows[0].id])).rows)
+      .toEqual([{ customer_id: null }]);
+    expect((await testPool().query("SELECT customer_id,customer_facility_id FROM engineering_assets WHERE id=$1", [asset.rows[0].id])).rows)
+      .toEqual([{ customer_id: null, customer_facility_id: null }]);
     const policy = await testPool().query(
       "SELECT auto_reorder_enabled, auto_reorder_quantity::text FROM inventory_items WHERE sku='LEGACY-1'",
     );

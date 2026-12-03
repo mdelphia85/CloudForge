@@ -12,6 +12,8 @@ import {
 } from "./harness";
 import { hashPassword } from "@/server/password";
 import * as inventory from "@/app/api/inventory/route";
+import * as customers from "@/app/api/customers/route";
+import * as customerDetail from "@/app/api/customers/[id]/route";
 import * as movements from "@/app/api/inventory/movements/route";
 import * as reorder from "@/app/api/inventory/reorder/route";
 import * as resources from "@/app/api/operations/[resource]/route";
@@ -23,7 +25,11 @@ import * as organization from "@/app/api/auth/organization/route";
 import * as maintenanceOptions from "@/app/api/operations/maintenance/options/route";
 import * as maintenancePlans from "@/app/api/operations/maintenance/plans/route";
 import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/route";
+import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
+import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
+import * as workOrderChecklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
+import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
 import * as purchaseOrders from "@/app/api/operations/purchase-orders/route";
 import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/status/route";
@@ -72,7 +78,7 @@ function asAppRoleDatabaseUrl(original:string):string {
   value.password=APP_DB_PASSWORD;
   return value.toString();
 }
-const allModules = ["inventory","projects","engineering","production","purchasing","field_service","equipment","telemetry"];
+const allModules = ["inventory","projects","engineering","production","purchasing","field_service","equipment","telemetry","crm"];
 
 async function license(orgId:string,seats:number,modules=allModules,issuedOffsetMs=60_000) {
   const issuedAt=new Date(Date.now()-issuedOffsetMs).toISOString();
@@ -324,6 +330,9 @@ it("advertises only the active tenant's signed module selection without broadeni
     expect(bOverview.headers.get("X-CloudForge-Licensed-Modules")).toBe(allModules.join(","));
     expect((await bOverview.json()).projects).toEqual([]);
     expect(await resourceGet("documents", a.admin.cookie)).toMatchObject({ status: 403, body: { code: "MODULE_NOT_LICENSED" } });
+    expect(await call(customers.GET,{cookie:a.admin.cookie,path:"/api/customers"})).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+    expect((await call(h.status.GET,{cookie:a.admin.cookie,path:"/api/auth/status"})).body.canOpenCustomers).toBeUndefined();
+    expect((await call(h.status.GET,{cookie:bCookie,path:"/api/auth/status"})).body.canOpenCustomers).toBe(true);
     const unsigned = await overview.GET(new Request(path));
     expect(unsigned.status).toBe(401);
     expect(unsigned.headers.get("X-CloudForge-Licensed-Modules")).toBeNull();
@@ -923,3 +932,281 @@ if (process.env.CLOUDFORGE_ENDURANCE_SECONDS) {
     await runEndurance(root, [aOrg, bOrg], a.admin.email, Number(process.env.CLOUDFORGE_ENDURANCE_SECONDS));
   }, 7_500_000);
 }
+
+it("persists the customer, facility, contact, opportunity and activity lifecycle under licensed tenant boundaries", async () => {
+  const path = "/api/customers";
+  const create = (cookie: string | undefined, code: string, company_name: string) =>
+    call(customers.POST, { path, method: "POST", cookie, body: { code, company_name } });
+  const list = (cookie?: string, query = "") => call(customers.GET, { path: path + query, cookie });
+  const read = (id: string, cookie?: string) => call(
+    request => customerDetail.GET(request, { params: Promise.resolve({ id }) }),
+    { path: path + "/" + id, cookie },
+  );
+  const edit = (id: string, cookie: string, body: object) => call(
+    request => customerDetail.PATCH(request, { params: Promise.resolve({ id }) }),
+    { path: path + "/" + id, method: "PATCH", cookie, body },
+  );
+
+  expect((await list()).status).toBe(401);
+  expect((await list(a.viewer.cookie)).status).toBe(403);
+  const first = await create(a.operator.cookie, "CRM-TEST", "First tenant account");
+  const other = await create(bCookie, "CRM-TEST", "Second tenant account");
+  const unrelated = await create(a.admin.cookie, "CRM-SEPARATE", "Separate customer");
+  expect(first.status, JSON.stringify(first.body)).toBe(201);
+  expect(other.status, JSON.stringify(other.body)).toBe(201);
+  expect(unrelated.status, JSON.stringify(unrelated.body)).toBe(201);
+  const id = first.body.id as string;
+  expect((await create(a.admin.cookie, "crm-test", "Duplicate account")).status).toBe(409);
+  expect((await read(id, bCookie)).status).toBe(404);
+  expect((await edit(id, bCookie, { action: "archive", version: 1 })).status).toBe(404);
+  const scoped = await list(a.admin.cookie, "?q=CRM-TEST");
+  expect(scoped.body.customers.map((entry: { id: string }) => entry.id)).toEqual([id]);
+  expect(scoped.cacheControl).toBe("private, no-store");
+
+  const facilities = await Promise.all([
+    edit(id, a.operator.cookie, { action: "facility", code: "PLANT-A", name: "Main facility" }),
+    edit(id, a.operator.cookie, { action: "facility", code: "PLANT-B", name: "Service facility" }),
+  ]);
+  for (const result of facilities) expect(result.status, JSON.stringify(result.body)).toBe(200);
+  const facilityId = facilities[0].body.id;
+  const contact = { action: "contact", name: "Fixture Contact", email: "fixture@example.test", contact_role: "primary", facility_id: facilityId };
+  expect((await edit(unrelated.body.id, a.admin.cookie, contact)).status).toBe(404);
+  const saved = await edit(id, a.operator.cookie, contact);
+  expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+  expect((await edit(id, a.operator.cookie, { ...contact, email: "FIXTURE@example.test" })).status).toBe(409);
+  expect((await edit(id, a.operator.cookie, { action: "activity", kind: "meeting", contact_id: saved.body.id, summary: "Synthetic discovery meeting" })).status).toBe(200);
+
+  const opportunity = await edit(id, a.operator.cookie, { action: "opportunity", title: "Fixture opportunity", currency: "USD", estimated_value: "123.45" });
+  expect(opportunity.status, JSON.stringify(opportunity.body)).toBe(200);
+  expect((await edit(id, a.operator.cookie, {
+    action: "opportunity", id: opportunity.body.id, version: 1, title: "Fixture opportunity", stage: "won", currency: "USD", estimated_value: "123.45",
+  })).status).toBe(200);
+
+  const detail = await read(id, a.admin.cookie);
+  expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+  expect(detail.body.customer).toMatchObject({ id, status: "active", version: 2 });
+  expect(detail.body.facilities).toHaveLength(2);
+  expect(detail.body.contacts).toHaveLength(1);
+  expect(detail.body.opportunities).toMatchObject([{ stage: "won", estimated_value: "123.45" }]);
+  expect(detail.body.activities).toMatchObject([{ kind: "meeting", contact_id: saved.body.id }]);
+
+  const updated = await Promise.all([
+    edit(id, a.operator.cookie, { action: "update", version: 2, company_name: "Updated account one", status: "active" }),
+    edit(id, a.operator.cookie, { action: "update", version: 2, company_name: "Updated account two", status: "active" }),
+  ]);
+  expect(updated.map(result => result.status).sort()).toEqual([200, 409]);
+  expect((await edit(id, a.operator.cookie, { action: "archive", version: 3 })).status).toBe(403);
+  expect((await edit(id, a.admin.cookie, { action: "archive", version: 3 })).status).toBe(200);
+  expect((await edit(id, a.admin.cookie, { ...contact, name: "Post-archive write" })).status).toBe(409);
+  expect((await list(a.admin.cookie, "?status=archived")).body.customers).toMatchObject([{ id, status: "archived" }]);
+  expect((await read(id, a.admin.cookie)).body.history.map((event: { action: string }) => event.action)).toContain("customer.archived");
+  expect((await testPool().query("SELECT status,version FROM customers WHERE organization_id=$1 AND id=$2", [aOrg,id])).rows).toEqual([{status:"archived",version:4}]);
+});
+
+it("links CRM to existing equipment and projects without assigning an asset to another customer's project", async () => {
+  const path = "/api/customers";
+  const create = (code: string) => call(customers.POST, {
+    path, cookie: a.admin.cookie, method: "POST", body: { code, company_name: code, status: "active" },
+  });
+  const one = await create("CRM-OWNER");
+  const two = await create("CRM-FOREIGN");
+  expect(one.status).toBe(201);
+  expect(two.status).toBe(201);
+  const project = await testPool().query<{ id: string }>(
+    "INSERT INTO projects(organization_id,code,name,customer,created_by) VALUES($1,'CRM-LINK','CRM project','Historical name',$2) RETURNING id",
+    [aOrg,a.admin.id],
+  );
+  const asset = await testPool().query<{ id: string }>(
+    "INSERT INTO engineering_assets(organization_id,asset_tag,name,project_id,customer_site,created_by) VALUES($1,'CRM-ASSET','CRM asset',$2,'Historical site',$3) RETURNING id",
+    [aOrg,project.rows[0].id,a.admin.id],
+  );
+  const assetId = asset.rows[0].id;
+  const projectId = project.rows[0].id;
+  const link = (id: string, resource: string, recordId: string, cookie = a.admin.cookie) => call(
+    request => customerDetail.PATCH(request, { params: Promise.resolve({ id }) }),
+    { path: path + "/" + id, cookie, method: "PATCH", body: { action: "link", resource, id: recordId } },
+  );
+  expect((await link(one.body.id, "project", projectId, a.operator.cookie)).status).toBe(403);
+  expect((await link(one.body.id, "project", projectId)).status).toBe(200);
+  expect((await link(two.body.id, "equipment", assetId)).status).toBe(409);
+  expect((await link(one.body.id, "equipment", assetId)).status).toBe(200);
+  const result = await call(request => customerDetail.GET(request, { params: Promise.resolve({ id: one.body.id }) }), {
+    path: path + "/" + one.body.id, cookie: a.admin.cookie,
+  });
+  expect(result.body.projects).toMatchObject([{ id: projectId, code: "CRM-LINK" }]);
+  expect(result.body.equipment).toMatchObject([{ id: assetId, code: "CRM-ASSET" }]);
+  expect((await testPool().query("SELECT customer,customer_id FROM projects WHERE id=$1", [projectId])).rows)
+    .toEqual([{ customer: "Historical name", customer_id: one.body.id }]);
+});
+
+it("qualifies controlled maintenance intake, scheduling, completion and independent closure", async () => {
+  const address = "/api/operations/maintenance/work-orders";
+  const tech = await testPool().query<{ id: string }>("SELECT id FROM users WHERE email=$1", [a.viewer.email]);
+  const asset = await testPool().query<{ id: string }>(
+    "INSERT INTO engineering_assets(organization_id,asset_tag,name,customer_site,created_by) VALUES($1,'CMMS-TEST','CMMS asset','Fixture site',$2) RETURNING id",
+    [aOrg,a.admin.id],
+  );
+  const payload = {
+    assetId: asset.rows[0].id, title: "Isolated calibration", workType: "calibration", controlledWorkflow: true,
+    idempotencyKey: "fixture-cmms-calibration", checklist: [{ label: "Document calibration result" }],
+  };
+  const create = (body = payload, cookie = a.operator.cookie) => call(workOrders.POST, { path: address, method: "POST", cookie, body });
+  expect((await create(payload, a.viewer.cookie)).status).toBe(403);
+  const submissions = await Promise.all([create(), create()]);
+  for (const result of submissions) expect(result.status, JSON.stringify(result.body)).toBe(201);
+  const id = submissions[0].body.id;
+  expect(submissions[1].body.id).toBe(id);
+  expect((await create({ ...payload, title: "Different work" })).status).toBe(409);
+  const patch = (action: string, cookie: string, fields: object = {}, workOrderId = id) => call(
+    request => workOrder.PATCH(request, { params: Promise.resolve({ id: workOrderId }) }),
+    { path: address + "/" + workOrderId, method: "PATCH", cookie, body: { action, ...fields } },
+  );
+  const read = (cookie: string) => call(request => workOrder.GET(request, { params: Promise.resolve({ id }) }), {
+    path: address + "/" + id, cookie,
+  });
+  expect((await read(bCookie)).status).toBe(404);
+  expect((await patch("start", a.operator.cookie)).status).toBe(409);
+  expect((await patch("review", a.operator.cookie)).body.status).toBe("under_review");
+  expect((await patch("request_approval", a.operator.cookie)).body.status).toBe("awaiting_approval");
+  expect((await patch("approve", a.operator.cookie)).status).toBe(403);
+  expect((await patch("approve", a.admin.cookie)).body.status).toBe("approved");
+  expect((await patch("plan", a.operator.cookie)).body.status).toBe("planned");
+  const window = { scheduledStartAt: "2027-02-01T14:00:00.000Z", scheduledEndAt: "2027-02-01T15:00:00.000Z" };
+  expect((await patch("schedule", a.operator.cookie, { ...window, scheduledEndAt: window.scheduledStartAt })).status).toBe(400);
+  expect((await patch("schedule", a.operator.cookie, window)).body.status).toBe("scheduled");
+  const alternate = await create({ ...payload, idempotencyKey: "fixture-cmms-overlap" });
+  expect(alternate.status).toBe(201);
+  expect((await patch("review", a.operator.cookie, {}, alternate.body.id)).status).toBe(200);
+  expect((await patch("approve", a.admin.cookie, {}, alternate.body.id)).status).toBe(200);
+  expect((await patch("plan", a.operator.cookie, {}, alternate.body.id)).status).toBe(200);
+  expect((await patch("schedule", a.operator.cookie, window, alternate.body.id)).status).toBe(409);
+  expect((await patch("cancel", a.operator.cookie, {}, alternate.body.id)).body.status).toBe("cancelled");
+
+  expect((await patch("assign", a.operator.cookie, { assignedTo: bUserId })).status).toBe(404);
+  expect((await patch("assign", a.operator.cookie, { assignedTo: tech.rows[0].id })).body.status).toBe("assigned");
+  expect((await patch("start", a.viewer.cookie)).body.status).toBe("in_progress");
+  expect((await patch("wait_parts", a.viewer.cookie)).body.status).toBe("awaiting_parts");
+  expect((await patch("start", a.viewer.cookie)).body.status).toBe("in_progress");
+  expect((await patch("complete", a.viewer.cookie, { notes: "Performed the test calibration" })).status).toBe(409);
+  const pending = await read(a.viewer.cookie);
+  const checklistId = pending.body.checklist[0].id;
+  expect((await call(request => workOrderChecklist.PATCH(request, { params: Promise.resolve({ id, checklistId }) }), {
+    path: address + "/" + id + "/checklist/" + checklistId, method: "PATCH", cookie: a.viewer.cookie, body: { result: "pass" },
+  })).status).toBe(200);
+  expect((await patch("complete", a.viewer.cookie, { notes: "Performed the test calibration" })).body.status).toBe("completed");
+  expect((await patch("close", a.operator.cookie)).status).toBe(409);
+  expect((await patch("verify", a.viewer.cookie)).status).toBe(403);
+  expect((await patch("verify", a.admin.cookie)).body.status).toBe("verified");
+  expect((await patch("close", a.operator.cookie)).body.status).toBe("closed");
+  expect((await read(a.viewer.cookie)).body.workOrder).toMatchObject({
+    id, status: "closed", completed_by: tech.rows[0].id, verified_by: a.admin.id, completion_notes: "Performed the test calibration",
+  });
+  const persisted = await testPool().query("SELECT status,controlled_workflow FROM maintenance_work_orders WHERE organization_id=$1 AND id=$2", [aOrg,id]);
+  expect(persisted.rows).toEqual([{ status: "closed", controlled_workflow: true }]);
+  const recorded = await testPool().query<{ event_type: string }>("SELECT event_type FROM maintenance_work_order_events WHERE work_order_id=$1 ORDER BY created_at", [id]);
+  expect(recorded.rows.map(row => row.event_type)).toEqual([
+    "created","reviewed","awaiting_approval","approved","planned","scheduled","assigned","started","awaiting_parts","started",
+    "checklist_updated","completed","verified","closed",
+  ]);
+});
+
+it("calculates exact quote revisions and converts approved customer acceptance into one linked project", async () => {
+  const create = (code: string, cookie: string) => call(customers.POST,{
+    method:"POST",path:"/api/customers",cookie,body:{code,company_name:"Synthetic Quote Customer",status:"active"},
+  });
+  const account = await create("CRM-QUOTE",a.operator.cookie);
+  const secondAccount = await create("CRM-OTHER-QUOTE",a.operator.cookie);
+  expect(account.status).toBe(201);
+  expect(secondAccount.status).toBe(201);
+  const customerId = account.body.id;
+  const path = "/api/customers/" + customerId;
+  const change = (cookie: string, payload: object, id = customerId) => call(
+    request => customerDetail.PATCH(request,{params:Promise.resolve({id})}),
+    { method:"PATCH",path:"/api/customers/"+id,cookie,body:{action:"quote",...payload} },
+  );
+  const read = (cookie: string, suffix = "") => call(
+    request => customerDetail.GET(request,{params:Promise.resolve({id:customerId})}),{path:path+suffix,cookie},
+  );
+  const validUntil = new Date(Date.now() + 7*86400_000).toISOString().slice(0,10);
+  const first = {
+    quote_action:"create",quote_number:"FIXTURE-Q01",title:"Service proposal",currency:"USD",valid_until:validUntil,
+    lines:[
+      {description:"Synthetic service",quantity:"3",unit_price:"19.95",discount_percent:"10"},
+      {description:"Synthetic component",quantity:"0.125",unit_price:"80.00",discount_percent:"0"},
+    ],
+  };
+  expect((await change(a.operator.cookie,{...first,lines:[{...first.lines[0],discount_percent:"100.01"}]})).status).toBe(400);
+  const draft = await change(a.operator.cookie,first);
+  expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+  const quote = draft.body.id;
+  const initial = await read(a.operator.cookie);
+  expect(initial.status, JSON.stringify(initial.body)).toBe(200);
+  expect(initial.body.quotes).toMatchObject([{id:quote,status:"draft",revisions:[{revision:1,total:"63.87"}]}]);
+  const transition = (name: string, actor: string, revision = 1, fields: object = {}, owner = customerId) =>
+    change(actor,{quote_action:name,id:quote,revision,...fields},owner);
+  expect((await transition("approve",a.operator.cookie)).status).toBe(403);
+  expect((await transition("approve",a.admin.cookie,1,{},secondAccount.body.id)).status).toBe(404);
+  expect((await read(bCookie,"?quote="+quote+"&revision=1")).status).toBe(404);
+  expect((await transition("approve",a.admin.cookie)).status).toBe(200);
+  const updated = await transition("revise",a.admin.cookie,1,{
+    title:first.title,currency:first.currency,valid_until:validUntil,lines:[{...first.lines[0],unit_price:"20.00"}],
+  });
+  expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+  expect((await transition("approve",a.admin.cookie,2)).status).toBe(403);
+  expect((await transition("approve",a.admin.cookie,1)).status).toBe(409);
+  expect((await read(a.operator.cookie,"?quote="+quote+"&revision=1")).body.lines[0].line_total).toBe("53.87");
+  const revision3 = await transition("revise",a.operator.cookie,2,{
+    title:first.title,currency:first.currency,valid_until:validUntil,lines:[{...first.lines[0],unit_price:"20.00"}],
+  });
+  expect(revision3.status).toBe(200);
+  expect((await transition("approve",a.admin.cookie,3)).status).toBe(200);
+  expect((await transition("convert",a.admin.cookie,3,{project_code:"CRM-Q-PROJECT",project_name:"Accepted quote project"})).status).toBe(409);
+  expect((await transition("accept",a.admin.cookie,3,{decision_reference:"Synthetic approval reference"})).status).toBe(200);
+  const conversion = await Promise.all([
+    transition("convert",a.admin.cookie,3,{project_code:"CRM-Q-PROJECT",project_name:"Accepted quote project"}),
+    transition("convert",a.admin.cookie,3,{project_code:"CRM-Q-PROJECT",project_name:"Accepted quote project"}),
+  ]);
+  expect(conversion.map(result=>result.status)).toEqual([200,200]);
+  expect(conversion[0].body.projectId).toBe(conversion[1].body.projectId);
+  expect((await testPool().query("SELECT customer_id FROM projects WHERE organization_id=$1 AND code='CRM-Q-PROJECT'",[aOrg])).rows)
+    .toEqual([{customer_id:customerId}]);
+  expect((await read(a.admin.cookie)).body.quotes).toMatchObject([{
+    id:quote,status:"accepted",project_id:conversion[0].body.projectId,decision_reference:"Synthetic approval reference",
+  }]);
+  await expect(testPool().query("UPDATE customer_quote_lines SET unit_price=99 WHERE quote_id=$1 AND revision=1",[quote])).rejects.toThrow();
+});
+
+it("links one controlled maintenance request to a persisted simulated equipment alarm", async () => {
+  const asset = await call(request => resources.POST(request,{ params:Promise.resolve({resource:"assets"}) }),{
+    method:"POST",cookie:a.operator.cookie,path:"/api/operations/assets",
+    body:{asset_tag:"CMMS-ALARM",name:"Condition fixture asset",customer_site:"Fixture site"},
+  });
+  expect(asset.status,JSON.stringify(asset.body)).toBe(201);
+  const assetId = asset.body.id;
+  const { rows } = await testPool().query("SELECT id FROM asset_telemetry_tags WHERE asset_id=$1 AND tag_name='machine_state'", [assetId]);
+  const alarmPath = "/api/operations/equipment/" + assetId + "/alarms";
+  const rule = await call(request => alarms.POST(request,{params:Promise.resolve({id:assetId})}),{
+    method:"POST",path:alarmPath,cookie:a.operator.cookie,
+    body:{name:"Fixture stop threshold",tagId:rows[0].id,condition:"equals",threshold:"stopped",severity:"high"},
+  });
+  expect(rule.status,JSON.stringify(rule.body)).toBe(201);
+  const sample = await call(simulate.POST,{
+    path:"/api/operations/telemetry/simulate",method:"POST",cookie:a.operator.cookie,body:{assetId,mode:"stopped"},
+  });
+  expect(sample.status,JSON.stringify(sample.body)).toBe(200);
+  const active = await call(request => alarms.GET(request,{params:Promise.resolve({id:assetId})}),{path:alarmPath,cookie:a.operator.cookie});
+  expect(active.body.alarms).toMatchObject([{name:"Fixture stop threshold",provider:"simulated",clearedAt:null}]);
+  const sourceAlarmId = active.body.alarms[0].id;
+  const create = (cookie: string, idempotencyKey: string, extra: object = {}) => call(workOrders.POST,{
+    method:"POST",path:"/api/operations/maintenance/work-orders",cookie,body:{
+      assetId,sourceAlarmId,idempotencyKey,controlledWorkflow:true,workType:"condition",title:"Review fixture alarm",...extra,
+    },
+  });
+  expect((await create(bCookie,"foreign-alarm-request")).status).toBe(404);
+  expect((await create(a.operator.cookie,"wrong-type-request",{workType:"corrective"})).status).toBe(400);
+  const requests = await Promise.all([create(a.operator.cookie,"first-alarm-request"),create(a.admin.cookie,"second-alarm-request")]);
+  expect(requests.map(result=>result.status)).toEqual([201,201]);
+  expect(requests[0].body.id).toBe(requests[1].body.id);
+  expect((await testPool().query("SELECT id,status,source_alarm_id FROM maintenance_work_orders WHERE organization_id=$1 AND asset_id=$2",[aOrg,assetId])).rows)
+    .toEqual([{id:requests[0].body.id,status:"requested",source_alarm_id:sourceAlarmId}]);
+});
