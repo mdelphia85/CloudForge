@@ -100,6 +100,7 @@ const Button=({children,disabled=false,onClick,type="button",tone="primary"}:{
 export default function OperationsWorkspace(){
   const router=useRouter();
   const [user,setUser]=useState<User|null>(null);
+  const [canOpenCustomers,setCanOpenCustomers]=useState(false);
   const [loading,setLoading]=useState(true);
   const [overview,setOverview]=useState<Overview|null>(null);
   const [stock,setStock]=useState<{sku:string;name:string}[]>([]);
@@ -141,10 +142,11 @@ export default function OperationsWorkspace(){
 
   useEffect(()=>{
     let mounted=true;
-    void request<{user:User|null}>("/api/auth/status")
+    void request<{user:User|null;canOpenCustomers?:boolean}>("/api/auth/status")
       .then(async result=>{
         if(!mounted)return;
         setUser(result.user);
+        setCanOpenCustomers(Boolean(result.canOpenCustomers));
         if(result.user)await refresh();
       }).catch(e=>{if(mounted)setError(e instanceof Error?e.message:"Unable to load workspace");})
       .finally(()=>{if(mounted)setLoading(false);});
@@ -262,7 +264,8 @@ export default function OperationsWorkspace(){
       <div className="mb-6"><CloudForgeBrand /></div>
       <Link href="/" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Package size={17}/> Inventory (Phase 1)</Link>
       <Link href="/operations/phase3" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Factory size={17}/> Phase 3 workflows</Link>
-      <Link href="/operations/equipment" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Wrench size={17}/> Phase 4 equipment</Link>
+      <Link href="/operations/equipment" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Wrench size={17}/> Equipment &amp; maintenance</Link>
+      {canOpenCustomers&&<Link href="/operations/customers" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700">Customers &amp; CRM</Link>}
       <div className="text-[10px] tracking-widest uppercase text-slate-300 font-bold mt-3 mb-1">Integrated operations</div>
       <nav className="flex flex-row lg:flex-col flex-wrap gap-1" aria-label="Operations modules">
         {availableResources.map(k=><button key={k} onClick={()=>{setSelectedResource(k);setShowForm(false);setError("");setNotice("");}}
@@ -275,7 +278,7 @@ export default function OperationsWorkspace(){
           {MODULES[k].label}</button>)}
       </nav>
       <div className="mt-auto pt-6 border-t border-slate-700 text-xs text-slate-300">
-        <strong className="block">{user.displayName}</strong><span>{titleize(user.role)} · single-organization deployment</span>
+        <strong className="block">{user.displayName}</strong><span>{titleize(user.role)}</span>
         <button className="flex items-center gap-2 mt-3 text-slate-400 hover:text-white" onClick={()=>void perform(async()=>{
           await request("/api/auth/logout",{method:"POST"});
           router.push("/");

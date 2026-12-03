@@ -19,7 +19,10 @@ export async function createSimulator(dir, assetId) {
     securityPolicies: [SecurityPolicy.Basic256Sha256],
   };
   const start = async (extra = {}) => {
-    const server = new OPCUAServer({ ...options, ...extra });
+    const userCertificateManager = new OPCUACertificateManager({
+      rootFolder: join(dir, "users"), disableFileWatchers: true,
+    });
+    const server = new OPCUAServer({ ...options, userCertificateManager, ...extra });
     await server.initialize();
     const namespace = server.engine.addressSpace.getOwnNamespace();
     namespace.addVariable({

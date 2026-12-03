@@ -186,3 +186,31 @@ checks, and the 390 px image-blocked footer. The preceding branded commit
 `df87a9c76d0c1b6baafe7d9c743ee76d18f5d108` has 168 indexed screenshots.
 The new branding CI records a separate artifact against this integration.
 [Previous screenshot artifact](https://github.com/mdelphia85/CloudForge/actions/runs/46990422206/artifacts/15664033337).
+
+### Customers and controlled maintenance
+
+This branding integration includes commercial candidate
+`5239fc228035a9fc82784e4e2826b942219a6f11`, which passed all five jobs in
+[commercial CI 47108837931](https://github.com/mdelphia85/CloudForge/actions/runs/47108837931).
+The compact artwork is reused in Customers & CRM. The Equipment and
+maintenance link and workspace retain the approved visual identity.
+The commercial fix increases contrast in data headers and adds focusable,
+named regions for scrollable telemetry and maintenance records. Logo
+artwork, tagline, developer credit, favicon and sharing assets are unchanged.
+
+The hosted responsive suite exercises a persisted customer record and a
+restricted viewer at all seven viewport widths. Local Chromium uses the
+standalone production build on loopback TLS and a disposable PostgreSQL
+18.7 database to verify customer and quote entry, project conversion,
+controlled maintenance and retained persistence. It captures new screenshots
+at 320, 375, 390, 768, 1024, 1440 and 1920 px and checks axe against both
+workspaces. A blocked-artwork image at 390 px in the CRM workspace checks
+both shared footer lines. The on-device dictation interface is exercised
+with a deterministic browser adapter. Real microphone and language-pack
+acceptance remain open.
+
+The evidence is in
+`/workspace/shared/cloudforge-production-verification/cmms-crm-qualification`.
+See [draft PR #25](https://github.com/mdelphia85/CloudForge/pull/25) for the
+exact branding SHA, hosted results and screenshot artifact. Manual
+assistive-technology and owner visual acceptance remain open.

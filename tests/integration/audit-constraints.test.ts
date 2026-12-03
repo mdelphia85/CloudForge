@@ -189,6 +189,9 @@ describe("migrations", () => {
       "025_password_recovery.sql",
       "026_sop_builder.sql",
       "027_remote_diagnostics.sql",
+      "028_customer_relationship_management.sql",
+      "029_maintenance_workflow.sql",
+      "030_customer_quotes.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -201,6 +204,8 @@ describe("migrations", () => {
       "asset_downtime_events", "asset_telemetry_hourly_rollups", "asset_telemetry_samples",
       "asset_telemetry_sources", "asset_telemetry_tags", "audit_events", "auth_login_attempts",
       "auth_password_recovery", "auth_recovery_budget", "auth_recovery_recipients",
+      "customer_activities", "customer_contacts", "customer_facilities", "customer_opportunities",
+      "customer_quote_lines", "customer_quote_revisions", "customer_quotes", "customers",
       "diagnostic_notes", "diagnostic_requests", "diagnostic_settings",
       "engineering_assets", "engineering_bom_lines",
       "engineering_bom_revision_lines", "engineering_bom_revisions", "engineering_change_approvals",

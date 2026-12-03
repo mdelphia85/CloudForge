@@ -1,0 +1,75 @@
+# Customers, quotes and controlled maintenance in CloudForge
+
+## Customer records
+
+Open Customers & CRM from the inventory workspace. A tenant administrator or
+operator with the signed `crm` entitlement can search and manage records.
+Tenant administrators can archive customer records and associate existing
+equipment and projects. Viewers have no CRM access. Existing signed licenses
+continue to validate and require renewal with the `crm` claim to enable this
+module when licensing is enforced.
+
+Customer codes are unique within an organization. Facilities, contacts,
+opportunities, quotes and activity records use tenant- and customer-scoped
+relationships. A customer can retain its history when archived. An account
+can move from prospective to active when an opportunity is won. The account
+and linked identifiers stay the same.
+
+Administrators assign projects and equipment to the customer in the account
+workspace. A customer facility association also requires the facility to
+belong to that customer. Historic text labels are preserved with no automatic
+matching. Customer communications can be recorded as activities. This
+workflow sends no customer messages.
+
+Quotes preserve previous revisions, prices and line items. Each line is
+rounded to the nearest currency hundredth after the line discount. The total
+is the sum of those line amounts and is displayed with its currency code.
+Revisions require independent internal approval. A tenant administrator can
+record the customer's decision and supporting reference on a valid approved
+quote. A decision reference records the offline or separately obtained
+decision. Electronic signatures and delivery of quotes are still required
+where the customer relies on those workflows. Conversion creates a single
+project linked to the account. The Projects entitlement also applies.
+
+## Controlled maintenance
+
+Use Equipment and maintenance to submit a work request for existing equipment.
+The underlying record remains in the existing maintenance system, with its
+checklist, inventory parts, costs, audit and work history. The new workflow
+supports review, approval, planning, scheduling, assignment, work execution,
+waiting for parts, hold, completion, verification and closure. The scheduler
+and existing orders retain their established lifecycle. The server rejects
+unscheduled work starts and overlapping controlled appointments for the
+same asset or technician. It checks tenant membership and administrative
+authority when transitioning an order. Independent administrator verification
+is required before closing controlled requests.
+
+The description field accepts typed requests. Dictation requires a browser
+that reports its language pack as available locally and supports the on-device
+recognition flag. The browser asks for microphone permission only after
+starting dictation. The operator reviews the resulting text and submits the
+request with the standard equipment, type and priority controls. A repeated
+submission with the same request key returns the same work order. A reused
+key with a different payload is rejected.
+
+## Deployment and migration
+
+Apply migrations through 030 with the supported migration runner. Take a
+verified encrypted backup and preserve the compatible application artifact
+before an upgrade. Migration 028 creates tenant-scoped customers and their
+related records with forced row-level security, and adds customer references
+to existing projects and equipment. Migration 029 extends existing maintenance
+orders and status/audit constraints. Rows and scheduled processes from the
+earlier application remain valid. Migration 030 adds tenant-scoped quote and
+revision records, exact database-calculated prices and a scoped project
+relationship.
+
+To roll back a failed upgrade, stop application writes, restore a verified
+pre-upgrade snapshot to the compatible database version and start the previous
+artifact after validating its health and data. Preserve the failed environment
+for authorized reconciliation. Business records added since the snapshot
+require reconciliation before reopening service. Dropping the new schema in
+place would discard customer and quote history.
+
+See the [original scope register](original-product-traceability.md) for
+release-blocking CRM, CMMS and voice requirements that remain open.

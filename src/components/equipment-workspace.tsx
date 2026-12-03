@@ -4,6 +4,8 @@ import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { maintenanceActions, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
+import LocalDictation from "@/components/local-dictation";
 
 type Row = Record<string, unknown>;
 type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
@@ -52,6 +54,14 @@ function seconds(value: number | null): string {
   const hours = Math.floor(value / 3600);
   const minutes = Math.floor((value % 3600) / 60);
   return `${hours}h ${minutes}m`;
+}
+
+function localDateTime(value: unknown) {
+  if (typeof value !== "string") return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
 }
 
 function Panel({ children, title, className = "" }: { children: ReactNode; title: string; className?: string }) {
@@ -110,6 +120,8 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const [selectedAssetId, setSelectedAssetId] = useState("");
   const [selectedTagId, setSelectedTagId] = useState("");
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState("");
+  const [maintenanceIntakeKey, setMaintenanceIntakeKey] = useState("");
+  const [workDescription, setWorkDescription] = useState("");
   const [workOrderDetail, setWorkOrderDetail] = useState<Row | null>(null);
   const [windowDays, setWindowDays] = useState(30);
   const [simulationMode, setSimulationMode] = useState("normal");
@@ -345,6 +357,16 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[] } | null;
   const selectedOrderStatus = String(detail?.workOrder?.status ?? selectedWorkOrder?.status ?? "");
   const selectedOrderAssignee = String(detail?.workOrder?.assigned_to ?? selectedWorkOrder?.assignedTo ?? "");
+  const controlledOrder = detail?.workOrder?.controlled_workflow === true;
+  const availableWorkActions = controlledOrder && user ? maintenanceActions(selectedOrderStatus, user.role).filter(([key]) =>
+    key !== "verify" || (detail?.workOrder?.completed_by !== user.id && selectedOrderAssignee !== user.id),
+  ) : [];
+
+  function changeControlledOrder(action: MaintenanceAction, fields: object = {}) {
+    return api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...fields }),
+    });
+  }
   const selectedChecklist = detail?.checklist ?? [];
   const selectedParts = detail?.parts ?? [];
   const selectedCosts = detail?.costs ?? [];
@@ -573,7 +595,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
                   </svg> : <p className="py-8 text-center text-xs text-slate-500">At least two valid numeric samples are required to draw a trend.</p>}
                   <p className="text-[10px] text-slate-500">{selectedHistory.points.length} samples · bad-quality and non-numeric values are excluded from the chart.</p>
                 </figure>
-                <div className="mt-2 max-h-40 overflow-auto">
+                <div role="region" aria-label="Recent telemetry samples" tabIndex={0} className="equipment-scroll mt-2 max-h-40 overflow-auto focus-visible:outline-2 focus-visible:outline-teal-800">
                   <table className="w-full text-left text-[10px]">
                     <caption className="sr-only">Recent telemetry samples</caption>
                     <thead><tr><th className="p-1">Observed</th><th className="p-1">Value</th><th className="p-1">Quality / order</th></tr></thead>
@@ -596,6 +618,26 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
                     () => api(`/api/operations/equipment/${selectedAsset.id}/alarms/${String(entry.id)}`, { method: "POST" }),
                     "Alarm acknowledged in CloudForge only.",
                   )}>Acknowledge</Button>}
+                  {canManage && <details className="my-2">
+                    <summary className="cursor-pointer font-semibold text-teal-900">Request condition-based maintenance</summary>
+                    <form className="mt-2 space-y-2" onSubmit={submit(async values => {
+                      const result = await api<{ id: string }>("/api/operations/maintenance/work-orders", {
+                        method: "POST", headers: { "content-type": "application/json" },
+                        body: JSON.stringify({
+                          assetId: selectedAsset.id, sourceAlarmId: entry.id, title: values.alarmWorkTitle,
+                          description: values.alarmWorkDescription, workType: "condition", controlledWorkflow: true,
+                          idempotencyKey: "alarm-" + String(entry.id),
+                        }),
+                      });
+                      setSelectedWorkOrderId(result.id);
+                    }, "Maintenance request linked to the alarm.")}>
+                      <Field label="Work request title" name="alarmWorkTitle" required />
+                      <label className="block">Observations and requested work
+                        <textarea name="alarmWorkDescription" required rows={2} maxLength={2000} className="mt-1 w-full rounded-md border p-2 text-sm" />
+                      </label>
+                      <Button type="submit" disabled={busy}>Submit alarm-linked request</Button>
+                    </form>
+                  </details>}
                   <details><summary>History</summary><ol>{(entry.events as Row[]).map((event, index) =>
                     <li key={`${String(event.at)}-${index}`}>{String(event.action)} · {format(event.at)} · {format(event.actor)} {event.value != null ? `· ${format(event.value)}` : ""}</li>
                   )}</ol></details>
@@ -787,7 +829,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
               }, "Maintenance schedule checked.")}>Generate due work orders</Button>
             </div>
           </form>
-          <div className="mt-5 overflow-x-auto">
+          <div role="region" aria-label="Preventive maintenance schedule" tabIndex={0} className="equipment-scroll mt-5 overflow-x-auto focus-visible:outline-2 focus-visible:outline-teal-800">
             <table className="w-full text-left text-xs">
               <caption className="sr-only">Preventive maintenance schedule</caption>
               <thead><tr className="border-b text-[10px] uppercase text-slate-500"><th className="p-2">Equipment / plan</th><th className="p-2">Trigger</th><th className="p-2">Next due</th><th className="p-2">State</th><th className="p-2">Actions</th></tr></thead>
@@ -810,40 +852,52 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
         </Panel>}
 
         <Panel title="Maintenance work orders">
-          {canManage && <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
-            const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
-            await api("/api/operations/maintenance/work-orders", {
-              method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                assetId: values.assetId, title: values.title, description: values.description,
-                workType: values.workType, priority: values.priority, dueAt: values.dueAt ? new Date(String(values.dueAt)).toISOString() : undefined,
-                assignedTo: values.assignedTo || null, checklist,
-              }),
-            });
-          }, "Maintenance work order created.")}>
+          {canManage && <form className="grid gap-3 md:grid-cols-2" onSubmit={event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const values = formValues(form);
+            void run(async () => {
+              const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
+              const key = maintenanceIntakeKey || crypto.randomUUID();
+              setMaintenanceIntakeKey(key);
+              await api("/api/operations/maintenance/work-orders", {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  assetId: values.assetId, title: values.title, description: values.description,
+                  workType: values.workType, priority: values.priority, dueAt: values.dueAt ? new Date(String(values.dueAt)).toISOString() : undefined,
+                  assignedTo: values.assignedTo || null, checklist, controlledWorkflow: true, idempotencyKey: key,
+                }),
+              });
+              form.reset();
+              setWorkDescription("");
+              setMaintenanceIntakeKey("");
+            }, "Maintenance work request created.");
+          }}>
             <Select label="Equipment" name="assetId" required options={options.equipment.map((item) => ({
               value: String(item.id), label: `${String(item.assetTag)} · ${String(item.name)}`,
             }))}/>
             <Field label="Work order title" name="title" required/>
-            <Select label="Work type" name="workType" required options={[
-              { value: "preventive", label: "Preventive" }, { value: "corrective", label: "Corrective / repair" },
-            ]}/>
+            <Select label="Work type" name="workType" required options={maintenanceWorkTypes.map(value => ({ value, label: formatDisplayLabel(value) }))}/>
             <Select label="Priority" name="priority" options={["low","normal","high","critical"].map((value) => ({ value,label:value }))}/>
             <Field label="Due date/time" name="dueAt" type="datetime-local"/>
             <Select label="Assignee" name="assignedTo" options={options.users.map((member) => ({
               value: String(member.id), label: `${String(member.displayName)} · ${String(member.role)}`,
             }))}/>
-            <label className="text-xs font-semibold md:col-span-2">Description<input name="description" className="mt-1 h-10 w-full rounded-md border px-2 text-sm"/></label>
+            <div className="space-y-2 md:col-span-2">
+              <label className="block text-xs font-semibold">Description<textarea name="description" rows={3} maxLength={2000}
+                className="mt-1 w-full rounded-md border px-2 py-2 text-sm" value={workDescription} onChange={event => setWorkDescription(event.target.value)} /></label>
+              <LocalDictation disabled={busy} onTranscript={text => setWorkDescription(current => [current.trim(),text].filter(Boolean).join(" ").slice(0,2000))} />
+            </div>
             <label className="text-xs font-semibold md:col-span-2">Checklist (one step per line)<textarea name="checklist" rows={2} className="mt-1 w-full rounded-md border px-2 py-2 text-sm"/></label>
             <div className="md:col-span-2"><Button type="submit" disabled={busy}>Create work order</Button></div>
           </form>}
           <div className="mt-5">
             <label className="text-xs font-semibold">Open a work order<select value={selectedWorkOrderId} onChange={(event) => setSelectedWorkOrderId(event.target.value)}
               className="mt-1 h-10 w-full rounded-md border bg-white px-2">
-              {!ordersForAsset.length && <option value="">No work orders for selected equipment</option>}
+              <option value="">{workOrders.length ? "Choose a work order" : "No work orders available"}</option>
               {workOrders.map((order) => <option key={order.id} value={order.id}>{String(order.assetTag)} · {order.title} · {order.status}</option>)}
             </select></label>
-            <div className="mt-3 max-h-52 overflow-auto">
+            <div role="region" aria-label="Equipment work orders" tabIndex={0} className="equipment-scroll mt-3 max-h-52 overflow-auto focus-visible:outline-2 focus-visible:outline-teal-800">
               <table className="w-full text-left text-xs">
                 <thead><tr className="border-b text-[10px] uppercase text-slate-500"><th className="p-2">Work order</th><th className="p-2">Due / assigned</th><th className="p-2">Status</th></tr></thead>
                 <tbody>{ordersForAsset.map((order) => <tr key={order.id} className="border-b">
@@ -859,28 +913,59 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
 
       {selectedWorkOrderId && detail?.workOrder && String(detail.workOrder.id) === selectedWorkOrderId && <Panel title={`Work order · ${String(detail.workOrder.title)}`}>
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded bg-slate-100 px-2 py-1">{selectedOrderStatus}</span>
+          <span className="rounded bg-slate-100 px-2 py-1">{formatDisplayLabel(selectedOrderStatus)}</span>
           <span>Due {format(detail.workOrder.due_at)}</span>
           <span>Assigned to {format(detail.workOrder.assigneeName)}</span>
           <span>Total net cost ${Number(detail.workOrder.totalCost ?? 0).toFixed(2)}</span>
           <Button tone="secondary" disabled={busy} onClick={() => { setSelectedWorkOrderId(""); setWorkOrderDetail(null); }}>Close details</Button>
-          {selectedOrderStatus === "scheduled" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
+          {!controlledOrder && selectedOrderStatus === "scheduled" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
             onClick={() => void run(() => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "start" }),
             }), "Maintenance work order started.")}>Start</Button>}
-          {selectedOrderStatus === "in_progress" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
+          {!controlledOrder && selectedOrderStatus === "in_progress" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
             onClick={() => void run(() => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "complete" }),
             }), "Maintenance work order completed.")}>Complete</Button>}
-          {canManage && selectedOrderStatus === "completed" && <Button disabled={busy} onClick={() => void run(() =>
+          {!controlledOrder && canManage && selectedOrderStatus === "completed" && <Button disabled={busy} onClick={() => void run(() =>
             api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close" }),
             }), "Maintenance work order closed.")}>Close work order</Button>}
-          {canManage && selectedOrderStatus === "scheduled" && <Button tone="secondary" disabled={busy} onClick={() => void run(() =>
+          {!controlledOrder && canManage && selectedOrderStatus === "scheduled" && <Button tone="secondary" disabled={busy} onClick={() => void run(() =>
             api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "cancel" }),
             }), "Maintenance work order cancelled.")}>Cancel</Button>}
+          {availableWorkActions.filter(([key]) => !["schedule", "assign", "complete"].includes(key)).map(([key, transition]) =>
+            <Button key={key} disabled={busy} onClick={() => {
+              if (key === "cancel" && !window.confirm("Cancel this work order?")) return;
+              void run(() => changeControlledOrder(key), "Work order updated.");
+            }}>{transition.label}</Button>
+          )}
         </div>
+        {controlledOrder && <div className="mb-4 space-y-3 text-sm">
+          {typeof detail.workOrder.scheduled_start_at === "string" && <p>Scheduled {format(detail.workOrder.scheduled_start_at)} to {format(detail.workOrder.scheduled_end_at)}</p>}
+          {typeof detail.workOrder.completion_notes === "string" && detail.workOrder.completion_notes && <p className="break-words">Completion notes: {detail.workOrder.completion_notes}</p>}
+          {availableWorkActions.some(([key]) => key === "schedule") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async values => {
+            await changeControlledOrder("schedule", {
+              scheduledStartAt: new Date(String(values.start)).toISOString(), scheduledEndAt: new Date(String(values.end)).toISOString(),
+            });
+          }, "Work order schedule saved.")}>
+            <label>Scheduled start<input className="block rounded border p-2" name="start" type="datetime-local" required defaultValue={localDateTime(detail.workOrder.scheduled_start_at)} /></label>
+            <label>Scheduled end<input className="block rounded border p-2" name="end" type="datetime-local" required defaultValue={localDateTime(detail.workOrder.scheduled_end_at)} /></label>
+            <div className="sm:col-span-2"><Button type="submit" disabled={busy}>Save schedule</Button></div>
+          </form>}
+          {availableWorkActions.some(([key]) => key === "assign") && <form className="space-y-2" onSubmit={submit(async values => {
+            await changeControlledOrder("assign", { assignedTo: values.assignee });
+          }, "Technician assigned.")}>
+            <Select label="Technician" name="assignee" required options={options.users.map(member => ({ value: String(member.id), label: String(member.displayName) }))}/>
+            <Button type="submit" disabled={busy}>Assign technician</Button>
+          </form>}
+          {availableWorkActions.some(([key]) => key === "complete") && <form className="space-y-2" onSubmit={submit(async values => {
+            await changeControlledOrder("complete", { notes: values.notes });
+          }, "Work submitted for verification.")}>
+            <label className="block">Completion notes<textarea className="block w-full rounded border p-2" name="notes" required maxLength={2000} rows={3} /></label>
+            <Button type="submit" disabled={busy}>Submit completed work</Button>
+          </form>}
+        </div>}
 
         <div className="grid gap-5 lg:grid-cols-2">
           <section aria-labelledby="checklist-title">
@@ -888,7 +973,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             <div className="space-y-2">
               {selectedChecklist.map((item) => <div key={String(item.id)} className="flex flex-wrap items-center gap-2 rounded border p-2 text-xs">
                 <span className="min-w-[180px] flex-1">{String(item.label)}{item.required ? " *" : ""}</span>
-                {selectedOrderStatus === "scheduled" || selectedOrderStatus === "in_progress" ? <select aria-label={`Result for ${String(item.label)}`}
+                {["scheduled","assigned","in_progress"].includes(selectedOrderStatus) ? <select aria-label={`Result for ${String(item.label)}`}
                   value={String(item.result)} onChange={(event) => void run(() => api(
                     `/api/operations/maintenance/work-orders/${selectedWorkOrderId}/checklist/${String(item.id)}`,
                     { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ result: event.target.value }) },

@@ -216,3 +216,41 @@ now measures the whole document after the relevant fixture data loads.
 ## Emergency owner scope
 
 [Issue #26](https://github.com/mdelphia85/CloudForge/issues/26) establishes PLC Live Monitoring, SOP Builder and Remote Diagnostics as commercial release requirements. Existing equipment telemetry was reused and given explicit navigation, source-aware refresh and a custom tag workflow. The two new workspaces add seven handler files. The source-to-matrix inventory now matches 86 handler files and 121 exported HTTP methods, including the new telemetry mutation on an existing handler. Eight gateway interfaces are unchanged. Emergency rows remain partial until their role, failure, restore and external qualification evidence is assessed. Earlier isolated qualifications retain their existing scope. See [original-product-traceability.md](original-product-traceability.md) and [emergency-industrial-workspaces.md](emergency-industrial-workspaces.md).
+
+## Customer records, quotes and controlled maintenance
+
+The customer workspace adds two handler files and four HTTP methods. The
+source inventory now contains 88 handler files, 125 HTTP methods, 12
+application pages and eight gateway interfaces. The prior nine qualified
+handler files, 16 qualified methods and three isolated module lifecycles
+retain their established evidence. The 79 other handler files and 109
+other methods have partial qualification. The customer and maintenance
+changes include new verified workflows. Broader module scope, role,
+interruption, recovery and external acceptance remain open.
+
+The new commercial HTTP fixtures use two separately licensed synthetic
+organizations and a restricted PostgreSQL role. They assert both response
+and persisted state for customer creation, contacts, facilities, activity,
+opportunity conversion, optimistic revision conflicts, archival, licensed
+navigation, scoped project and equipment associations, exact quote pricing
+and replay-safe quote-to-project conversion.
+
+The controlled maintenance fixture submits duplicate requests, verifies
+schedule conflict detection and rejects cross-tenant assignment. It moves a
+request through review, approval, scheduling, assigned technician execution,
+completion, verification by an independent administrator, and closure. A
+second fixture produces a real persisted simulator alarm and verifies one
+linked maintenance request when two operators submit it concurrently.
+
+The legacy migration fixture compares historical project and equipment
+records field by field and checks that the additive customer references
+remain null. The OPC UA gateway fixture confines both server and user
+certificate stores to its temporary test directory.
+
+Browser proof is based on the standalone production app and a disposable
+PostgreSQL 18.7 database. The test creates CRM records and a quote, records a
+customer decision, converts the quote to a project, then completes a work
+order with separate technician and administrator sessions. PostgreSQL
+assertions confirm the relation, quote total, work-order state and independent
+verification. Evidence applies to isolated synthetic workflows. See PR #24
+for exact-head CI and the commercial handoff for local evidence.

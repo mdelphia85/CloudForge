@@ -248,10 +248,22 @@ export async function updateEquipment(assetId: string, body: Record<string, unkn
       merged.parentAssetId = parent.rows[0].parent_asset_id;
     }
     await validateAssetRelations(client, merged,user.organizationId,assetId);
+    if (input.projectId && input.projectId !== current.project_id) {
+      const association = await client.query<{ asset_customer: string | null; project_customer: string | null }>(
+        `SELECT a.customer_id AS asset_customer,p.customer_id AS project_customer
+           FROM engineering_assets a JOIN projects p ON p.organization_id=a.organization_id
+          WHERE a.id=$1 AND p.id=$2 AND a.organization_id=$3 FOR UPDATE OF p`,
+        [assetId,input.projectId,user.organizationId],
+      );
+      const link = association.rows[0];
+      if (link?.asset_customer && link.project_customer && link.asset_customer !== link.project_customer) {
+        throw new HttpError(409, "CUSTOMER_ASSOCIATION_UNAVAILABLE", "This equipment belongs to another customer.");
+      }
+    }
     const nextStatus = input.status ?? current.status as AssetInput["status"];
     if (nextStatus === "retired" && current.status !== "retired") {
       const open = await client.query(
-        "SELECT (EXISTS(SELECT 1 FROM maintenance_work_orders WHERE asset_id=$1 AND status IN ('scheduled','in_progress')) " +
+        "SELECT (EXISTS(SELECT 1 FROM maintenance_work_orders WHERE asset_id=$1 AND status NOT IN ('completed','verified','closed','cancelled')) " +
           "OR EXISTS(SELECT 1 FROM production_jobs WHERE asset_id=$1 AND status IN ('queued','in_progress','on_hold')) " +
           "OR EXISTS(SELECT 1 FROM field_service_jobs WHERE asset_id=$1 AND status IN ('open','scheduled','in_progress'))) AS exists",
         [assetId],

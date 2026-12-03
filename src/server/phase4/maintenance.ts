@@ -1,13 +1,17 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
+import { requireLicensedModule } from "@/server/license-entitlements";
+import { maintenanceTransition, maintenanceWorkTypes } from "@/lib/maintenance-workflow";
 import { deductAvailableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
 import {
   audit,
   idempotencyKey,
+  optionalText,
   parsePriority,
   parseTimestamp,
   positive,
@@ -25,6 +29,10 @@ type MaintenanceWorkOrder = {
   assigned_to: string | null;
   status: string;
   work_type: string;
+  controlled_workflow: boolean;
+  completed_by: string | null;
+  scheduled_start_at: Date | null;
+  scheduled_end_at: Date | null;
 };
 
 function recordObject(value: unknown, name: string): Record<string, unknown> {
@@ -78,8 +86,9 @@ async function requireWorkOrder(
   lock = false,
 ): Promise<MaintenanceWorkOrder> {
   const result = await client.query<MaintenanceWorkOrder>(
-    `SELECT id,asset_id,project_id,assigned_to,status,work_type FROM maintenance_work_orders WHERE id=$1${lock ? " FOR UPDATE" : ""}`,
-    [workOrderId],
+    `SELECT id,asset_id,project_id,assigned_to,status,work_type,controlled_workflow,completed_by,scheduled_start_at,scheduled_end_at
+       FROM maintenance_work_orders WHERE id=$1 AND organization_id=$2${lock ? " FOR UPDATE" : ""}`,
+    [workOrderId,user.organizationId],
   );
   if (!result.rowCount) throw new HttpError(404, "WORK_ORDER_NOT_FOUND", "Maintenance work order not found.");
   const workOrder = result.rows[0];
@@ -182,7 +191,8 @@ export async function listMaintenanceWorkOrders(user: AuthenticatedUser) {
     "SELECT m.id,m.asset_id AS \"assetId\",a.asset_tag AS \"assetTag\",a.name AS \"assetName\",m.project_id AS \"projectId\", " +
       "m.plan_id AS \"planId\",m.work_type AS \"workType\",m.title,m.description,m.priority,m.status,m.due_at AS \"dueAt\", " +
       "m.assigned_to AS \"assignedTo\",u.display_name AS \"assigneeName\",m.started_at AS \"startedAt\", " +
-      "m.completed_at AS \"completedAt\",m.created_at AS \"createdAt\", " +
+      "m.completed_at AS \"completedAt\",m.created_at AS \"createdAt\",m.controlled_workflow AS \"controlledWorkflow\", " +
+      "m.scheduled_start_at AS \"scheduledStartAt\",m.scheduled_end_at AS \"scheduledEndAt\", " +
       "(SELECT count(*)::int FROM maintenance_work_order_checklist c WHERE c.work_order_id=m.id AND c.required AND c.result='pending') AS \"pendingChecklistCount\", " +
       "(SELECT COALESCE(sum(amount),0)::text FROM maintenance_work_order_cost_events c WHERE c.work_order_id=m.id) AS \"totalCost\" " +
       "FROM maintenance_work_orders m JOIN engineering_assets a ON a.id=m.asset_id " +
@@ -199,21 +209,56 @@ export async function createMaintenanceWorkOrder(body: Record<string, unknown>, 
   const title = shortText(body.title, "title", 200);
   const description = body.description === undefined || body.description === "" ? "" : shortText(body.description, "description", 2000);
   const workType = body.workType === undefined ? "corrective" : body.workType;
-  if (workType !== "preventive" && workType !== "corrective") {
-    throw new HttpError(400, "INVALID_WORK_TYPE", "Choose preventive or corrective.");
+  const controlled = body.controlledWorkflow === true;
+  if (!maintenanceWorkTypes.some(type => type === workType) || (!controlled && workType !== "preventive" && workType !== "corrective")) {
+    throw new HttpError(400, "INVALID_WORK_TYPE", "Choose a supported work-order type.");
   }
   const priority = parsePriority(body.priority);
   const dueAt = body.dueAt ? parseTimestamp(body.dueAt, "dueAt") : null;
   const assignedTo = parseAssignedTo(body.assignedTo);
   const checklist = parseChecklist(body.checklist);
+  const key = controlled ? idempotencyKey(body.idempotencyKey) : null;
+  const alarmId = body.sourceAlarmId == null ? null : requireUuid(body.sourceAlarmId,"Source alarm");
+  if (alarmId && (!controlled || workType !== "condition")) throw new HttpError(400,"INVALID_ALARM_LINK","Alarm-linked work must use the controlled condition workflow.");
+  const intakeHash = key ? createHash("sha256").update(JSON.stringify({
+    assetId,title,description,workType,priority,dueAt,assignedTo,checklist,alarmId,
+  })).digest("hex") : null;
   return inTransaction(async (client) => {
+    if (alarmId && (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED==="true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED==="true")) {
+      await requireLicensedModule(client,user.organizationId,"telemetry");
+    }
+    if (key) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+        [JSON.stringify(["maintenance-intake",user.organizationId,user.id,key])]);
+      const previous = await client.query<{ id: string; intake_sha256: string }>(
+        "SELECT id,intake_sha256 FROM maintenance_work_orders WHERE organization_id=$1 AND created_by=$2 AND intake_key=$3",
+        [user.organizationId,user.id,key],
+      );
+      if (previous.rows[0]) {
+        if (previous.rows[0].intake_sha256 !== intakeHash) {
+          throw new HttpError(409, "WORK_ORDER_REQUEST_CONFLICT", "This request key has already been used for different work.");
+        }
+        return { id: previous.rows[0].id };
+      }
+    }
     const asset = await requireAssetAccess(client, assetId, user, true);
     if (asset.status === "retired") throw new HttpError(409, "EQUIPMENT_RETIRED", "Work orders cannot be created for retired equipment.");
+    if (alarmId) {
+      const alarm = await client.query(
+        "SELECT 1 FROM equipment_alarms WHERE organization_id=$1 AND asset_id=$2 AND id=$3",
+        [user.organizationId,assetId,alarmId],
+      );
+      if (!alarm.rowCount) throw new HttpError(404,"ALARM_NOT_FOUND","Alarm not found for this equipment.");
+      const linked = await client.query<{ id: string }>(
+        "SELECT id FROM maintenance_work_orders WHERE organization_id=$1 AND source_alarm_id=$2",[user.organizationId,alarmId],
+      );
+      if (linked.rows[0]) return { id: linked.rows[0].id };
+    }
     if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
     const created = await client.query<{ id: string }>(
-      "INSERT INTO maintenance_work_orders(asset_id,project_id,work_type,title,description,priority,due_at,assigned_to,created_by) " +
-        "SELECT id,project_id,$2,$3,$4,$5,$6,$7,$8 FROM engineering_assets WHERE id=$1 RETURNING id",
-      [assetId,workType,title,description,priority,dueAt,assignedTo,user.id],
+      "INSERT INTO maintenance_work_orders(asset_id,project_id,work_type,title,description,priority,due_at,assigned_to,created_by,status,controlled_workflow,intake_key,intake_sha256,source_alarm_id) " +
+        "SELECT id,project_id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13 FROM engineering_assets WHERE id=$1 RETURNING id",
+      [assetId,workType,title,description,priority,dueAt,assignedTo,user.id,controlled ? "requested" : "scheduled",controlled,key,intakeHash,alarmId],
     );
     for (const [index, item] of checklist.entries()) {
       await client.query(
@@ -222,10 +267,10 @@ export async function createMaintenanceWorkOrder(body: Record<string, unknown>, 
       );
     }
     await recordWorkOrderEvent(client, user, created.rows[0].id, "created", {
-      assetId, workType, dueAt, checklistCount: checklist.length,
+      assetId, workType, dueAt, checklistCount: checklist.length, controlledWorkflow: controlled, sourceAlarmId: alarmId,
     });
     await audit(client, user, "maintenance.work_order.created", "maintenance_work_order", created.rows[0].id, {
-      assetId, workType, dueAt, assignedTo,
+      assetId, workType, dueAt, assignedTo, sourceAlarmId: alarmId,
     });
     return { id: created.rows[0].id };
   });
@@ -283,18 +328,94 @@ async function recordWorkOrderEvent(
   );
 }
 
+async function requireScheduleAvailability(
+  client: PoolClient, user: AuthenticatedUser, order: MaintenanceWorkOrder,
+  start: Date, end: Date, assignee: string | null,
+) {
+  // Both assigning and scheduling take the same tenant lock so overlapping
+  // appointments cannot pass concurrent availability checks.
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["maintenance-schedule:" + user.organizationId]);
+  const conflict = await client.query(
+    `SELECT 1 FROM maintenance_work_orders WHERE organization_id=$1 AND id<>$2
+       AND (asset_id=$3 OR assigned_to=$4) AND status NOT IN ('completed','verified','closed','cancelled')
+       AND scheduled_start_at<$6 AND scheduled_end_at>$5 LIMIT 1`,
+    [user.organizationId,order.id,order.asset_id,assignee,start,end],
+  );
+  if (conflict.rowCount) throw new HttpError(409, "MAINTENANCE_SCHEDULE_CONFLICT", "The equipment or technician is already scheduled during this window.");
+}
+
+async function advanceControlledWorkOrder(
+  client: PoolClient, order: MaintenanceWorkOrder, body: Record<string, unknown>, user: AuthenticatedUser,
+) {
+  const transition = maintenanceTransition(body.action);
+  if (!transition) throw new HttpError(400, "INVALID_ACTION", "Choose a supported work-order action.");
+  if (!transition.roles.includes(user.role)) throw new HttpError(403, "FORBIDDEN", "You are not permitted to perform this action.");
+  if (!transition.from.includes(order.status)) throw new HttpError(409, "INVALID_TRANSITION", "This action is unavailable in the current work-order state.");
+  const detail: Record<string, unknown> = { previousStatus: order.status, status: transition.to };
+  const notes = optionalText(body.notes, "Notes", 2000);
+  if (notes) detail.notes = notes;
+  let start = order.scheduled_start_at;
+  let end = order.scheduled_end_at;
+  let assignee = order.assigned_to;
+  if (body.action === "schedule") {
+    start = parseTimestamp(body.scheduledStartAt, "Scheduled start");
+    end = parseTimestamp(body.scheduledEndAt, "Scheduled end");
+    if (start >= end) throw new HttpError(400, "INVALID_WINDOW", "Scheduled completion must be after scheduled start.");
+    await requireScheduleAvailability(client,user,order,start,end,assignee);
+    detail.scheduledStartAt = start;
+    detail.scheduledEndAt = end;
+  }
+  if (body.action === "assign") {
+    assignee = requireUuid(body.assignedTo, "Assignee");
+    await requireActiveAssignee(client, user.organizationId, assignee);
+    if (start && end) await requireScheduleAvailability(client,user,order,start,end,assignee);
+    detail.assignedTo = assignee;
+  }
+  if (body.action === "start") {
+    if (!assignee) throw new HttpError(409, "NO_ASSIGNEE", "Assign a technician before starting the work.");
+    await requireActiveAssignee(client, user.organizationId, assignee);
+  }
+  if (body.action === "complete") {
+    if (!notes) throw new HttpError(400, "COMPLETION_NOTES_REQUIRED", "Record the work performed before submitting completion.");
+    const incomplete = await client.query(
+      "SELECT 1 FROM maintenance_work_order_checklist WHERE work_order_id=$1 AND required AND result='pending' LIMIT 1",
+      [order.id],
+    );
+    if (incomplete.rowCount) throw new HttpError(409, "CHECKLIST_INCOMPLETE", "Complete every required checklist item before submitting completion.");
+  }
+  if (body.action === "verify" && (order.completed_by === user.id || order.assigned_to === user.id)) {
+    throw new HttpError(403, "INDEPENDENT_VERIFICATION_REQUIRED", "A different administrator must verify the completed work.");
+  }
+  await client.query(
+    `UPDATE maintenance_work_orders SET status=$2,scheduled_start_at=$3,scheduled_end_at=$4,assigned_to=$5,
+       started_at=CASE WHEN $2='in_progress' THEN COALESCE(started_at,now()) ELSE started_at END,
+       completed_at=CASE WHEN $2='completed' THEN now() ELSE completed_at END,
+       completed_by=CASE WHEN $2='completed' THEN $6 ELSE completed_by END,
+       completion_notes=CASE WHEN $2='completed' THEN $7 ELSE completion_notes END,
+       verified_at=CASE WHEN $2='verified' THEN now() ELSE verified_at END,
+       verified_by=CASE WHEN $2='verified' THEN $6 ELSE verified_by END,updated_at=now() WHERE id=$1`,
+    [order.id,transition.to,start,end,assignee,user.id,notes],
+  );
+  await recordWorkOrderEvent(client,user,order.id,transition.event,detail);
+  await audit(client,user,`maintenance.work_order.${body.action}`,"maintenance_work_order",order.id,{
+    previousStatus: order.status, status: transition.to,
+  });
+  return { id: order.id, status: transition.to, assignedTo: assignee };
+}
+
 export async function updateMaintenanceWorkOrder(
   workOrderId: string,
   body: Record<string, unknown>,
   user: AuthenticatedUser,
 ) {
   const action = body.action;
-  if (action !== "assign" && action !== "start" && action !== "complete" && action !== "close" && action !== "cancel") {
-    throw new HttpError(400, "INVALID_ACTION", "Choose assign, start, complete, close, or cancel.");
-  }
-  if (action === "assign" || action === "close" || action === "cancel") requireOperationsRole(user);
   return inTransaction(async (client) => {
     const order = await requireWorkOrder(client, workOrderId, user, true);
+    if (order.controlled_workflow) return advanceControlledWorkOrder(client, order, body, user);
+    if (action !== "assign" && action !== "start" && action !== "complete" && action !== "close" && action !== "cancel") {
+      throw new HttpError(400, "INVALID_ACTION", "Choose assign, start, complete, close, or cancel.");
+    }
+    if (action === "assign" || action === "close" || action === "cancel") requireOperationsRole(user);
     if (action === "assign") {
       const assignee = parseAssignedTo(body.assignedTo);
       if (assignee) await requireActiveAssignee(client, user.organizationId, assignee);
@@ -350,8 +471,8 @@ export async function updateMaintenanceChecklist(
   const notes = body.notes === undefined || body.notes === "" ? "" : shortText(body.notes, "notes", 1000);
   return inTransaction(async (client) => {
     const order = await requireWorkOrder(client,workOrderId,user,true);
-    if (order.status !== "scheduled" && order.status !== "in_progress") {
-      throw new HttpError(409, "WORK_ORDER_CLOSED", "Checklist items can only be updated on scheduled or in-progress work orders.");
+    if (!["scheduled","assigned","in_progress"].includes(order.status)) {
+      throw new HttpError(409, "WORK_ORDER_CLOSED", "Checklist items can only be updated on scheduled, assigned, or in-progress work orders.");
     }
     const updated = await client.query(
       "UPDATE maintenance_work_order_checklist SET result=$3,notes=$4,updated_by=$5,updated_at=now() " +

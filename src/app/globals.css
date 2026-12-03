@@ -106,3 +106,7 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
 
 .stock-item-button { border: 0; padding: 0; background: transparent; cursor: pointer; text-align: left; }
 .stock-item-button:focus-visible { outline: 2px solid #285e58; outline-offset: 3px; border-radius: 3px; }
+
+.equipment-scroll th {
+  color: #334155;
+}

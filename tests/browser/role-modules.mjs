@@ -258,6 +258,31 @@ try {
       page.on("pageerror", error => errors.push(error.message));
       const nav = await signIn(page, role === "admin" ? adminEmail : role + "@browser.example.test",
         role === "admin" ? adminPassword : password);
+      if (screenshots && (role === "admin" || role === "viewer")) {
+        const customerPage = await context.newPage();
+        try {
+          const customerLink = nav.getByRole("link", { name: "Customers & CRM", exact: true });
+          if (role === "viewer") assert.equal(await customerLink.count(), 0);
+          else await customerLink.waitFor();
+          await customerPage.goto(origin + "/operations/customers");
+          if (role === "admin") {
+            await customerPage.getByRole("button", { name: "New customer", exact: true }).click();
+            await customerPage.getByLabel("Record code", { exact: true }).fill("BROWSER-CUSTOMER");
+            await customerPage.getByLabel("Company name", { exact: true }).fill("Browser qualification customer");
+            await customerPage.getByRole("button", { name: "Save customer", exact: true }).click();
+            await customerPage.getByRole("heading", { name: "Browser qualification customer", exact: true }).waitFor();
+            await auditBrandControls(customerPage, customerPage.getByRole("main"));
+            await captureCompactBrand(customerPage, "customer-record", "Customers & CRM",
+              customerPage.getByRole("button", { name: "Edit customer", exact: true }));
+          } else {
+            await customerPage.getByRole("alert").waitFor();
+            await captureCompactBrand(customerPage, "customer-access-restricted", "Customers & CRM",
+              customerPage.getByRole("link", { name: "Inventory", exact: true }));
+          }
+        } finally {
+          await customerPage.close();
+        }
+      }
       if (screenshots && role === "admin") {
         for (const width of widths) {
           await page.setViewportSize({ width, height: 1000 });
