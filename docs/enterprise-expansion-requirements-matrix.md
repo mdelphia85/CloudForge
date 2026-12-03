@@ -36,11 +36,11 @@ the requirement register and the current matrix. It checks phase order,
 IDs, wording, code and test paths, accepted classification values and
 in-scope dependency relationships. The 585 statements are source-reconciled.
 
-The [foundation graph](enterprise-foundation-dependencies.csv) has 136
-fully enriched rows, including 62 first-slice requirements and 74 later
+The [foundation graph](enterprise-foundation-dependencies.csv) has 137
+fully enriched rows, including 62 first-slice requirements and 75 later
 consumer or acceptance contracts. These rows have specific repository
 evidence, measurable acceptance conditions, estimates, and checked direct
-and transitive dependencies. The 449 incomplete rows include 18 partial
+and transitive dependencies. The 448 incomplete rows include 17 partial
 Phase 6 reviews with individual ownership and acceptance notes. The
 validator found zero structural errors or cycles in the declared graph.
 Do not use graph validation as evidence that the product features exist.
