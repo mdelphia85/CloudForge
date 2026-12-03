@@ -52,10 +52,10 @@ before selecting integration milestones.
 
 ### Approval baseline and recovery proposals
 
-Approve the exact candidate `286735add94ac4427d5b3213955656c8956106a2`
+Approve the exact candidate `7026867a5e767d6cf8430482cd05a162158082ca`
 for `feature/cloudforge-enterprise-foundation-phase-1` after dependency
 reconciliation. The five standard CI jobs passed in
-[run 46988638112](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
+[run 46991968333](https://github.com/mdelphia85/CloudForge/actions/runs/46991968333).
 Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
 The matrix guide enumerates 120 enriched requirements and links the complete

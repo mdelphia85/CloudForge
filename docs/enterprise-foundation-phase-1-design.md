@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`286735add94ac4427d5b3213955656c8956106a2`. The reviewed source traceability
+`7026867a5e767d6cf8430482cd05a162158082ca`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -356,8 +356,8 @@ selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
 
-Current recommended base `286735add94ac4427d5b3213955656c8956106a2`
-passed all five jobs in [candidate CI 46988638112](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
+Current recommended base `7026867a5e767d6cf8430482cd05a162158082ca`
+passed all five jobs in [candidate CI 46991968333](https://github.com/mdelphia85/CloudForge/actions/runs/46991968333).
 The separate endurance run verified the earlier `ebcfe5f` runtime.
 Owner approval remains pending.
 
