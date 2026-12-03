@@ -6,6 +6,7 @@ import { verifyLoginMfa } from "@/server/mfa";
 import { clearLoginFailures } from "@/server/login-rate-limit";
 
 export type UserRole = "admin" | "operator" | "viewer";
+export type AccountAccess = "staff" | "customer" | "self";
 export type AuthenticatedUser = {
   id: string;
   email: string;
@@ -14,6 +15,7 @@ export type AuthenticatedUser = {
   organizationId: string;
   mfaEnabled: boolean;
   mfaRecoveryAuthenticated: boolean;
+  customerPortal?: true;
 };
 
 const SESSION_COOKIE = "cloudforge_session";
@@ -51,11 +53,13 @@ export function sessionCookieOptions() {
 }
 
 export async function createSession(userId: string, token: string, action = "auth.login", expectedEpoch?: number, mfaCode?: unknown): Promise<{
-  organizationId: string; role: UserRole; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean;
+  organizationId: string; role: UserRole; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean; customerPortal?: true;
 }> {
   return inTransaction(async (client) => {
-    const user = await client.query<{ email: string; is_active: boolean; session_epoch: number; mfa_enabled: boolean }>(
-      "SELECT email, is_active, session_epoch, mfa_enabled FROM users WHERE id = $1 FOR UPDATE",
+    // A pre-portal rollback snapshot has exclusively workforce accounts.
+    const user = await client.query<{ email: string; is_active: boolean; session_epoch: number; mfa_enabled: boolean; account_kind: "staff" | "customer" }>(
+      `SELECT email,is_active,session_epoch,mfa_enabled,COALESCE(to_jsonb(u)->>'account_kind','staff') AS account_kind
+        FROM users u WHERE id=$1 FOR UPDATE`,
       [userId],
     );
     if (!user.rows[0]?.is_active || (expectedEpoch !== undefined && user.rows[0].session_epoch !== expectedEpoch)) {
@@ -99,14 +103,15 @@ export async function createSession(userId: string, token: string, action = "aut
       [userId, action, organizationId],
     );
     if (action === "auth.login") await clearLoginFailures(user.rows[0].email, client);
-    return { organizationId, role, mfaEnabled, mfaRecoveryAuthenticated };
+    return { organizationId, role, mfaEnabled, mfaRecoveryAuthenticated,
+      ...(user.rows[0].account_kind === "customer" ? { customerPortal: true as const } : {}) };
   });
 }
 
 export async function deleteSession(request: Request): Promise<void> {
   const token = readCookie(request, SESSION_COOKIE);
   if (token) {
-    const user = await getAuthenticatedUser(request);
+    const user = await getAuthenticatedUser(request,"self");
     await inTransaction(async (client) => {
       await client.query("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]);
       if (user) {
@@ -120,28 +125,32 @@ export async function deleteSession(request: Request): Promise<void> {
   }
 }
 
-export async function getAuthenticatedUser(request: Request): Promise<AuthenticatedUser | null> {
+export async function getAuthenticatedUser(request: Request, access: AccountAccess = "staff"): Promise<AuthenticatedUser | null> {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token || token.length > 128) return null;
 
-  const result = await getPool().query<AuthenticatedUser>(
+  const result = await getPool().query<Omit<AuthenticatedUser,"customerPortal"> & { account_kind: "staff" | "customer" }>(
     `SELECT u.id, u.email, u.display_name AS "displayName",
             m.role, m.organization_id AS "organizationId",u.mfa_enabled AS "mfaEnabled",
-            s.mfa_recovery_authenticated AS "mfaRecoveryAuthenticated"
+            s.mfa_recovery_authenticated AS "mfaRecoveryAuthenticated",
+            COALESCE(to_jsonb(u)->>'account_kind','staff') AS account_kind
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN organization_memberships m ON m.user_id = u.id AND m.organization_id = s.organization_id
        JOIN organizations o ON o.id = s.organization_id
       WHERE s.token_hash = $1 AND s.expires_at > now()
         AND u.is_active = true AND o.status = 'active'
+        AND ($2='self' OR COALESCE(to_jsonb(u)->>'account_kind','staff')=$2)
         AND (NOT u.mfa_enabled OR s.mfa_verified)`,
-    [hashToken(token)],
+    [hashToken(token),access],
   );
-  return result.rows[0] ?? null;
+  if (!result.rows[0]) return null;
+  const { account_kind, ...user } = result.rows[0];
+  return account_kind === "customer" ? { ...user, customerPortal: true } : user;
 }
 
-export async function requireUser(request: Request): Promise<AuthenticatedUser> {
-  const user = await getAuthenticatedUser(request);
+export async function requireUser(request: Request, access: AccountAccess = "staff"): Promise<AuthenticatedUser> {
+  const user = await getAuthenticatedUser(request,access);
   if (!user) throw new HttpError(401, "UNAUTHENTICATED", "Sign in to continue.");
   return user;
 }

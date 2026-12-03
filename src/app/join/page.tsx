@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 export default function AcceptOrganizationInvitation() {
   const [token,setToken]=useState("");
-  const [submitted,setSubmitted]=useState(false);
+  const [submitted,setSubmitted]=useState<"staff" | "customer">();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
 
@@ -35,11 +35,11 @@ export default function AcceptOrganizationInvitation() {
           token,password:data.get("password"),displayName:data.get("displayName"),
         }),
       });
-      const result=await response.json() as {error?:string};
+      const result=await response.json() as {error?:string;customerPortal?:true};
       if(!response.ok) throw new Error(result.error ?? "Could not accept invitation.");
       form.reset();
       setToken("");
-      setSubmitted(true);
+      setSubmitted(result.customerPortal ? "customer" : "staff");
     } catch(cause) {
       setError(cause instanceof Error?cause.message:"Could not accept invitation.");
     } finally {
@@ -52,9 +52,11 @@ export default function AcceptOrganizationInvitation() {
       <h1 className="text-2xl font-bold">Join a CloudForge Organization</h1>
       {submitted ? <div role="status" className="space-y-3 text-sm">
         <p className="rounded-md border border-emerald-300 bg-emerald-50 p-3">
-          Invitation accepted. Your organization membership is active.
+          {submitted === "customer" ? "Invitation accepted. Customer Portal access is ready for authenticator setup." :
+            "Invitation accepted. Your organization membership is active."}
         </p>
-        <p>Sign in with your email and password. You can select your organization after login.</p>
+        <p>{submitted === "customer" ? "Sign in with your email and password, then verify your authenticator." :
+          "Sign in with your email and password. You can select your organization after login."}</p>
         <Link href="/" className="text-teal-700 font-semibold underline">Return to sign in</Link>
       </div> : <>
         <p className="text-sm text-slate-600">

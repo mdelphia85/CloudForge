@@ -212,6 +212,7 @@ describe("Phase 2 BOM migration provenance", () => {
         sessions: ["mfa_verified", "mfa_recovery_authenticated"],
         projects: ["customer_id"],
         engineering_assets: ["customer_id", "customer_facility_id"],
+        field_service_jobs: ["portal_customer_id", "portal_request_key", "portal_request_sha256"],
       };
       const rows = await testPool().query(
         `SELECT to_jsonb(t) - 'organization_id' - $1::text[] AS data, organization_id FROM ${table} t ORDER BY 1`,
@@ -224,6 +225,8 @@ describe("Phase 2 BOM migration provenance", () => {
       .toEqual([{ customer_id: null }]);
     expect((await testPool().query("SELECT customer_id,customer_facility_id FROM engineering_assets WHERE id=$1", [asset.rows[0].id])).rows)
       .toEqual([{ customer_id: null, customer_facility_id: null }]);
+    expect((await testPool().query("SELECT portal_customer_id,portal_request_key,portal_request_sha256 FROM field_service_jobs WHERE id=$1", [service.rows[0].id])).rows)
+      .toEqual([{ portal_customer_id: null, portal_request_key: null, portal_request_sha256: null }]);
     const policy = await testPool().query(
       "SELECT auto_reorder_enabled, auto_reorder_quantity::text FROM inventory_items WHERE sku='LEGACY-1'",
     );

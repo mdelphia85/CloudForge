@@ -1,0 +1,164 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+
+type PortalUser = { displayName: string; customerPortal?: true; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean };
+type PortalData = {
+  account: { company_name: string; code: string };
+  facilities: { id: string; code: string; name: string; city: string; region: string }[];
+  equipment: { id: string; asset_tag: string; name: string; status: string; customer_facility_id: string | null }[];
+  requests: { id: string; title: string; status: string; asset_tag: string; created_at: string }[];
+  serviceEnabled: boolean;
+};
+type Enrollment = { secret: string; otpauthUrl: string };
+
+const panel = "min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
+const button = "rounded border border-teal-800 bg-white px-3 py-2 text-sm font-semibold text-teal-900 disabled:opacity-50";
+const control = "mt-1 block w-full min-w-0 rounded border border-slate-500 p-2 text-sm";
+
+async function request<T>(url: string, data?: object) {
+  const response = await fetch(url, {
+    cache:"no-store",
+    ...(data ? { method:"POST",headers:{ "Content-Type":"application/json" },body:JSON.stringify(data) } : {}),
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error ?? "Unable to complete the request.");
+  return value as T;
+}
+
+export default function CustomerPortal() {
+  const [user,setUser] = useState<PortalUser|null>();
+  const [portal,setPortal] = useState<PortalData>();
+  const [enrollment,setEnrollment] = useState<Enrollment>();
+  const [recoveryCodes,setRecoveryCodes] = useState<string[]>([]);
+  const [notice,setNotice] = useState("");
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const requestKey = useRef("");
+
+  useEffect(() => {
+    let open = true;
+    void (async () => {
+      try {
+        const status = await request<{ user: PortalUser|null }>("/api/auth/status");
+        if (!open) return;
+        setUser(status.user);
+        if (status.user?.customerPortal && status.user.mfaEnabled && !status.user.mfaRecoveryAuthenticated) {
+          const data = await request<PortalData>("/api/customer-portal");
+          if (open) setPortal(data);
+        }
+      } catch (reason) {
+        if (open) setError(reason instanceof Error ? reason.message : "Unable to load the portal.");
+      }
+    })();
+    return () => { open = false; };
+  },[]);
+
+  async function run(task: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try { await task(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to complete the request."); }
+    finally { setBusy(false); }
+  }
+
+  function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
+    void run(async () => {
+      requestKey.current ||= crypto.randomUUID();
+      await request("/api/customer-portal", { ...values, idempotencyKey:requestKey.current });
+      form.reset();
+      requestKey.current = "";
+      setNotice("Service request submitted.");
+      setPortal(await request<PortalData>("/api/customer-portal"));
+    });
+  }
+
+  const needsAuthenticator = user?.customerPortal && (!user.mfaEnabled || user.mfaRecoveryAuthenticated);
+  return <main className="min-h-screen bg-slate-50 p-3 text-slate-950 sm:p-6">
+    <div className="mx-auto max-w-5xl space-y-4">
+      <header className={panel+" flex flex-wrap items-center justify-between gap-3"}>
+        <h1 className="text-2xl font-semibold">CloudForge Customer Portal</h1>
+        {user?.customerPortal && <button className={button} disabled={busy} onClick={() => void run(async () => {
+          await request("/api/auth/logout",{});
+          window.location.replace("/");
+        })}>Sign out</button>}
+      </header>
+      {error && <p role="alert" className="break-words text-red-800">{error}</p>}
+      {notice && <p role="status" className="text-teal-900">{notice}</p>}
+      {user === undefined && !error && <p role="status">Loading customer access…</p>}
+      {user !== undefined && !user?.customerPortal && <section className={panel}>
+        <p>Sign in with an invited customer account to use the portal.</p>
+        <Link href="/" className="text-teal-900 underline">Return to CloudForge sign-in</Link>
+      </section>}
+      {needsAuthenticator && <section className={panel+" space-y-3"}>
+        <h2 className="text-lg font-semibold">Verify your authenticator</h2>
+        {recoveryCodes.length ? <>
+          <p>Save these one-time recovery codes before signing in again.</p>
+          <ul className="space-y-1 font-mono">{recoveryCodes.map(code => <li key={code}>{code}</li>)}</ul>
+        </> : enrollment ? <form className="space-y-2" onSubmit={event => {
+          event.preventDefault();
+          const data = Object.fromEntries(new FormData(event.currentTarget));
+          void run(async () => {
+            setRecoveryCodes((await request<{ recoveryCodes: string[] }>("/api/auth/mfa/verify",data)).recoveryCodes);
+            setEnrollment(undefined);
+          });
+        }}>
+          <p>Add this key in your authenticator, then enter the current six-digit code.</p>
+          <code className="block break-all">{enrollment.secret}</code>
+          <label>Authenticator code<input className={control} name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required /></label>
+          <button className={button} disabled={busy}>Verify authenticator</button>
+        </form> : <form className="space-y-2" onSubmit={event => {
+          event.preventDefault();
+          const values = Object.fromEntries(new FormData(event.currentTarget));
+          void run(async () => setEnrollment(await request<Enrollment>("/api/auth/mfa/setup",values)));
+        }}>
+          <p>Customer records require an authenticator on your account.</p>
+          <label>Confirm your password<input className={control} name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
+          <button className={button} disabled={busy}>Set up authenticator</button>
+        </form>}
+      </section>}
+      {portal && <>
+        <section className={panel}>
+          <h2 className="break-words text-xl font-semibold">{portal.account.company_name}</h2>
+          <p className="text-sm text-slate-700">{portal.account.code}</p>
+        </section>
+        <div className="grid gap-4 md:grid-cols-2">
+          <section className={panel+" space-y-2"}>
+            <h3 className="font-semibold">Facilities</h3>
+            {portal.facilities.length ? <ul className="space-y-2">{portal.facilities.map(site =>
+              <li key={site.id} className="break-words">{[site.name,site.city,site.region].filter(Boolean).join(" · ")}</li>)}</ul> : <p>No facilities to display.</p>}
+          </section>
+          <section className={panel+" space-y-2"}>
+            <h3 className="font-semibold">Your equipment</h3>
+            {portal.equipment.length ? <ul className="space-y-2">{portal.equipment.map(asset =>
+              <li key={asset.id} className="break-words">{asset.asset_tag} · {asset.name} · {asset.status}</li>)}</ul> : <p>No equipment to display.</p>}
+          </section>
+          {portal.serviceEnabled && <section className={panel+" space-y-2"}>
+            <h3 className="font-semibold">New service request</h3>
+            {portal.equipment.some(asset=>asset.status!=="retired") ? <form className="space-y-2" onSubmit={submitRequest}>
+              <label htmlFor="portal-equipment">Equipment</label>
+              <select className={control} name="assetId" id="portal-equipment" required defaultValue="">
+                <option value="">Choose equipment</option>
+                {portal.equipment.filter(asset=>asset.status!=="retired").map(asset => <option key={asset.id} value={asset.id}>{asset.asset_tag} · {asset.name}</option>)}
+              </select>
+              <label>Request title<input className={control} name="title" required minLength={2} maxLength={200} /></label>
+              <label htmlFor="portal-description">Description</label>
+              <textarea className={control} id="portal-description" name="description" rows={3} maxLength={2000} />
+              <button className={button} disabled={busy}>Submit service request</button>
+            </form> : <p>Active linked equipment is required to request service.</p>}
+          </section>}
+          {portal.serviceEnabled && <section className={panel+" space-y-2"}>
+            <h3 className="font-semibold">Your service requests</h3>
+            {portal.requests.length ? <ul className="space-y-2">{portal.requests.map(item =>
+              <li className="break-words" key={item.id}>{item.title} · {item.asset_tag} · {item.status.replaceAll("_"," ")}</li>)}</ul> : <p>No service requests submitted.</p>}
+          </section>}
+        </div>
+      </>}
+    </div>
+  </main>;
+}

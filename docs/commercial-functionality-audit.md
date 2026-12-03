@@ -254,3 +254,20 @@ order with separate technician and administrator sessions. PostgreSQL
 assertions confirm the relation, quote total, work-order state and independent
 verification. Evidence applies to isolated synthetic workflows. See PR #24
 for exact-head CI and the commercial handoff for local evidence.
+
+## Scoped customer portal
+
+The Customer Portal adds one handler file, two HTTP methods and one page.
+The updated inventory is 89 handler files, 127 methods, 13 pages and eight
+gateway interfaces. The prior nine fully qualified handler files, 16 HTTP
+methods and three isolated module lifecycles retain their original scope.
+Portal role, browser and persistence evidence advances the functionality
+matrix. Approved portal document, project and report publication, broader
+customer service lifecycles and production acceptance remain open.
+
+The portal uses the existing invitation, password, MFA and session flows.
+Commercial integration tests verify invitation scope, MFA, staff-route
+denial, replay prevention, service request reconciliation, cross-customer
+and cross-tenant denial, recovery-mode restrictions, and session revocation.
+The customer app can serve approved customer data without sharing internal
+CRM contacts, pricing, or operational files.

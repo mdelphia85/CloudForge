@@ -59,7 +59,8 @@ export async function POST(request: Request) {
     const response = NextResponse.json({
       user: { id: user.id, email: user.email, displayName: user.display_name,
         role: membership.role, organizationId: membership.organizationId,
-        mfaEnabled:membership.mfaEnabled,mfaRecoveryAuthenticated:membership.mfaRecoveryAuthenticated },
+        mfaEnabled:membership.mfaEnabled,mfaRecoveryAuthenticated:membership.mfaRecoveryAuthenticated,
+        ...(membership.customerPortal ? { customerPortal: true } : {}) },
     });
     response.cookies.set("cloudforge_session", sessionToken, sessionCookieOptions());
     return response;
