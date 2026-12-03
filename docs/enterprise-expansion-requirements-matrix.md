@@ -36,11 +36,11 @@ the requirement register and the current matrix. It checks phase order,
 IDs, wording, code and test paths, accepted classification values and
 in-scope dependency relationships. The 585 statements are source-reconciled.
 
-The [foundation graph](enterprise-foundation-dependencies.csv) has 120
-fully enriched rows, including 62 first-slice requirements and 58 later
+The [foundation graph](enterprise-foundation-dependencies.csv) has 131
+fully enriched rows, including 62 first-slice requirements and 69 later
 consumer or acceptance contracts. These rows have specific repository
 evidence, measurable acceptance conditions, estimates, and checked direct
-and transitive dependencies. The 465 incomplete rows include 20 partial
+and transitive dependencies. The 454 incomplete rows include 20 partial
 Phase 6 reviews with individual ownership and acceptance notes. The
 validator found zero structural errors or cycles in the declared graph.
 Do not use graph validation as evidence that the product features exist.
@@ -73,3 +73,11 @@ The industrial workspaces update uses `286735add94ac4427d5b3213955656c8956106a2`
 PLC monitoring, SOP revision and acknowledgement, and scoped diagnostics
 evidence. Current role and site acceptance boundaries remain in the row
 assessments. [Hosted candidate checks](https://github.com/mdelphia85/CloudForge/actions/runs/46988638112).
+
+The performance and reliability subsection now has requirement-specific
+coverage for all 19 original statements. Query and index analysis, cache
+safety, pagination, lazy loading, worker reports, monitoring and the
+performance objectives each have measurable acceptance and dependency
+references. The exact candidate and earlier endurance artifacts describe
+separate tested environments. The measured 200-client emergency fixture
+still exceeds the provisional latency objective. [Final candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/46991968333).

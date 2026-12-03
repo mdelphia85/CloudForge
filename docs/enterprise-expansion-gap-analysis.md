@@ -62,9 +62,9 @@ remain open. The testing plan applies to every approved slice.
 ## Traceability verification boundary
 
 The ID register and validation script reconcile 585 source statements.
-A total of 120 rows have substantive evidence and acceptance criteria.
-Another 465 remain incomplete, including 20 targeted partial reviews.
-The declared graph checks 62 first-slice prerequisites and 58 downstream
+A total of 131 rows have substantive evidence and acceptance criteria.
+Another 454 remain incomplete, including 20 targeted partial reviews.
+The declared graph checks 62 first-slice prerequisites and 69 downstream
 contracts. The candidate at `286735add94ac4427d5b3213955656c8956106a2`
 adds PLC monitoring, SOP Builder with cited assistance, and customer-controlled
 Remote Diagnostics. The CSV records where those existing workflows satisfy a

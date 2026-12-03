@@ -279,7 +279,7 @@ open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 ### Dependency closure of the declared scope
 
 [The dependency graph](enterprise-foundation-dependencies.csv) enumerates
-62 foundation nodes and 58 later consumer acceptance contracts. Direct
+62 foundation nodes and 69 later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
 028 remains provisional. Commercial migrations 025–027 cover password recovery, SOP Builder and Remote Diagnostics.
@@ -351,7 +351,7 @@ revocation commits, subsequent mutations must be denied.
 
 The [tracked owner specification](enterprise-expansion-owner-specification.md)
 and source extract reconcile all 585 requirement statements. The declared
-120-node graph covers the first-slice requirements reviewed so far and
+131-node graph covers the first-slice requirements reviewed so far and
 selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
