@@ -174,3 +174,15 @@ screenshots and audit results are in
 `/workspace/shared/cloudforge-production-verification/emergency-qualification`.
 Refer to draft PR #25 for the exact branding SHA, run and screenshot artifact.
 Manual assistive-technology and owner visual reviews remain open.
+
+### Diagnostic read-lock regression
+
+This revision incorporates the diagnostic snapshot lock correction from
+`7026867a5e767d6cf8430482cd05a162158082ca`. [Commercial CI 46991968333](https://github.com/mdelphia85/CloudForge/actions/runs/46991968333)
+passed all five jobs. The correction changes the server-side locking path.
+Local production-build checks reverified simultaneous reads, exclusive
+revocation, the active HTTPS/TOTP workflow, 21 viewport and scoped axe
+checks, and the 390 px image-blocked footer. The preceding branded commit
+`df87a9c76d0c1b6baafe7d9c743ee76d18f5d108` has 168 indexed screenshots.
+The new branding CI records a separate artifact against this integration.
+[Previous screenshot artifact](https://github.com/mdelphia85/CloudForge/actions/runs/46990422206/artifacts/15664033337).

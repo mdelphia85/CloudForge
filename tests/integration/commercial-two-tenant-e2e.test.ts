@@ -872,7 +872,37 @@ it("requires customer opt-in, MFA, a time-limited equipment grant and separate e
 
     const next=String((await request("read_only")).body.id);
     expect((await act(a.admin.cookie,"approve",{id:next})).status).toBe(200);
-    expect((await act(a.admin.cookie,"revoke",{id:next})).status).toBe(200);
+    const holding = await testPool().connect();
+    const reads: Array<ReturnType<typeof lookup>> = [];
+    let revoking: ReturnType<typeof act> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await holding.query("BEGIN");
+      const blocker = (await holding.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      await holding.query("SELECT asset_id FROM diagnostic_settings WHERE asset_id=$1 FOR SHARE", [assetId]);
+      await holding.query("SELECT id FROM diagnostic_requests WHERE id=$1 FOR SHARE", [next]);
+      reads.push(lookup(a.operator.cookie,next), lookup(a.operator.cookie,next));
+      const passed = await Promise.race([
+        Promise.all(reads).then(results => results.every(result => result.status === 200)),
+        new Promise<false>(resolve => { deadline = setTimeout(() => resolve(false), 2_000); }),
+      ]);
+      expect(passed).toBe(true);
+      revoking = act(a.admin.cookie,"revoke",{id:next});
+      let waitsForReaders = false;
+      for (let attempt = 0; !waitsForReaders && attempt < 40; attempt++) {
+        waitsForReaders = !!(await testPool().query(
+          "SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND usename=$2", [blocker, APP_DB_ROLE],
+        )).rowCount;
+        if (!waitsForReaders) await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      expect(waitsForReaders).toBe(true);
+    } finally {
+      clearTimeout(deadline);
+      await holding.query("ROLLBACK");
+      holding.release();
+      await Promise.allSettled([...reads, revoking]);
+    }
+    expect((await revoking)?.status).toBe(200);
     expect((await lookup(a.operator.cookie,next)).status).toBe(403);
     const rejected=String((await request("read_only")).body.id);
     expect((await act(a.admin.cookie,"reject",{id:rejected})).status).toBe(200);
