@@ -1439,3 +1439,15 @@ both tenants. Prior environment and endurance figures retain their original
 commit and workload scope. The expanded commercial candidate requires
 its own performance and recovery evidence. The technical and commercial
 release decisions remain NO-GO.
+
+### Customer access and service qualification
+
+The customer portal adds an explicit customer and tenant boundary on the
+existing account, session and licensing architecture. Migration 031 is
+commercial. The isolated gate 4 tests exercise invitation redemption,
+authenticator enrollment and use, recovery-mode restrictions and active
+session revocation. Gates 6–8 now include customer-specific equipment and
+persisted service request tests. Customer project, document, maintenance and
+report publication, external security review and site support policy remain
+part of the approved scope and require qualification. Hosted evidence is
+associated with the exact head of draft PR #24.

@@ -6,7 +6,7 @@ import { completeMfaEnrollment } from "@/server/mfa";
 export async function POST(request:Request) {
   try {
     requireSameOrigin(request);
-    const user=await requireUser(request);
+    const user=await requireUser(request,"self");
     const body=await readJson(request);
     if(typeof body.code!=="string"||!/^\d{6}$/.test(body.code)) {
       throw new HttpError(400,"INVALID_MFA_CODE","Enter a six-digit code from your authenticator.");

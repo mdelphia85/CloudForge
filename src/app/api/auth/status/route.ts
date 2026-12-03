@@ -5,7 +5,8 @@ import { errorResponse, HttpError } from "@/server/errors";
 import { requireLicensedModule } from "@/server/license-entitlements";
 
 async function canOpenCustomers(user: Awaited<ReturnType<typeof getAuthenticatedUser>>) {
-  if (!user || user.role === "viewer" || (process.env.CLOUDFORGE_MFA_REQUIRED === "true" && !user.mfaEnabled)) return false;
+  if (!user || user.customerPortal || user.role === "viewer" ||
+      (process.env.CLOUDFORGE_MFA_REQUIRED === "true" && !user.mfaEnabled)) return false;
   if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED !== "true" &&
       process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED !== "true") return true;
   try {
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
   try {
     const [users, user] = await Promise.all([
       getPool().query<{ count: string }>("SELECT count(*)::text AS count FROM users"),
-      getAuthenticatedUser(request),
+      getAuthenticatedUser(request,"self"),
     ]);
     return NextResponse.json({
       setupRequired: users.rows[0].count === "0",

@@ -16,6 +16,7 @@ type CustomerDetail = {
   contacts: (RecordData & Option)[];
   opportunities: (RecordData & { title: string })[];
   quotes: CustomerQuote[];
+  portalAccounts: { user_id: string; email: string; display_name: string; revoked_at: string | null }[];
   actorId: string;
   activities: { id: string; kind: string; summary: string; occurred_at: string }[];
   history: { action: string; occurred_at: string }[];
@@ -145,6 +146,7 @@ export default function CustomerWorkspace() {
   const [status, setStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [portalInvite, setPortalInvite] = useState<{ inviteLink: string; expiresAt: string }>();
   const [busy, setBusy] = useState(true);
   const editorHeading = useRef<HTMLHeadingElement>(null);
   const currentId = detail?.customer.id;
@@ -184,6 +186,7 @@ export default function CustomerWorkspace() {
 
   async function open(id: string) {
     const next = await request<CustomerDetail>("/api/customers/" + id);
+    if (id !== currentId) setPortalInvite(undefined);
     setEditor(undefined);
     setDetail(next);
   }
@@ -330,6 +333,42 @@ export default function CustomerWorkspace() {
               await open(detail.customer.id);
             })}
           />}
+          {detail && list.isAdmin && detail.customer.status === "active" && <section className={panel + " space-y-3"}>
+            <h3 className="font-semibold">Customer portal access</h3>
+            <form className="space-y-2" onSubmit={event => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const data = Object.fromEntries(new FormData(form));
+              void run(async () => {
+                setPortalInvite(undefined);
+                setPortalInvite(await request<{ inviteLink:string;expiresAt:string }>("/api/customers/" + detail.customer.id,
+                  "PATCH",{ ...data,action:"portal_invite" }));
+                form.reset();
+                setNotice("Customer invitation created.");
+              });
+            }}>
+              <label>Dedicated customer email <input className={control} name="email" type="email" required maxLength={254} /></label>
+              <button className={button} disabled={busy}>Create portal invitation</button>
+            </form>
+            {portalInvite && <div className="space-y-2">
+              <label>One-time invitation link<input className={control} readOnly value={portalInvite.inviteLink} onFocus={event => event.currentTarget.select()} /></label>
+              <p className="text-sm">Share the link privately with this customer before {new Date(portalInvite.expiresAt).toLocaleString()}.</p>
+              <button className={button} disabled={busy} onClick={() => setPortalInvite(undefined)}>Hide invitation</button>
+            </div>}
+            {detail.portalAccounts.length ? <ul className="space-y-2 text-sm">{detail.portalAccounts.map(member =>
+              <li className="flex flex-wrap items-center gap-2 break-all" key={member.user_id}>
+                <span>{member.display_name} · {member.email} · {member.revoked_at ? "revoked" : "active"}</span>
+                <button className={button} disabled={busy} onClick={() => {
+                  if (!window.confirm(member.revoked_at ? "Restore this customer’s access?" : "Revoke this customer’s access and sign out their sessions?")) return;
+                  void run(async () => {
+                    await request("/api/customers/" + detail.customer.id,"PATCH",
+                      { action:"portal_access",userId:member.user_id,enabled:Boolean(member.revoked_at) });
+                    await open(detail.customer.id);
+                    setNotice("Portal access updated.");
+                  });
+                }}>{member.revoked_at ? "Restore access" : "Revoke access"}</button>
+              </li>)}</ul> : <p className="text-sm">No customer portal accounts have accepted an invitation.</p>}
+          </section>}
           {detail && editable && ((detail.canLinkProjects && detail.unlinkedProjects.length > 0) || (detail.canLinkEquipment && detail.unlinkedEquipment.length > 0)) &&
             <section className={panel + " space-y-3"}>
               <h3 className="font-semibold">Link existing operational records</h3>

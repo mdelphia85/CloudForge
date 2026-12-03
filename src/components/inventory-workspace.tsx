@@ -10,7 +10,7 @@ import {
   Package, Plus, RefreshCw, Search, ShieldCheck, Truck, Users, Wrench,
 } from "lucide-react";
 
-type User = { id: string; email: string; displayName: string; role: "admin" | "operator" | "viewer"; mfaEnabled?:boolean; mfaRecoveryAuthenticated?:boolean };
+type User = { id: string; email: string; displayName: string; role: "admin" | "operator" | "viewer"; mfaEnabled?:boolean; mfaRecoveryAuthenticated?:boolean; customerPortal?:true };
 type ManagedUser = User & { isActive: boolean };
 type Item = {
   sku: string; name: string; category: string; location: string; bin: string;
@@ -80,6 +80,7 @@ export default function InventoryWorkspace() {
     setError("");
     try {
       const status = await requestJson<AuthStatus>("/api/auth/status");
+      if (status.user?.customerPortal) { window.location.replace("/portal"); return; }
       setSetupRequired(status.setupRequired);
       setSetupEnabled(status.setupEnabled);
       setMfaRequired(Boolean(status.mfaRequired));
@@ -99,6 +100,7 @@ export default function InventoryWorkspace() {
     void requestJson<AuthStatus>("/api/auth/status")
       .then(async (status) => {
         if (!active) return;
+        if (status.user?.customerPortal) { window.location.replace("/portal"); return; }
         setSetupRequired(status.setupRequired);
         setSetupEnabled(status.setupEnabled);
         setMfaRequired(Boolean(status.mfaRequired));
@@ -165,6 +167,7 @@ export default function InventoryWorkspace() {
         body: JSON.stringify(payload),
       });
       if (result.user && endpoint.startsWith("/api/auth/")) {
+        if (result.user.customerPortal) { window.location.replace("/portal"); return; }
         setUser(result.user);
         const status = await requestJson<AuthStatus>("/api/auth/status");
         setCanOpenCustomers(Boolean(status.canOpenCustomers));

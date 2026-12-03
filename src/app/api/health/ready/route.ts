@@ -34,6 +34,7 @@ const requiredMigrations = [
   "028_customer_relationship_management.sql",
   "029_maintenance_workflow.sql",
   "030_customer_quotes.sql",
+  "031_customer_portal_access.sql",
 ];
 
 function readinessResponse(ready: boolean) {

@@ -54,7 +54,7 @@ key with a different payload is rejected.
 
 ## Deployment and migration
 
-Apply migrations through 030 with the supported migration runner. Take a
+Apply migrations through 031 with the supported migration runner. Take a
 verified encrypted backup and preserve the compatible application artifact
 before an upgrade. Migration 028 creates tenant-scoped customers and their
 related records with forced row-level security, and adds customer references
@@ -73,3 +73,31 @@ place would discard customer and quote history.
 
 See the [original scope register](original-product-traceability.md) for
 release-blocking CRM, CMMS and voice requirements that remain open.
+
+## Customer portal
+
+For an active customer, a tenant administrator can create a one-time portal
+invitation under Customer portal access. A dedicated email address is required.
+The administrator gives the link to the intended recipient through the
+customer's approved private channel. Acceptance uses the existing invitation,
+password and membership workflow. The new account can sign in through the
+normal CloudForge login page and is directed to `/portal`. It must enroll or
+verify an authenticator before opening customer records. A recovery-code session
+can replace the authenticator through the existing enrollment workflow.
+
+Migration 031 marks these accounts permanently as customer identities. It
+stores explicit grants bound to the customer, tenant and membership. The
+default session guard for workforce APIs excludes these accounts. The portal
+uses the same session records, tenant context, and database row policies.
+Revoking an account, archiving its customer, or changing the customer to an
+inactive status ends existing portal sessions.
+
+Portal customers see a limited company summary, active facilities, allowed
+equipment and the status of service requests they have submitted. Service
+requests are persisted as existing field service jobs with a customer scope,
+request key, payload hash and audit event. An identical retry returns the
+same job. Customer service requests require the Equipment and Field Service
+entitlements when module enforcement is enabled. Workforce pricing, quotes,
+costs, notes, engineering files and unrelated customer records are excluded
+from the portal. Additional publication and report workflows require their
+own explicit grants and acceptance tests.

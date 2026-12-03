@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { hashPassword, isValidPassword, verifyPassword } from "@/server/password";
-import { requireAvailableSeat, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
+import { requireAvailableSeat, requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { clearLoginFailures, isLoginBlocked, recordFailedLogin } from "@/server/login-rate-limit";
 
 export type InviteRole = "admin" | "operator" | "viewer";
@@ -35,13 +35,23 @@ export async function issueOrganizationInvitation(
   emailValue: unknown,
   roleValue: unknown,
   actorId: string,
+  customerId: string | null = null,
 ): Promise<{ invitationId: string; token: string; email: string; role: InviteRole; expiresAt: string }> {
   const email = normalizedEmail(emailValue);
   const role = invitationRole(roleValue);
+  if (customerId) await requireActivePortalCustomer(client,organizationId,customerId,false);
 
   // Lock + verify active org and active signed license BEFORE issuing an invite.
   await requireAvailableSeat(client, organizationId);
   const {claims,seats} = await requireValidatedOrganizationLicense(client,organizationId);
+  const existingAccount = await client.query<{ account_kind: string }>("SELECT account_kind FROM users WHERE email=$1",[email]);
+  if ((customerId && existingAccount.rowCount) || (!customerId && existingAccount.rows[0]?.account_kind === "customer")) {
+    throw new HttpError(409,"INVITATION_ACCOUNT_SCOPE","Use a dedicated email address for this account type.");
+  }
+  if (customerId) {
+    if (!claims.modules.includes("crm")) throw new HttpError(403,"MODULE_NOT_LICENSED","Customers & CRM requires its module entitlement.");
+    await requireActivePortalCustomer(client,organizationId,customerId);
+  }
   const existing = await client.query(
     "SELECT 1 FROM organization_memberships m JOIN users u ON u.id=m.user_id " +
       "WHERE m.organization_id=$1 AND u.email=$2",
@@ -73,23 +83,30 @@ export async function issueOrganizationInvitation(
   const token = randomBytes(32).toString("base64url");
   const result = await client.query<{ id: string; expires_at: Date }>(
     `INSERT INTO organization_invitations
-       (organization_id,email,role,token_hash,expires_at,created_by)
-       VALUES($1,$2,$3,$4,now()+($5::int*interval '1 day'),$6)
+       (organization_id,email,role,token_hash,expires_at,created_by,customer_id)
+       VALUES($1,$2,$3,$4,now()+($5::int*interval '1 day'),$6,$7)
        RETURNING id,expires_at`,
-    [organizationId,email,role,tokenHash(token),INVITATION_LIFETIME_DAYS,actorId],
+    [organizationId,email,role,tokenHash(token),INVITATION_LIFETIME_DAYS,actorId,customerId],
   );
   await client.query(
     `INSERT INTO audit_events(actor_user_id,organization_id,action,entity_type,entity_id,details)
      VALUES($1,$2,'organization.invitation_issued','organization_invitation',$3,$4::jsonb)`,
-    [actorId,organizationId,result.rows[0].id,JSON.stringify({email,role})],
+    [actorId,organizationId,result.rows[0].id,JSON.stringify(customerId ? {customerId,role} : {email,role})],
   );
   return { invitationId:result.rows[0].id,token,email,role,
     expiresAt:result.rows[0].expires_at.toISOString() };
 }
 
+async function requireActivePortalCustomer(client: PoolClient, organization: string, customerId: string, lock = true) {
+  const allowed = await client.query(
+    `SELECT id FROM customers WHERE organization_id=$1 AND id=$2 AND status='active'${lock ? " FOR SHARE" : ""}`, [organization,customerId],
+  );
+  if (!allowed.rowCount) throw new HttpError(404,"CUSTOMER_NOT_FOUND","An active customer record is required.");
+}
+
 export async function acceptOrganizationInvitation(input: {
   token: unknown; password: unknown; displayName?: unknown;
-}): Promise<{ organizationId: string; userId: string; role: InviteRole }> {
+}): Promise<{ organizationId: string; userId: string; role: InviteRole; customerPortal?: true }> {
   const token = typeof input.token === "string" ? input.token : "";
   const password = typeof input.password === "string" ? input.password : "";
   if (!TOKEN.test(token) || password.length < 1 || password.length > 256) {
@@ -97,20 +114,23 @@ export async function acceptOrganizationInvitation(input: {
   }
 
   const hash = tokenHash(token);
-  const preliminary = await getPool().query<{ email:string;organization_id:string }>(
-    `SELECT email,organization_id FROM organization_invitations
+  const preliminary = await getPool().query<{ email:string;organization_id:string;customer_id:string|null }>(
+    `SELECT email,organization_id,customer_id FROM organization_invitations
       WHERE token_hash=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now()`,
     [hash],
   );
   if (!preliminary.rows[0]) throw new HttpError(400,"INVALID_INVITATION","Invitation is invalid or expired.");
-  const { email,organization_id:organizationId } = preliminary.rows[0];
-  const existing = await getPool().query<{ id:string;password_hash:string;is_active:boolean }>(
-    "SELECT id,password_hash,is_active FROM users WHERE email=$1",
+  const { email,organization_id:organizationId,customer_id:customerId } = preliminary.rows[0];
+  const existing = await getPool().query<{ id:string;password_hash:string;is_active:boolean;account_kind:string }>(
+    "SELECT id,password_hash,is_active,account_kind FROM users WHERE email=$1",
     [email],
   );
   let newPasswordHash: string | null = null;
   let displayName: string | null = null;
   if (existing.rows[0]) {
+    if (customerId || existing.rows[0].account_kind !== "staff") {
+      throw new HttpError(409,"INVITATION_ACCOUNT_SCOPE","This invitation requires a different account.");
+    }
     if (!existing.rows[0].is_active || await isLoginBlocked(email)) {
       throw new HttpError(429,"INVITATION_AUTH_BLOCKED","Account verification is unavailable.");
     }
@@ -135,16 +155,21 @@ export async function acceptOrganizationInvitation(input: {
     await requireAvailableSeat(client,organizationId);
     const locked = await client.query<{
       id:string;email:string;role:InviteRole;accepted_at:Date|null;
-      revoked_at:Date|null;expires_at:Date;
+      revoked_at:Date|null;expires_at:Date;customer_id:string|null;
     }>(
-      "SELECT id,email,role,accepted_at,revoked_at,expires_at " +
+      "SELECT id,email,role,accepted_at,revoked_at,expires_at,customer_id " +
         "FROM organization_invitations WHERE token_hash=$1 AND organization_id=$2 FOR UPDATE",
       [hash,organizationId],
     );
     const invitation = locked.rows[0];
     if (!invitation || invitation.accepted_at || invitation.revoked_at ||
-        invitation.expires_at.getTime() <= Date.now() || invitation.email !== email) {
+        invitation.expires_at.getTime() <= Date.now() || invitation.email !== email || invitation.customer_id !== customerId) {
       throw new HttpError(400,"INVALID_INVITATION","Invitation is invalid or expired.");
+    }
+    if (customerId) {
+      await requireLicensedModule(client,organizationId,"crm");
+      await client.query("SELECT set_config('cloudforge.organization_id',$1,true)",[organizationId]);
+      await requireActivePortalCustomer(client,organizationId,customerId);
     }
 
     let userId: string;
@@ -160,9 +185,9 @@ export async function acceptOrganizationInvitation(input: {
       userId = current.rows[0].id;
     } else {
       const created = await client.query<{id:string}>(
-        `INSERT INTO users(email,display_name,password_hash,role)
-          VALUES($1,$2,$3,'viewer') RETURNING id`,
-        [email,displayName,newPasswordHash],
+        `INSERT INTO users(email,display_name,password_hash,role,account_kind)
+          VALUES($1,$2,$3,'viewer',$4) RETURNING id`,
+        [email,displayName,newPasswordHash,customerId ? "customer" : "staff"],
       );
       userId = created.rows[0].id;
     }
@@ -173,6 +198,10 @@ export async function acceptOrganizationInvitation(input: {
     );
     if (!membership.rowCount) throw new HttpError(409,"ALREADY_MEMBER",
       "The account already belongs to the organization.");
+    if (customerId) await client.query(
+      "INSERT INTO customer_portal_accounts(user_id,organization_id,customer_id) VALUES($1,$2,$3)",
+      [userId,organizationId,customerId],
+    );
     await client.query(
       "UPDATE organization_invitations SET accepted_at=now(),accepted_by=$2 WHERE id=$1",
       [invitation.id,userId],
@@ -180,8 +209,8 @@ export async function acceptOrganizationInvitation(input: {
     await client.query(
       `INSERT INTO audit_events(actor_user_id,organization_id,action,entity_type,entity_id,details)
          VALUES($1,$2,'organization.invitation_accepted','organization_invitation',$3,$4::jsonb)`,
-      [userId,organizationId,invitation.id,JSON.stringify({email,role:invitation.role})],
+      [userId,organizationId,invitation.id,JSON.stringify(customerId ? {customerId,role:invitation.role} : {email,role:invitation.role})],
     );
-    return {organizationId,userId,role:invitation.role};
+    return {organizationId,userId,role:invitation.role,...(customerId ? { customerPortal:true as const } : {})};
   });
 }

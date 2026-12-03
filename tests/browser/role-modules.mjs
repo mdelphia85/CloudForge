@@ -213,6 +213,9 @@ try {
         await page.goto(origin + path);
         await captureCompactBrand(page, surface, heading, page.getByRole("link", { name: "Go to sign in" }));
       }
+      await page.goto(origin + "/portal");
+      await captureCompactBrand(page,"customer-portal-sign-in","CloudForge Customer Portal",
+        page.getByRole("link",{ name:"Return to CloudForge sign-in" }));
       const missingPage = await page.goto(origin + "/cloudforge-missing-page-fixture");
       assert.equal(missingPage.status(), 404);
       await captureCompactBrand(page, "not-found", "Page not found", page.getByRole("link", { name: "Return to CloudForge" }));

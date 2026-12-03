@@ -41,6 +41,7 @@ function moduleForPath(path: string): LicenseModule | null {
     return null;
   }
   if (path === "/api/customers" || path.startsWith("/api/customers/")) return "crm";
+  if (path === "/api/customer-portal") return "crm";
   if (path === "/api/sop" || path.startsWith("/api/sop/")) return "engineering";
   if (path === "/api/diagnostics" || path.startsWith("/api/diagnostics/")) return "telemetry";
   if (path.startsWith("/api/inventory")) return "inventory";
@@ -90,10 +91,11 @@ export async function enforceRouteLicense(organizationId: string, requestUrl: st
 
 export function withOrganizationRoute<Args extends unknown[]>(
   handler: (request: Request, ...args: Args) => Promise<Response>,
+  account: "staff" | "customer" = "staff",
 ): (request: Request, ...args: Args) => Promise<Response> {
   return async (request: Request, ...args: Args): Promise<Response> => {
     try {
-      const user = await requireUser(request);
+      const user = await requireUser(request,account);
       if(process.env.CLOUDFORGE_MFA_REQUIRED==="true" && !user.mfaEnabled) {
         throw new HttpError(403,"MFA_SETUP_REQUIRED",
           "Set up an authenticator and recovery codes before accessing commercial operations.");

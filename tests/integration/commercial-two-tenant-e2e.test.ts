@@ -14,6 +14,12 @@ import { hashPassword } from "@/server/password";
 import * as inventory from "@/app/api/inventory/route";
 import * as customers from "@/app/api/customers/route";
 import * as customerDetail from "@/app/api/customers/[id]/route";
+import * as customerPortal from "@/app/api/customer-portal/route";
+import * as inviteAccept from "@/app/api/organization-invitations/accept/route";
+import * as organizationInvitations from "@/app/api/organizations/invitations/route";
+import * as portalMfaSetup from "@/app/api/auth/mfa/setup/route";
+import * as portalMfaVerify from "@/app/api/auth/mfa/verify/route";
+import { totpAt } from "@/server/mfa";
 import * as movements from "@/app/api/inventory/movements/route";
 import * as reorder from "@/app/api/inventory/reorder/route";
 import * as resources from "@/app/api/operations/[resource]/route";
@@ -1209,4 +1215,111 @@ it("links one controlled maintenance request to a persisted simulated equipment 
   expect(requests[0].body.id).toBe(requests[1].body.id);
   expect((await testPool().query("SELECT id,status,source_alarm_id FROM maintenance_work_orders WHERE organization_id=$1 AND asset_id=$2",[aOrg,assetId])).rows)
     .toEqual([{id:requests[0].body.id,status:"requested",source_alarm_id:sourceAlarmId}]);
+});
+
+it("keeps a customer invitation and authenticator session confined to the granted customer", async () => {
+  const portalLicense = await license(aOrg,6,allModules,1_000);
+  const originalKey = process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
+  process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY = "94".repeat(32);
+  const customer = async (code: string, cookie: string) => {
+    const result = await call(customers.POST,{
+      path:"/api/customers",method:"POST",cookie,body:{code,company_name:code,status:"active",notes:"Internal account detail"},
+    });
+    expect(result.status,JSON.stringify(result.body)).toBe(201);
+    return result.body.id as string;
+  };
+  let portalUserId: string | null = null;
+  try {
+    const mine = await customer("PORTAL-OWN-SITE",a.admin.cookie);
+    const other = await customer("PORTAL-OTHER-SITE",a.admin.cookie);
+    const foreign = await customer("PORTAL-FOREIGN-SITE",bCookie);
+    const addAsset = async (org: string, account: string, code: string) => {
+      const {rows} = await testPool().query<{id:string}>(
+        "INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,notes,created_by) VALUES($1,$2,$3,$3,'Fixture','Private diagnostic notes',$4) RETURNING id",
+        [org,account,code,a.admin.id],
+      );
+      return rows[0].id;
+    };
+    const mineAsset = await addAsset(aOrg,mine,"PORTAL-OWN-EQUIPMENT");
+    const otherAsset = await addAsset(aOrg,other,"PORTAL-OTHER-EQUIPMENT");
+    const foreignAsset = await addAsset(bOrg,foreign,"PORTAL-FOREIGN-EQUIPMENT");
+    const change = (cookie: string, body: object, id=mine) => call(
+      req=>customerDetail.PATCH(req,{params:Promise.resolve({id})}),
+      {path:"/api/customers/"+id,method:"PATCH",cookie,body},
+    );
+    const inviteBody = {action:"portal_invite",email:"portal-fixture@example.test"};
+    expect((await change(a.operator.cookie,inviteBody)).status).toBe(403);
+    expect((await change(bCookie,inviteBody)).status).toBe(404);
+    expect((await change(a.admin.cookie,{...inviteBody,email:a.admin.email})).status).toBe(409);
+    const invite = await change(a.admin.cookie,inviteBody);
+    expect(invite.status,JSON.stringify(invite.body)).toBe(201);
+    expect(invite.cacheControl).toBe("private, no-store");
+    const token = new URLSearchParams(new URL(invite.body.inviteLink).hash.slice(1)).get("token");
+    const accept = () => call(inviteAccept.POST,{
+      path:"/api/organization-invitations/accept",method:"POST",body:{token,password:STRONG_PASSWORD,displayName:"Portal Fixture Contact"},
+    });
+    expect((await accept()).status).toBe(201);
+    expect((await accept()).status).toBe(400);
+
+    const login = (mfaCode?: string) => call(h.login.POST,{
+      path:"/api/auth/login",method:"POST",body:{email:inviteBody.email,password:STRONG_PASSWORD,mfaCode},
+    });
+    const signedIn = await login();
+    expect(signedIn.status,JSON.stringify(signedIn.body)).toBe(200);
+    expect(signedIn.body.user.customerPortal).toBe(true);
+    portalUserId = signedIn.body.user.id as string;
+    const read = (cookie: string) => call(customerPortal.GET,{path:"/api/customer-portal",cookie});
+    const initialCookie = signedIn.sessionCookie!;
+    expect((await read(a.admin.cookie)).status).toBe(401);
+    expect((await call(inventory.GET,{path:"/api/inventory",cookie:initialCookie})).status).toBe(401);
+    expect((await call(organization.GET,{path:"/api/auth/organization",cookie:initialCookie})).status).toBe(401);
+    expect((await read(initialCookie)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
+    const enrolled = await call(portalMfaSetup.POST,{
+      path:"/api/auth/mfa/setup",method:"POST",cookie:initialCookie,body:{password:STRONG_PASSWORD},
+    });
+    expect(enrolled.status,JSON.stringify(enrolled.body)).toBe(200);
+    const counter = Math.floor(Date.now()/30_000);
+    const verified = await call(portalMfaVerify.POST,{
+      path:"/api/auth/mfa/verify",method:"POST",cookie:initialCookie,body:{code:totpAt(enrolled.body.secret,counter)},
+    });
+    expect(verified.status).toBe(200);
+    expect((await read(initialCookie)).status).toBe(401);
+    const auth = await login(totpAt(enrolled.body.secret,counter+1));
+    expect(auth.status,JSON.stringify(auth.body)).toBe(200);
+    const cookie = auth.sessionCookie!;
+    const portal = await read(cookie);
+    expect(portal.status,JSON.stringify(portal.body)).toBe(200);
+    expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});
+    expect(portal.body.equipment.map((item:{id:string})=>item.id)).toEqual([mineAsset]);
+    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|PORTAL-OTHER|PORTAL-FOREIGN/);
+    const portalSubmit = (assetId: string, title="Fixture portal request") => call(customerPortal.POST,{
+      path:"/api/customer-portal",method:"POST",cookie,body:{assetId,title,description:"Synthetic service description",idempotencyKey:"portal-request-fixture"},
+    });
+    expect((await portalSubmit(otherAsset)).status).toBe(404);
+    expect((await portalSubmit(foreignAsset)).status).toBe(404);
+    const duplicate = await Promise.all([portalSubmit(mineAsset),portalSubmit(mineAsset)]);
+    expect(duplicate.map(response=>response.status)).toEqual([201,201]);
+    expect(duplicate[0].body.id).toBe(duplicate[1].body.id);
+    expect((await portalSubmit(mineAsset,"Changed payload")).status).toBe(409);
+    expect((await read(cookie)).body.requests).toMatchObject([{id:duplicate[0].body.id,status:"open",title:"Fixture portal request"}]);
+    expect((await testPool().query(
+      "SELECT organization_id,portal_customer_id,created_by,title,notes FROM field_service_jobs WHERE portal_request_key='portal-request-fixture'",
+    )).rows).toEqual([{organization_id:aOrg,portal_customer_id:mine,created_by:portalUserId,title:"Fixture portal request",notes:"Synthetic service description"}]);
+    expect((await call(organizationInvitations.POST,{
+      path:"/api/organizations/invitations",method:"POST",cookie:bCookie,body:{email:inviteBody.email,role:"admin"},
+    })).status).toBe(409);
+    const recovery = await login(verified.body.recoveryCodes[0]);
+    expect(recovery.status).toBe(200);
+    expect((await read(recovery.sessionCookie!)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
+    expect((await change(a.admin.cookie,{action:"portal_access",userId:portalUserId,enabled:false},other)).status).toBe(409);
+    expect((await change(a.admin.cookie,{action:"portal_access",userId:portalUserId,enabled:false})).status).toBe(200);
+    expect((await read(cookie)).status).toBe(401);
+    expect((await read(recovery.sessionCookie!)).status).toBe(401);
+    expect((await testPool().query("SELECT action FROM audit_events WHERE organization_id=$1 AND entity_id=$2 AND action='customer_portal.revoked'",[aOrg,mine])).rows).toHaveLength(1);
+  } finally {
+    if (originalKey === undefined) delete process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
+    else process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY = originalKey;
+    if (portalUserId) await testPool().query("UPDATE users SET is_active=false WHERE id=$1",[portalUserId]);
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[portalLicense]);
+  }
 });

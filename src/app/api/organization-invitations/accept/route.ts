@@ -14,7 +14,9 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({
       membership:{organizationId:membership.organizationId,role:membership.role},
-      next:"Sign in to CloudForge and select your organization.",
+      ...(membership.customerPortal ? { customerPortal:true } : {}),
+      next: membership.customerPortal ? "Sign in to CloudForge and verify your authenticator to use the Customer Portal." :
+        "Sign in to CloudForge and select your organization.",
     },{status:201,headers:{"Cache-Control":"no-store"}});
   } catch(error) { return errorResponse(error); }
 }

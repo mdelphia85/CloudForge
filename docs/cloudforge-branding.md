@@ -214,3 +214,16 @@ The evidence is in
 See [draft PR #25](https://github.com/mdelphia85/CloudForge/pull/25) for the
 exact branding SHA, hosted results and screenshot artifact. Manual
 assistive-technology and owner visual acceptance remain open.
+
+### Customer Portal
+
+The branding branch incorporates the dedicated customer portal from commercial
+candidate `a1f648ab9ea06640b66e4ccb923766b5713fb1a5`. It uses the approved
+compact logo, global footer, browser metadata and sharing artwork.
+The hosted responsive suite exercises the sign-in-required state. The
+isolated browser workflow exercises invitation, authenticator enrollment,
+scoped equipment, persisted service request and revocation. It checks
+the authenticated portal at the seven supported widths and checks the exact
+footer tagline and developer credit with branding images blocked.
+See draft PR #25 for the exact hosted SHA, run and image index. Manual
+assistive-technology and owner visual acceptance remain open.

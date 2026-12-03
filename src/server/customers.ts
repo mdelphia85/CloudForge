@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { changeCustomerQuote, getCustomerQuoteRevision, listCustomerQuotes } from "@/server/customer-quotes";
+import { endCustomerPortalSessions, listPortalAccounts, setPortalAccountAccess } from "@/server/customer-portal";
 import { HttpError } from "@/server/errors";
 import { requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { audit, optionalText, parseDate, requireOperationsRole, requireUuid, shortText } from "@/server/phase4/shared";
@@ -154,6 +155,7 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     const contacts = (await client.query("SELECT * FROM customer_contacts WHERE organization_id=$1 AND customer_id=$2 ORDER BY name,id LIMIT 200", scope)).rows;
     const opportunities = (await client.query("SELECT * FROM customer_opportunities WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 200", scope)).rows;
     const quotes = await listCustomerQuotes(client,user.organizationId,id);
+    const portalAccounts = await listPortalAccounts(client,user,id);
     const activities = (await client.query("SELECT * FROM customer_activities WHERE organization_id=$1 AND customer_id=$2 ORDER BY occurred_at DESC,id LIMIT 100", scope)).rows;
     const history = (await client.query("SELECT action,actor_user_id,details,occurred_at FROM audit_events WHERE organization_id=$1 AND entity_type='customer' AND entity_id=$2 ORDER BY occurred_at DESC LIMIT 100", scope)).rows;
     const members = (await client.query("SELECT u.id,u.display_name AS name FROM users u JOIN organization_memberships m ON m.user_id=u.id WHERE m.organization_id=$1 AND u.is_active ORDER BY u.display_name,u.id LIMIT 500", [user.organizationId])).rows;
@@ -169,7 +171,7 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     const canLinkEquipment = user.role === "admin" && (!modules || modules.includes("equipment"));
     const unlinkedProjects = canLinkProjects ? (await client.query("SELECT id,code,name FROM projects WHERE organization_id=$1 AND customer_id IS NULL ORDER BY code LIMIT 200", [user.organizationId])).rows : [];
     const unlinkedEquipment = canLinkEquipment ? (await client.query(`SELECT a.id,a.asset_tag AS code,a.name FROM engineering_assets a LEFT JOIN projects p ON p.id=a.project_id AND p.organization_id=a.organization_id WHERE a.organization_id=$1 AND a.customer_id IS NULL AND (p.customer_id IS NULL OR p.customer_id=$2) ORDER BY a.asset_tag LIMIT 200`, scope)).rows : [];
-    return { customer: record, facilities, contacts, opportunities, quotes, activities, history, members, projects, equipment, maintenance, service, unlinkedProjects, unlinkedEquipment, canLinkProjects, canLinkEquipment, actorId: user.id };
+    return { customer: record, facilities, contacts, opportunities, quotes, portalAccounts, activities, history, members, projects, equipment, maintenance, service, unlinkedProjects, unlinkedEquipment, canLinkProjects, canLinkEquipment, actorId: user.id };
   });
 }
 
@@ -316,6 +318,9 @@ export async function changeCustomer(user: AuthenticatedUser, id: string, body: 
         await update(client, "customers", { organization_id: user.organizationId, id }, {
           ...fields, version: record.version + 1, updated_at: new Date().toISOString(),
         });
+        if (record.status === "active" && fields.status !== "active") {
+          await endCustomerPortalSessions(client,user.organizationId,id);
+        }
         await audit(client, user, "customer.updated", "customer", id, { status: fields.status, previousStatus: record.status });
         return { id };
       }
@@ -323,6 +328,7 @@ export async function changeCustomer(user: AuthenticatedUser, id: string, body: 
         requireRole(user, "admin");
         ensureVersion(record.version, body.version);
         await client.query("UPDATE customers SET status='archived',updated_at=now(),version=version+1 WHERE organization_id=$1 AND id=$2", [user.organizationId, id]);
+        await endCustomerPortalSessions(client,user.organizationId,id);
         await audit(client, user, "customer.archived", "customer", id, { previousStatus: record.status });
         return { id };
       case "facility":
@@ -333,6 +339,8 @@ export async function changeCustomer(user: AuthenticatedUser, id: string, body: 
         return addActivity(client, user, id, body);
       case "quote":
         return changeCustomerQuote(client,user,record,body);
+      case "portal_access":
+        return setPortalAccountAccess(client,user,id,body);
       case "link":
         return linkRecord(client, user, id, body);
       default:
