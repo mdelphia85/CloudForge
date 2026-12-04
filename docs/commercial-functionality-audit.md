@@ -278,3 +278,9 @@ changing the handler inventory. The restricted-role integration fixture
 checks one job after concurrent calls, entitlement revocation, denial
 before customer acceptance, unrelated customers and tenants, audited
 creation, and closure using the existing Field Service API.
+
+## Maintenance work-order evidence
+
+Two additional handler files and methods bring the inventory to 91 handlers and 129 methods, with 13 application pages and eight gateway interfaces. The prior nine fully qualified handlers, 16 methods and three isolated lifecycles retain their original scope.
+
+The existing work-order screen supports upload and authenticated download of scanned evidence. The lifecycle fixture verifies assignment, two-tenant separation, concurrent replay, rejection of a conflicting upload, persisted bytes, audit history and a locked evidence set after submission. Hosted backup verification includes migration 033 and an attachment under the existing tenant/work-order relationship. Expanded production-equivalent file limits and customer-site recovery remain open.

@@ -34,6 +34,8 @@ import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/ro
 import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
 import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
 import * as workOrderChecklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
+import * as workOrderAttachments from "@/app/api/operations/maintenance/work-orders/[id]/attachments/route";
+import * as workOrderAttachment from "@/app/api/operations/maintenance/work-orders/[id]/attachments/[fileId]/route";
 import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
@@ -721,6 +723,16 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   };
   const owned = await seedOrder(aOrg,a.admin.id,"SOP-LINK-A");
   const foreign = await seedOrder(bOrg,bUserId,"SOP-LINK-B");
+  const workPath = `/api/operations/maintenance/work-orders/${owned.maintenanceOrderId}`;
+  const maintenanceDetail = (cookie: string) => call(
+    request => workOrder.GET(request,{params:Promise.resolve({id:owned.maintenanceOrderId})}),{cookie,path:workPath},
+  );
+  expect((await maintenanceDetail(a.viewer.cookie)).status).toBe(403);
+  expect((await maintenanceDetail(bCookie)).status).toBe(404);
+  await testPool().query(
+    "UPDATE maintenance_work_orders SET assigned_to=(SELECT id FROM users WHERE email=$2) WHERE id=$1",
+    [owned.maintenanceOrderId,a.viewer.email],
+  );
   const content = { ...owned, identifier: "SOP-CONCURRENT-01", title: "Fixture procedure", department: "QA",
     steps: [{ instruction: "Document the synthetic observation.", check: "Review the fixture record." }] };
   const deniedLink = await call(sop.POST, { path: "/api/sop", method: "POST", cookie: a.operator.cookie,
@@ -737,6 +749,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await read(a.viewer.cookie)).status).toBe(404);
   expect((await read(bCookie)).status).toBe(404);
   expect((await read(a.operator.cookie)).body.revision.maintenance_order_id).toBe(owned.maintenanceOrderId);
+  expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toEqual([]);
   const snapshots = await Promise.all([
     patch(a.operator.cookie, "save", 1, { ...content, title: "First change" }),
     patch(a.operator.cookie, "save", 1, { ...content, title: "Second change" }),
@@ -771,6 +784,14 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await patch(bCookie, "approve", 4)).status).toBe(404);
   expect((await patch(a.admin.cookie, "approve", 4, { note: "Independent fixture review." })).status).toBe(200);
   expect((await patch(a.admin.cookie, "publish", 5)).status).toBe(200);
+  expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toMatchObject([{id,identifier:content.identifier,revision:1}]);
+  const unavailableEngineering = await license(aOrg,3,["equipment"],5_000);
+  try {
+    expect(await maintenanceDetail(a.viewer.cookie)).toMatchObject({status:200,body:{procedures:[],proceduresAvailable:false}});
+    expect((await read(a.viewer.cookie)).status).toBe(403);
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[unavailableEngineering]);
+  }
   expect(await read(a.viewer.cookie)).toMatchObject({ status: 200, body: { revision: { status: "published" } } });
   expect((await download(bCookie)).status).toBe(404);
   expect(await (await download(a.viewer.cookie)).text()).toBe("Evidence from synthetic records.");
@@ -815,6 +836,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect(revised.body.revisionId).not.toBe(id);
   const stored = await testPool().query("SELECT revision,status FROM sop_revisions WHERE procedure_id=$1 ORDER BY revision",[created.body.id]);
   expect(stored.rows).toEqual([{revision:1,status:"published"},{revision:2,status:"draft"}]);
+  expect((await maintenanceDetail(a.operator.cookie)).body.procedures).toMatchObject([{id,revision:1}]);
   const secondId = String(revised.body.revisionId);
   const second = (action: string, version: number, cookie: string) => call(
     request => sopRevision.PATCH(request, {params:Promise.resolve({id:secondId})}),
@@ -823,6 +845,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await second("submit",1,a.operator.cookie)).status).toBe(200);
   expect((await second("reject",2,a.admin.cookie)).status).toBe(200);
   expect((await patch(a.admin.cookie,"archive",6)).status).toBe(200);
+  expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toEqual([]);
   expect((await read(a.viewer.cookie)).status).toBe(404);
   expect((await download(a.viewer.cookie)).status).toBe(404);
   const events = await testPool().query("SELECT action FROM audit_events WHERE entity_id=$1",[created.body.id]);
@@ -1090,8 +1113,31 @@ it("qualifies controlled maintenance intake, scheduling, completion and independ
   expect((await patch("cancel", a.operator.cookie, {}, alternate.body.id)).body.status).toBe("cancelled");
 
   expect((await patch("assign", a.operator.cookie, { assignedTo: bUserId })).status).toBe(404);
+  const upload = (cookie: string, content: string, name = "calibration.txt") => workOrderAttachments.POST(new Request(
+    ORIGIN+address+"/"+id+"/attachments",{method:"POST",headers:{cookie,origin:ORIGIN,"x-file-name":name},body:content},
+  ),{params:Promise.resolve({id})});
+  expect((await upload(a.viewer.cookie,"Before assignment")).status).toBe(403);
+  expect((await upload(bCookie,"Unrelated organization")).status).toBe(404);
   expect((await patch("assign", a.operator.cookie, { assignedTo: tech.rows[0].id })).body.status).toBe("assigned");
   expect((await patch("start", a.viewer.cookie)).body.status).toBe("in_progress");
+  expect((await upload(a.viewer.cookie,"EICAR qualification fixture")).status).toBe(415);
+  const content = "Synthetic calibration evidence";
+  const uploads = await Promise.all([upload(a.viewer.cookie,content),upload(a.viewer.cookie,content)]);
+  expect(uploads.map(response=>response.status).sort()).toEqual([200,201]);
+  const [firstFile,secondFile] = await Promise.all(uploads.map(response=>response.json()));
+  expect(firstFile.id).toBe(secondFile.id);
+  const fileId = String(firstFile.id);
+  expect((await upload(a.viewer.cookie,"Changed content")).status).toBe(409);
+  const download = (cookie: string, orderId = id) => workOrderAttachment.GET(new Request(
+    ORIGIN+address+"/"+orderId+"/attachments/"+fileId,{headers:{cookie}},
+  ),{params:Promise.resolve({id:orderId,fileId})});
+  expect((await download(bCookie)).status).toBe(404);
+  expect((await download(a.admin.cookie,alternate.body.id)).status).toBe(404);
+  const evidence = await download(a.admin.cookie);
+  expect(evidence.status).toBe(200);
+  expect(evidence.headers.get("content-disposition")).toContain("attachment;");
+  expect(evidence.headers.get("cache-control")).toBe("private, no-store");
+  expect(await evidence.text()).toBe(content);
   expect((await patch("wait_parts", a.viewer.cookie)).body.status).toBe("awaiting_parts");
   expect((await patch("start", a.viewer.cookie)).body.status).toBe("in_progress");
   expect((await patch("complete", a.viewer.cookie, { notes: "Performed the test calibration" })).status).toBe(409);
@@ -1105,9 +1151,16 @@ it("qualifies controlled maintenance intake, scheduling, completion and independ
   expect((await patch("verify", a.viewer.cookie)).status).toBe(403);
   expect((await patch("verify", a.admin.cookie)).body.status).toBe("verified");
   expect((await patch("close", a.operator.cookie)).body.status).toBe("closed");
-  expect((await read(a.viewer.cookie)).body.workOrder).toMatchObject({
-    id, status: "closed", completed_by: tech.rows[0].id, verified_by: a.admin.id, completion_notes: "Performed the test calibration",
+  expect((await upload(a.admin.cookie,"After closure","late.txt")).status).toBe(409);
+  expect((await read(a.viewer.cookie)).body).toMatchObject({
+    workOrder:{id, status: "closed", completed_by: tech.rows[0].id, verified_by: a.admin.id, completion_notes: "Performed the test calibration"},
+    attachments:[{id:fileId,fileName:"calibration.txt",bytes:Buffer.byteLength(content)}],
   });
+  expect((await testPool().query("SELECT uploaded_by,file_data FROM maintenance_work_order_attachments WHERE work_order_id=$1",[id])).rows)
+    .toEqual([{uploaded_by:tech.rows[0].id,file_data:Buffer.from(content)}]);
+  expect((await testPool().query("SELECT action FROM audit_events WHERE entity_id=$1 AND action LIKE 'maintenance.attachment_%' ORDER BY action",[id])).rows)
+    .toEqual([{action:"maintenance.attachment_added"},{action:"maintenance.attachment_downloaded"}]);
+  await expect(testPool().query("DELETE FROM maintenance_work_order_attachments WHERE id=$1",[fileId])).rejects.toThrow();
   const persisted = await testPool().query("SELECT status,controlled_workflow FROM maintenance_work_orders WHERE organization_id=$1 AND id=$2", [aOrg,id]);
   expect(persisted.rows).toEqual([{ status: "closed", controlled_workflow: true }]);
   const recorded = await testPool().query<{ event_type: string }>("SELECT event_type FROM maintenance_work_order_events WHERE work_order_id=$1 ORDER BY created_at", [id]);

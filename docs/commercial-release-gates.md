@@ -1460,3 +1460,27 @@ cross-customer and cross-tenant denial, and field-service entitlement
 withdrawal. The job follows the existing scheduled, in-progress and
 completed lifecycle, with the final status visible in customer history.
 The new association remains subject to full commercial gate qualification.
+
+### Work-order evidence and request performance
+
+Migration 033 adds tenant-scoped, immutable work-order attachments. The equipment workspace accepts evidence before a work order is submitted or cancelled. Files are limited to 10 MiB and 12 per order. The upload and download routes reuse the protected scanner. An assigned technician can attach evidence. Unassigned viewers and unrelated tenants cannot read or modify it. The work-order row lock makes concurrent uploads at one name replay-safe and preserves evidence through completion. Both operations are audited. The existing hosted logical and encrypted restoration jobs check retained attachment bytes and their SHA-256 digest.
+
+Gates 1, 4, 6, 9 and 10 share the request authorization changes. An authenticated route reuses its verified identity only inside the same invocation, for the same request and access mode. A new request still reads the active session, organization, user and membership. License verification retains the organization lock and combines the signed entitlement and active seat count in the next read. Reusing a parsed Ed25519 public key leaves signature, organization, validity, module and seat checks in effect on every licensed request. There is no change to entitlement semantics or RLS.
+
+Local regression commands `npm test` and `TEST_DATABASE_URL=… npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts tests/integration/license-enforcement.test.ts tests/integration/licensing-foundation.test.ts tests/integration/organization-invitations.test.ts tests/integration/audit-constraints.test.ts tests/integration/engineering-direct-uploads.test.ts` ran on disposable PostgreSQL 18.7. The restricted-role fixture covers concurrent attachment replay, malware rejection using a protocol fixture, assignment, tenant and work-order scope, downloads and closure. The real-scanner tests run separately in hosted qualification. Use the exact head of [draft PR #24](https://github.com/mdelphia85/CloudForge/pull/24) for hosted verification, and the master qualification evidence for measured workloads. Commercial readiness remains NO-GO.
+
+### SOP references in maintenance execution
+
+Gates 6–8 cover navigation from a work order to its current published procedure. The work-order detail returns only effective, published revisions explicitly linked to that order or general procedures for its equipment. Drafts and templates remain outside the execution view. The route checks the work-order role and engineering entitlement before returning any procedure metadata. The destination opens the exact revision through the existing SOP API. Its permissions still apply independently.
+
+### Matched production-mode authorization pilots
+
+Gate 9 compared `8503355f48bf48206f998e869f25995381aec2f1` and `deceb0f00ef9c4ec0315900926b0f3093d34c8f1` with the unchanged, licensed two-tenant mixed HTTP workload. Each concurrency window lasted about 45 seconds on the standalone production build, Node 24 and disposable PostgreSQL 18.7. The application and database shared the same two-CPU, 8 GiB sandbox as the driver. Raw evidence is under `8503355-baseline` and `deceb0f-followup` in the master qualification directory.
+
+| Concurrent clients | Baseline P95 | Follow-up P95 | Baseline sampled acquisitions per request | Follow-up sampled acquisitions per request |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 357 ms | 399 ms | 4.02 | 3.14 |
+| 100 | 742 ms | 729 ms | 3.99 | 3.13 |
+| 200 | 1,433 ms | 1,458 ms | 3.96 | 3.08 |
+
+Both tenants reconciled in every run with zero unexpected errors. The follow-up removed approximately one observed pool acquisition per request. End-to-end latency improved at 100 clients and increased in the other two windows. At 200 clients, peak queues were 231 and 235 acquisitions and sampled lock waits were zero. The 100- and 200-client runs remain above the provisional 500 ms P95 target. These measurements do not establish a latency improvement or a production capacity limit. The independent production-equivalent and final-scope endurance gates remain open. The earlier two-hour workload retains its original SHA and conditions.

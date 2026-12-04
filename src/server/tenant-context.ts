@@ -1,6 +1,6 @@
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { requireUser } from "@/server/auth";
+import { requireUser, type AuthenticatedUser } from "@/server/auth";
 import { errorResponse, HttpError } from "@/server/errors";
 import { inTransaction } from "@/server/db";
 import { requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
@@ -10,17 +10,32 @@ export type OrganizationContext = {
   organizationId: string;
   userId: string;
 };
+
+type VerifiedRoute = {
+  request: Request;
+  access: "staff" | "customer";
+  user: AuthenticatedUser;
+};
+
+type RouteContext = { organization: OrganizationContext; verified: VerifiedRoute };
 declare global {
-  var cloudForgeOrganizationContext: AsyncLocalStorage<OrganizationContext> | undefined;
+  var cloudForgeOrganizationContext: AsyncLocalStorage<RouteContext> | undefined;
 }
 
 // Next.js can bundle API routes separately in the same process. The shared
 // connection pool and every route must consult the same request-local store.
 const context = globalThis.cloudForgeOrganizationContext ??=
-  new AsyncLocalStorage<OrganizationContext>();
+  new AsyncLocalStorage<RouteContext>();
 
 export function activeOrganizationContext(): OrganizationContext | undefined {
-  return context.getStore();
+  return context.getStore()?.organization;
+}
+
+export function verifiedRouteUser(request: Request, access: "staff" | "customer" | "self"): AuthenticatedUser | undefined {
+  const verified = context.getStore()?.verified;
+  // Reuse only this invocation's authenticated identity, and only for the
+  // same account scope. Each new route authenticates before entering context.
+  return verified?.request === request && verified.access === access ? { ...verified.user } : undefined;
 }
 
 /**
@@ -105,7 +120,10 @@ export function withOrganizationRoute<Args extends unknown[]>(
         await enforceRouteLicense(user.organizationId, request.url);
       }
       const response = await context.run(
-        { organizationId: user.organizationId, userId: user.id },
+        {
+          organization: { organizationId: user.organizationId, userId: user.id },
+          verified: { request, access: account, user },
+        },
         () => handler(request, ...args),
       );
       const cacheControl = response.headers.get("Cache-Control") ?? "";

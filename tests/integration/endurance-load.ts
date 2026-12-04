@@ -94,6 +94,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   }
 
   const bins = new Uint32Array(10_001);
+  const routeSamples = new Map<string, { bins: Uint32Array; count: number }>();
   let requests = 0;
   let denials = 0;
   let duplicates = 0;
@@ -103,8 +104,18 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   const recordWork = async (path: string, options: RequestOptions) => {
     const before = performance.now();
     const result = await request(path, options);
-    bins[Math.min(10_000, Math.ceil(performance.now() - before))]++;
+    const elapsed = Math.min(10_000, Math.ceil(performance.now() - before));
+    bins[elapsed]++;
     requests++;
+    const route = path.startsWith("/api/customers/") ? "/api/customers/[id]" : path;
+    const key = `${options.data ? "POST" : "GET"} ${route} ${options.status ?? 200}`;
+    let samples = routeSamples.get(key);
+    if (!samples) {
+      samples = { bins: new Uint32Array(bins.length), count: 0 };
+      routeSamples.set(key, samples);
+    }
+    samples.bins[elapsed]++;
+    samples.count++;
     return result;
   };
   async function profile() {
@@ -278,18 +289,22 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     failure ??= error;
     throw error;
   } finally {
-    const percentile = (p: number) => {
+    const percentile = (samples: Uint32Array, count: number, p: number) => {
       let cumulative = 0;
-      const target = Math.ceil(requests * p);
-      for (let ms = 0; ms < bins.length; ms++) {
-        cumulative += bins[ms];
+      const target = Math.ceil(count * p);
+      for (let ms = 0; ms < samples.length; ms++) {
+        cumulative += samples[ms];
         if (target > 0 && cumulative >= target) return ms;
       }
       return null;
     };
     record("summary", { measuredMs, requests, denials, duplicates, throughput: measuredMs ? requests / (measuredMs / 1000) : null,
-      p50Ms: percentile(.50), p95Ms: percentile(.95), p99Ms: percentile(.99), unexpectedErrors: failure ? 1 : 0,
+      p50Ms: percentile(bins,requests,.50), p95Ms: percentile(bins,requests,.95), p99Ms: percentile(bins,requests,.99), unexpectedErrors: failure ? 1 : 0,
       completed: !failure && measuredMs >= seconds * 1000 });
+    for (const [route,samples] of routeSamples) {
+      record("routes", { route, requests: samples.count, p50Ms: percentile(samples.bins,samples.count,.50),
+        p95Ms: percentile(samples.bins,samples.count,.95), p99Ms: percentile(samples.bins,samples.count,.99) });
+    }
     await stop();
   }
 }

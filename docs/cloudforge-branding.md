@@ -227,6 +227,20 @@ widths without a scoped axe violation. With branding assets blocked at
 The responsive proof files use the `branding-quote-service` prefix in
 the CMMS and CRM evidence directory. The approved artwork is unchanged.
 
+### Work-order evidence and published procedures
+
+Commercial source `40d53ea6cfeba4a98d0dbca14c35fd30ee028161` adds the
+maintenance attachment form and links published procedures to their exact
+SOP revisions. The Chromium proof uses a disposable PostgreSQL 18.7
+database. It creates and approves a procedure, follows the work-order link,
+uploads and downloads evidence, verifies closure, and checks the linked
+CRM workflow. The four tested views fit 320, 375, 390, 768, 1024, 1440 and
+1920 px without scoped axe violations. The 390 px artwork-blocked test
+retains the approved tagline and developer credit. The branded local
+captures are in the master qualification evidence directory. Follow the
+[draft PR #25 checks](https://github.com/mdelphia85/CloudForge/pull/25) for
+the exact branding SHA and hosted screenshot artifact.
+
 ### Customer Portal
 
 The branding branch incorporates the dedicated customer portal from commercial
