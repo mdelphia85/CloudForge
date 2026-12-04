@@ -150,7 +150,7 @@ async function verifyCustomerAgreementBrand(adminContext) {
     assert.ok(await startDraft.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
     await writer.keyboard.press("Enter");
     await draft.getByLabel("Agreement code", { exact: true }).fill("BROWSER-WARRANTY");
-    await draft.getByLabel("Agreement type", { exact: true }).selectOption("warranty");
+    await draft.getByRole("combobox", { name: "Agreement type", exact: true }).selectOption("warranty");
     await draft.getByLabel("Agreement title", { exact: true }).fill("Synthetic equipment warranty");
     await draft.getByLabel("Effective date (UTC)", { exact: true }).fill("2025-01-01");
     await draft.getByLabel("Expiry date (UTC)", { exact: true }).fill("2099-12-31");
