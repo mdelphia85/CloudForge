@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`40d53ea6cfeba4a98d0dbca14c35fd30ee028161`. The reviewed source traceability
+`f317f15014b50bba34e8f3fa3b77ae66d05a2778`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -357,10 +357,18 @@ selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
 
-Current recommended base `40d53ea6cfeba4a98d0dbca14c35fd30ee028161`
-passed all five jobs in [candidate CI 47306293201](https://github.com/mdelphia85/CloudForge/actions/runs/47306293201).
+Current recommended base `f317f15014b50bba34e8f3fa3b77ae66d05a2778`
+passed all five jobs in [candidate CI 47307809665](https://github.com/mdelphia85/CloudForge/actions/runs/47307809665).
+The change from the previous checkpoint reuses an entitlement already verified
+for the same request and consolidates workspace reads. The migration sequence and
+the account, membership and database authorization boundaries are unchanged.
 The separate endurance run verified the earlier `ebcfe5f` runtime.
 Owner approval remains pending.
+
+Create the foundation branch from the owner-approved commercial candidate.
+Once branding is approved, integrate its reviewed asset and UI changes onto the
+foundation branch. Recheck shared authentication and organization surfaces, then
+run the branded viewport and role regressions against that combined commit.
 
 ### Password recovery integration boundary
 

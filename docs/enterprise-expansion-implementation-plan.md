@@ -52,10 +52,10 @@ before selecting integration milestones.
 
 ### Approval baseline and recovery proposals
 
-Confirm the next verified commercial base. The current engineering checkpoint is `40d53ea6cfeba4a98d0dbca14c35fd30ee028161`
+Confirm the verified commercial base at approval. The current engineering checkpoint is `f317f15014b50bba34e8f3fa3b77ae66d05a2778`
 for `feature/cloudforge-enterprise-foundation-phase-1` after dependency
 reconciliation. The five standard CI jobs passed in
-[run 47306293201](https://github.com/mdelphia85/CloudForge/actions/runs/47306293201).
+[run 47307809665](https://github.com/mdelphia85/CloudForge/actions/runs/47307809665).
 Approve the four increments in the design together
 with delegated authority, sensitive-data rules and scoped rollback checks.
 The matrix guide enumerates 152 enriched requirements and links the complete
