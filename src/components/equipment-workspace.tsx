@@ -354,7 +354,8 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const machineState = stateLive ? statusTag?.value ?? "unknown" : "Unavailable";
   const ordersForAsset = workOrders.filter((order) => order.assetId === selectedAssetId);
   const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[];
-    attachments?: { id: string; fileName: string; bytes: number }[] } | null;
+    attachments?: { id: string; fileName: string; bytes: number }[];
+    procedures?: { id: string; identifier: string; title: string; revision: number }[]; proceduresAvailable?: boolean } | null;
   const selectedOrderStatus = String(detail?.workOrder?.status ?? selectedWorkOrder?.status ?? "");
   const selectedOrderAssignee = String(detail?.workOrder?.assigned_to ?? selectedWorkOrder?.assignedTo ?? "");
   const controlledOrder = detail?.workOrder?.controlled_workflow === true;
@@ -965,6 +966,17 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             <Button type="submit" disabled={busy}>Submit completed work</Button>
           </form>}
         </div>}
+
+        {detail.proceduresAvailable && <section aria-labelledby="maintenance-procedures-title" className="mb-5 space-y-2">
+          <h3 id="maintenance-procedures-title" className="text-sm font-bold">Published procedures</h3>
+          {detail.procedures?.length ? <ul className="space-y-1 text-sm">
+            {detail.procedures.map(procedure => <li key={procedure.id} className="break-words">
+              <Link className="text-teal-900 underline" href={`/operations/sop?revision=${procedure.id}`}>
+                {procedure.identifier} · {procedure.title} · Revision {procedure.revision}
+              </Link>
+            </li>)}
+          </ul> : <p className="text-sm text-slate-600">No published procedures for this work order or equipment.</p>}
+        </section>}
 
         <section aria-labelledby="maintenance-attachments-title" className="mb-5 space-y-2">
           <h3 id="maintenance-attachments-title" className="text-sm font-bold">Work order attachments</h3>

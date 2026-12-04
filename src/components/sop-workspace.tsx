@@ -66,12 +66,24 @@ export default function SopWorkspace() {
   const editor = listing?.role === "admin" || listing?.role === "operator";
 
   useEffect(() => {
-    const equipment = new URLSearchParams(location.search).get("equipment") ?? "";
+    const route = new URLSearchParams(location.search);
+    const equipment = route.get("equipment") ?? "";
+    const revision = route.get("revision");
     const query = new URLSearchParams();
     if (equipment) query.set("equipment", equipment);
     let active = true;
-    void request<NonNullable<typeof listing>>("/api/sop?" + query).then(result => {
-      if (active) { setListing(result); setAssetFilter(equipment); }
+    void request<NonNullable<typeof listing>>("/api/sop?" + query).then(async result => {
+      const detail = revision ? await request<Detail>("/api/sop/" + encodeURIComponent(revision)).catch(error => {
+        if (active) setError(error instanceof Error ? error.message : "Unable to open the procedure.");
+        return undefined;
+      }) : undefined;
+      if (!active) return;
+      setListing(result);
+      setAssetFilter(equipment);
+      if (detail) {
+        setSelected(detail.revision.id);
+        setDetail(detail);
+      }
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, []);

@@ -723,6 +723,16 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   };
   const owned = await seedOrder(aOrg,a.admin.id,"SOP-LINK-A");
   const foreign = await seedOrder(bOrg,bUserId,"SOP-LINK-B");
+  const workPath = `/api/operations/maintenance/work-orders/${owned.maintenanceOrderId}`;
+  const maintenanceDetail = (cookie: string) => call(
+    request => workOrder.GET(request,{params:Promise.resolve({id:owned.maintenanceOrderId})}),{cookie,path:workPath},
+  );
+  expect((await maintenanceDetail(a.viewer.cookie)).status).toBe(403);
+  expect((await maintenanceDetail(bCookie)).status).toBe(404);
+  await testPool().query(
+    "UPDATE maintenance_work_orders SET assigned_to=(SELECT id FROM users WHERE email=$2) WHERE id=$1",
+    [owned.maintenanceOrderId,a.viewer.email],
+  );
   const content = { ...owned, identifier: "SOP-CONCURRENT-01", title: "Fixture procedure", department: "QA",
     steps: [{ instruction: "Document the synthetic observation.", check: "Review the fixture record." }] };
   const deniedLink = await call(sop.POST, { path: "/api/sop", method: "POST", cookie: a.operator.cookie,
@@ -739,6 +749,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await read(a.viewer.cookie)).status).toBe(404);
   expect((await read(bCookie)).status).toBe(404);
   expect((await read(a.operator.cookie)).body.revision.maintenance_order_id).toBe(owned.maintenanceOrderId);
+  expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toEqual([]);
   const snapshots = await Promise.all([
     patch(a.operator.cookie, "save", 1, { ...content, title: "First change" }),
     patch(a.operator.cookie, "save", 1, { ...content, title: "Second change" }),
@@ -773,6 +784,14 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await patch(bCookie, "approve", 4)).status).toBe(404);
   expect((await patch(a.admin.cookie, "approve", 4, { note: "Independent fixture review." })).status).toBe(200);
   expect((await patch(a.admin.cookie, "publish", 5)).status).toBe(200);
+  expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toMatchObject([{id,identifier:content.identifier,revision:1}]);
+  const unavailableEngineering = await license(aOrg,3,["equipment"],5_000);
+  try {
+    expect(await maintenanceDetail(a.viewer.cookie)).toMatchObject({status:200,body:{procedures:[],proceduresAvailable:false}});
+    expect((await read(a.viewer.cookie)).status).toBe(403);
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[unavailableEngineering]);
+  }
   expect(await read(a.viewer.cookie)).toMatchObject({ status: 200, body: { revision: { status: "published" } } });
   expect((await download(bCookie)).status).toBe(404);
   expect(await (await download(a.viewer.cookie)).text()).toBe("Evidence from synthetic records.");
@@ -817,6 +836,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect(revised.body.revisionId).not.toBe(id);
   const stored = await testPool().query("SELECT revision,status FROM sop_revisions WHERE procedure_id=$1 ORDER BY revision",[created.body.id]);
   expect(stored.rows).toEqual([{revision:1,status:"published"},{revision:2,status:"draft"}]);
+  expect((await maintenanceDetail(a.operator.cookie)).body.procedures).toMatchObject([{id,revision:1}]);
   const secondId = String(revised.body.revisionId);
   const second = (action: string, version: number, cookie: string) => call(
     request => sopRevision.PATCH(request, {params:Promise.resolve({id:secondId})}),
@@ -825,6 +845,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await second("submit",1,a.operator.cookie)).status).toBe(200);
   expect((await second("reject",2,a.admin.cookie)).status).toBe(200);
   expect((await patch(a.admin.cookie,"archive",6)).status).toBe(200);
+  expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toEqual([]);
   expect((await read(a.viewer.cookie)).status).toBe(404);
   expect((await download(a.viewer.cookie)).status).toBe(404);
   const events = await testPool().query("SELECT action FROM audit_events WHERE entity_id=$1",[created.body.id]);
