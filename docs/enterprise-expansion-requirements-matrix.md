@@ -38,20 +38,26 @@ in-scope dependency relationships. The 585 statements are source-reconciled.
 
 Run `python3 scripts/validate-enterprise-matrix.py --check-git-evidence`
 from a checkout with the historical commits to verify source and test paths
-at their cited revisions. This review checked all 152 enriched rows and
-214 distinct exact Git references. Twenty-five planning references now
+at their cited revisions. This review checked all 165 enriched rows and
+232 distinct exact Git references. Twenty-five planning references now
 identify their separate planning revision across 21 affected rows. The
 corrected review reports zero evidence errors and leaves the original
 specification and audit classifications in place.
 
-The [foundation graph](enterprise-foundation-dependencies.csv) has 152
-fully enriched rows, including 62 first-slice requirements and 90 later
+The [foundation graph](enterprise-foundation-dependencies.csv) has 165
+fully enriched rows, including 62 first-slice requirements and 103 later
 consumer or acceptance contracts. These rows have specific repository
 evidence, measurable acceptance conditions, estimates, and checked direct
-and transitive dependencies. The 433 incomplete rows include 17 partial
+and transitive dependencies. The 420 incomplete rows include 17 partial
 Phase 6 reviews with individual ownership and acceptance notes. The
 validator found zero structural errors or cycles in the declared graph.
 Do not use graph validation as evidence that the product features exist.
+
+Every reporting and analytics statement in subsection 1.5 now has an
+individual acceptance contract. Proposed reports separate approved contract
+terms from actual service performance, preserve the versions of metric
+definitions and apply permissions to every source, download and scheduled
+delivery. Existing source citations describe the reference behavior only.
 
 The enriched first-slice rows now include secure API identity and explicit
 connected/disconnected deployment, local revocation, signed module

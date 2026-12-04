@@ -2,7 +2,7 @@
 
 Approval pending. Proposed branch `feature/cloudforge-enterprise-foundation-phase-1`
 from an owner-approved candidate SHA. Proposed implementation base is
-`f317f15014b50bba34e8f3fa3b77ae66d05a2778`. The reviewed source traceability
+`df24a557dddb55f72a6f8dda69298c34eb3b4c45`. The reviewed source traceability
 uses `b2b49d2ef71c9a692b8cb853500d15147c6de22a`. Proposed pilot is US industrial
 operations. Pilot scope, roles, jurisdiction and data classes require approval.
 
@@ -23,7 +23,7 @@ principal and tenant-scoped transaction.
 
 | File | Change |
 | --- | --- |
-| `migrations/034_enterprise_authorization_audit.sql` | Add tenant-scoped roles, membership bindings, policy rules, scope references, policy revision and audit correlation fields. Enforce composite tenant FKs, deny-by-default RLS, append-only audit privileges and indexed policy lookups. |
+| `migrations/035_enterprise_authorization_audit.sql` | Add tenant-scoped roles, membership bindings, policy rules, scope references, policy revision and audit correlation fields. Enforce composite tenant FKs, deny-by-default RLS, append-only audit privileges and indexed policy lookups. |
 | `src/server/authorization.ts` | Resolve active membership and approved grants, match action/resource/record scope, apply explicit deny, expose field read/write projections and emit decision identifiers. |
 | `src/server/enterprise-audit.ts`, `src/server/enterprise-field-policy.ts` | Provide typed audit payloads, safe event outcomes, field projections and atomic mutation with audit. |
 | `src/server/auth.ts`, `src/server/tenant-context.ts`, `src/server/db.ts` | Reuse current session and transaction handling. Bind policy context to authenticated membership and tenant. Avoid request-supplied scope authority. |
@@ -33,9 +33,10 @@ principal and tenant-scoped transaction.
 | `src/app/api/health/ready/route.ts`, `deploy/onprem/migrate.mjs` | Update required migration checks and enforce protected-table grants after the on-premises role provisioning pass. Verify both fresh and recovery databases. |
 | `tests/integration/enterprise-policy-schema.test.ts`, `tests/integration/enterprise-authorization.test.ts`, `tests/integration/enterprise-field-audit.test.ts`, `tests/browser/role-modules.mjs` | Add the acceptance cases below and preserve existing operational regression coverage. |
 
-The commercial engineering checkpoint has 33 migrations. Migrations 028–033 add
-customer relationships, controlled maintenance, quote revisions, portal access and
-scoped quote-to-service conversion and immutable maintenance evidence. Enterprise migration 034 is provisional.
+The commercial engineering checkpoint has 34 migrations. Migrations 028–034 add
+customer relationships, controlled maintenance, quote revisions, portal access,
+scoped quote-to-service conversion, immutable maintenance evidence and versioned
+customer agreements. Enterprise migration 035 is provisional.
 Confirm the current sequence and exact candidate before coding.
 
 ## Decision and data model
@@ -132,7 +133,7 @@ and offline deployment smoke tests passing.
 
 | Increment | Deliverable | Acceptance before continuing |
 | --- | --- | --- |
-| 1. Additive policy schema | Provisional migration 034 adds `enterprise_roles`, `enterprise_role_bindings`, `enterprise_policy_rules` and `enterprise_policy_revisions`. Bindings reference the existing tenant membership and a role from the same tenant. Use composite foreign keys and FORCE RLS. | Restricted-role tests prove cross-tenant binding and policy writes are rejected. Existing membership writes and the legacy app pass against the new schema. |
+| 1. Additive policy schema | Provisional migration 035 adds `enterprise_roles`, `enterprise_role_bindings`, `enterprise_policy_rules` and `enterprise_policy_revisions`. Bindings reference the existing tenant membership and a role from the same tenant. Use composite foreign keys and FORCE RLS. | Restricted-role tests prove cross-tenant binding and policy writes are rejected. Existing membership writes and the legacy app pass against the new schema. |
 | 2. Authorization evaluator | Add `src/server/authorization.ts`. Resolve published revision and membership on the current tenant transaction. Reuse database and session helpers. Implement action, resource, record, department, location and field checks. | Two-tenant fixtures verify defaults, deny precedence, invalid scope and revocation while a session is open. |
 | 3. Audit writer and field boundaries | Add `src/server/enterprise-audit.ts` with a typed event envelope. Protect append-only events using grants and existing constraints. Integrate explicit read projections and atomic write rejection with one bounded pilot resource. | Seed restricted sentinel values and confirm they are absent from unauthorized API, export, jobs, notifications, cache and audit output. Restore the database and repeat permit and deny checks. |
 | 4. Administrative API and UI | Add policy read/write routes and member UI on the existing organization administration surface. Add audit list endpoint with pagination. Keep enterprise routes disabled until schema and role checks pass. | Verify a delegated admin can manage approved scopes, cannot self-escalate, and cannot overwrite a concurrent revision. Run authenticated browser and offline installation checks. |
@@ -272,18 +273,16 @@ Keep both draft release PRs separate from enterprise application work.
 | Administration and offline acceptance | 1–1.5 weeks | Check delegated admin, revision conflicts, offline and existing role regressions. |
 
 Total remains 4–7 engineer-weeks. Domain adoption and qualified privacy,
-payroll or employment reviews are outside this estimate. The first policy
-graph has 44 detailed first-slice rows and 55 later contracts. The full
-first-slice dependency review remains
-open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
+payroll or employment reviews are outside this estimate. The full first-slice
+dependency review remains open. See [traceability evidence](enterprise-expansion-requirements-matrix.md).
 
 ### Dependency closure of the declared scope
 
 [The dependency graph](enterprise-foundation-dependencies.csv) enumerates
-62 foundation nodes and 90 later consumer acceptance contracts. Direct
+62 foundation nodes and 103 later consumer acceptance contracts. Direct
 and transitive prerequisites have been calculated and checked against the
 matrix. Existing session and role boundaries anchor the graph. Migration
-034 remains provisional after the commercial schema through migration 033.
+035 remains provisional after the commercial schema through migration 034.
 
 The evaluator defines the authorization contract before data consumers are
 enabled. Reports, exports, indexed search, and AI retrieval are consumers
@@ -328,7 +327,7 @@ files continue to use their current authentication and tenant boundaries.
 
 | Increment | Affected files and new paths | Automated acceptance and rollback boundary |
 | --- | --- | --- |
-| 1 | Add `migrations/034_enterprise_authorization_audit.sql` after checking that migration 033 remains the current head. Extend the database migration fixture in `tests/integration/candidate-upgrade-rollback.test.ts`. Add `tests/integration/enterprise-policy-schema.test.ts`. | Verify existing memberships and licenses survive migration. Use the restricted role for same- and cross-tenant constraints. An older binary may continue running before enterprise writes are enabled. Restore the pre-migration snapshot only after freezing writes and reconciling subsequent activity. |
+| 1 | Add `migrations/035_enterprise_authorization_audit.sql` after checking that migration 034 remains the current head. Extend the database migration fixture in `tests/integration/candidate-upgrade-rollback.test.ts`. Add `tests/integration/enterprise-policy-schema.test.ts`. | Verify existing memberships and licenses survive migration. Use the restricted role for same- and cross-tenant constraints. An older binary may continue running before enterprise writes are enabled. Restore the pre-migration snapshot only after freezing writes and reconciling subsequent activity. |
 | 2 | Add `src/server/authorization.ts` and `tests/integration/enterprise-authorization.test.ts`. Reuse `src/server/auth.ts`, `src/server/tenant-context.ts`, and `src/server/db.ts`. | Resolve the current membership and published revision in one tenant transaction. Lock the revision row in shared mode for a protected write. Publication takes an exclusive update lock on that same row. Cover both commit orders in integration tests. Disable the new route surface to roll back before altering existing roles or legacy endpoints. |
 | 3 | Add `src/server/enterprise-audit.ts`, `src/server/enterprise-field-policy.ts`, and `tests/integration/enterprise-field-audit.test.ts`. Use `tests/integration/audit-constraints.test.ts` and the encrypted restore fixture as baselines. | Test omitted fields, atomic rejection of denied writes, redacted append-only events, restricted-role UPDATE and DELETE denial, and restored audit privileges. Preserve enterprise audit records even if the pilot write surface is disabled. |
 | 4 | Add `src/app/api/organizations/enterprise-policy/route.ts`, `src/app/api/organizations/enterprise-policy/audit/route.ts`, and `src/components/enterprise-policy-admin.tsx`. Integrate with `src/app/organization/members/page.tsx` behind the pilot gate. Reuse `tests/browser/role-modules.mjs` and `tests/onprem/fresh-airgap-install.mjs`. | Test current and stale revision submissions, forbidden delegation, offline publication, restart persistence, and safe display of denied decisions. Disable the administration entry point and freeze publication during rollback. Keep the published revision and audit history for reconciliation. |
@@ -352,16 +351,16 @@ revocation commits, subsequent mutations must be denied.
 
 The [tracked owner specification](enterprise-expansion-owner-specification.md)
 and source extract reconcile all 585 requirement statements. The declared
-152-node graph covers the first-slice requirements reviewed so far and
+165-node graph covers the first-slice requirements reviewed so far and
 selected downstream acceptance. Closure of the declared graph does not
 resolve every remaining cross-workstream dependency. Approve only after
 those dependencies and delegated authority boundaries are resolved.
 
-Current recommended base `f317f15014b50bba34e8f3fa3b77ae66d05a2778`
-passed all five jobs in [candidate CI 47307809665](https://github.com/mdelphia85/CloudForge/actions/runs/47307809665).
-The change from the previous checkpoint reuses an entitlement already verified
-for the same request and consolidates workspace reads. The migration sequence and
-the account, membership and database authorization boundaries are unchanged.
+Current recommended base `df24a557dddb55f72a6f8dda69298c34eb3b4c45`
+passed all five jobs in [candidate CI 47406680162](https://github.com/mdelphia85/CloudForge/actions/runs/47406680162).
+Commercial migration 034 adds agreements and their customer-scoped coverage.
+The restricted role and encrypted restore checks exercise those relationships.
+Enterprise consumers must keep CRM terms and portal access separately authorized.
 The separate endurance run verified the earlier `ebcfe5f` runtime.
 Owner approval remains pending.
 
@@ -395,7 +394,7 @@ dependency scans, regression, migration, restore, deployment profile
 qualification and written authorization from the authorization evaluator.
 These seven contracts consume the implemented policy and deployment
 artifacts. Their closure is required for an enterprise release. They do
-not require HR or recruiting to be built as prerequisites to schema 034.
+not require HR or recruiting to be built as prerequisites to schema 035.
 Phase 6 consumers have explicit persisted data ownership and acceptance
 conditions in the requirements matrix.
 
@@ -417,12 +416,14 @@ when an enterprise consumer reads diagnostic records. AI retrieval may
 read only currently eligible source revisions. No HR, recruiting, general
 reporting, or AI deployment work is required to establish the evaluator.
 
-For migration 034, add restore assertions against the existing SOP
+For migration 035, add restore assertions against the existing SOP
 attachment digest and independent approval record, acknowledgement, and
 revoked diagnostic decision and audit. The restored enterprise evaluator
-must preserve those negative access outcomes. The declared 62 first-slice
-nodes and 58 consumer contracts validate without cycles. Delegated scope,
-remaining cross-workstream prerequisites and owner approval remain open.
+must preserve those negative access outcomes. Include an approved customer
+agreement and a pending revision covering an existing asset. Restoration must
+preserve the approved snapshot, draft and audit while continuing to deny the
+customer portal and unrelated tenants. Delegated scope, remaining
+cross-workstream prerequisites and owner approval remain open.
 
 ### First-slice release evidence
 

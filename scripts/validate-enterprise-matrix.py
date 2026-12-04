@@ -32,6 +32,17 @@ GIT_PATH = re.compile(r"(?<![\w./-])(?:src|tests|scripts|migrations|deploy|docs|
 BLOB_LINK = re.compile(r"https://github\.com/mdelphia85/CloudForge/blob/([a-f0-9]{7,40})/([\w./\[\]-]+)")
 
 
+@lru_cache(maxsize=None)
+def paths_at(sha):
+    if not re.fullmatch(r"[a-f0-9]{7,40}", sha):
+        return None
+    snapshot = subprocess.run(
+        ["git", "ls-tree", "-r", "-t", "--name-only", sha], cwd=ROOT,
+        check=False, capture_output=True, text=True,
+    )
+    return set(snapshot.stdout.splitlines()) if snapshot.returncode == 0 else None
+
+
 def read_owner_specification(path):
     requirements = {}
     indexes = Counter()
@@ -191,8 +202,8 @@ def validate(matrix, register, dependency_file):
                 dependency == "Active organization membership, restricted PostgreSQL role, tenant-scoped transaction, additive policy schema and approved scope definitions."):
             errors.append(f"{name}: dependency is not a documented prerequisite")
         for field in ("Existing source files", "Automated tests"):
-            for path in PATH.findall(row.get(field) or ""):
-                if not (ROOT / path).exists():
+            for path in PATH.findall(BLOB_LINK.sub("", row.get(field) or "")):
+                if not (ROOT / path).exists() and path not in (paths_at(row["Audited implementation SHA"]) or set()):
                     errors.append(f"{name}: missing existing path {path}")
         for test in TEST_FILE.findall(row.get("Automated tests") or ""):
             if test not in tests:
@@ -206,16 +217,6 @@ def validate(matrix, register, dependency_file):
 
 def audit_exact_evidence(matrix):
     """Check actual source and test files at the commits the enriched rows cite."""
-    @lru_cache(maxsize=None)
-    def paths_at(sha):
-        if not re.fullmatch(r"[a-f0-9]{7,40}", sha):
-            return None
-        snapshot = subprocess.run(
-            ["git", "ls-tree", "-r", "-t", "--name-only", sha], cwd=ROOT,
-            check=False, capture_output=True, text=True,
-        )
-        return set(snapshot.stdout.splitlines()) if snapshot.returncode == 0 else None
-
     with matrix.open(newline="") as stream:
         rows = [row for row in csv.DictReader(stream) if row.get("Traceability review") == "Fully enriched"]
     errors = []
