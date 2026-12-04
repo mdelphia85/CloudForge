@@ -8,6 +8,9 @@ import * as upload from "@/app/api/engineering/uploads/route";
 import * as revisions from "@/app/api/engineering/documents/[id]/revisions/route";
 import * as revision from "@/app/api/engineering/revisions/[id]/route";
 import * as fieldSchematics from "@/app/api/engineering/field-schematics/route";
+import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
+import * as workOrderAttachments from "@/app/api/operations/maintenance/work-orders/[id]/attachments/route";
+import * as workOrderAttachment from "@/app/api/operations/maintenance/work-orders/[id]/attachments/[fileId]/route";
 import { MAX_ENGINEERING_FILE_BYTES } from "@/server/engineering-file-security";
 
 let h: Handlers;
@@ -105,6 +108,37 @@ it.skipIf(process.env.CLOUDFORGE_CI_REAL_SCANNER !== "true")("scans direct and r
     vi.unstubAllEnvs();
   }
 }, 65_000);
+
+it.skipIf(process.env.CLOUDFORGE_CI_REAL_SCANNER !== "true")("fails closed for maintenance attachments and rescans downloads with real ClamAV", async () => {
+  const work = await call(workOrders.POST,{cookie:actors.operator.cookie,method:"POST",body:{assetId,title:"Inspect hydraulic pump"}});
+  expect(work.status).toBe(201);
+  const id = String(work.body.id);
+  const path = `${ORIGIN}/api/operations/maintenance/work-orders/${id}/attachments`;
+  const attach = (payload: Uint8Array, file: string) => workOrderAttachments.POST(new Request(path,{
+    method:"POST",headers:{origin:ORIGIN,cookie:actors.operator.cookie,"x-file-name":file},body:new Uint8Array(payload),
+  }),{params:Promise.resolve({id})});
+  const eicar = Buffer.from("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*");
+  vi.stubEnv("CLOUDFORGE_ENGINEERING_MALWARE_SCAN_REQUIRED","true");
+  vi.stubEnv("CLOUDFORGE_CLAMAV_HOST","127.0.0.1");
+  vi.stubEnv("CLOUDFORGE_CLAMAV_PORT","3310");
+  try {
+    expect((await attach(eicar,"rejected.txt")).status).toBe(415);
+    const retained = await attach(new TextEncoder().encode("Field inspection passed."),"clean.txt");
+    expect(retained.status).toBe(201);
+    const {id:fileId} = await retained.json();
+    const download = () => workOrderAttachment.GET(new Request(path+"/"+fileId,{headers:{cookie:actors.operator.cookie}}),{
+      params:Promise.resolve({id,fileId}),
+    });
+    expect(await (await download()).text()).toBe("Field inspection passed.");
+    vi.stubEnv("CLOUDFORGE_CLAMAV_PORT","1");
+    expect((await attach(new TextEncoder().encode("No scanner"),"outage.txt")).status).toBe(503);
+    expect((await download()).status).toBe(503);
+    expect((await testPool().query("SELECT file_name FROM maintenance_work_order_attachments WHERE work_order_id=$1",[id])).rows)
+      .toEqual([{file_name:"clean.txt"}]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it.each([
   ["plc", "controller.acd"],

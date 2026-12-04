@@ -235,11 +235,17 @@ jobs:
           DO $$
           DECLARE
             tenant uuid; owner_id uuid; equipment_id uuid; procedure_id uuid; revision_id uuid;
-            request_id uuid; tag_id uuid; source_id uuid; gateway_id uuid;
+            request_id uuid; tag_id uuid; source_id uuid; gateway_id uuid; maintenance_id uuid;
           BEGIN
             SELECT p.organization_id,p.created_by INTO STRICT tenant,owner_id FROM projects p WHERE p.code='RESTORE-TEST';
             INSERT INTO engineering_assets(organization_id,asset_tag,name,customer_site,created_by)
               VALUES(tenant,'RESTORE-ASSET','Backup test asset','Synthetic staging',owner_id) RETURNING id INTO equipment_id;
+            INSERT INTO maintenance_work_orders(organization_id,asset_id,work_type,title,created_by)
+              VALUES(tenant,equipment_id,'corrective','Recovered inspection',owner_id) RETURNING id INTO maintenance_id;
+            INSERT INTO maintenance_work_order_attachments(organization_id,work_order_id,file_name,file_data,sha256,uploaded_by)
+              VALUES(tenant,maintenance_id,'restore-maintenance.txt',decode('B00C','hex'),encode(sha256(decode('B00C','hex')),'hex'),owner_id);
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id)
+              VALUES(tenant,owner_id,'maintenance.attachment_added','maintenance_work_order',maintenance_id);
             INSERT INTO industrial_gateways(organization_id,name,public_key,expires_at,created_by)
               VALUES(tenant,'Restore fixture gateway','restore-fixture-public-key',now()+interval '1 day',owner_id) RETURNING id INTO gateway_id;
             INSERT INTO asset_telemetry_sources(organization_id,asset_id,provider,gateway_id)
@@ -313,11 +319,14 @@ jobs:
                    WHERE r.status='revoked' AND NOT s.enabled AND a.action='diagnostics.revoked'),
                  (SELECT count(*) FROM asset_telemetry_samples s JOIN gateway_allowed_tags m USING (organization_id,gateway_id,tag_id)
                    WHERE s.idempotency_key='backup:restore-test:1' AND s.numeric_value=7.125),
-                 (SELECT count(*) FROM pg_class WHERE relname IN ('sop_attachments','diagnostic_requests') AND relrowsecurity AND relforcerowsecurity);
+                 (SELECT count(*) FROM maintenance_work_order_attachments f JOIN maintenance_work_orders m
+                    ON m.organization_id=f.organization_id AND m.id=f.work_order_id
+                   WHERE m.title='Recovered inspection' AND f.file_data=decode('B00C','hex') AND f.sha256=encode(sha256(f.file_data),'hex')),
+                 (SELECT count(*) FROM pg_class WHERE relname IN ('sop_attachments','diagnostic_requests','maintenance_work_order_attachments') AND relrowsecurity AND relforcerowsecurity);
           SQL
           )
-          test "$industrial" = '1|1|1|2'
-          echo "Disposable PostgreSQL restore validated: inventory, engineering and SOP binaries, diagnostic audit and revocation, telemetry, gateway mapping, row-level security, and schema versions."
+          test "$industrial" = '1|1|1|1|3'
+          echo "Disposable PostgreSQL restore validated: inventory, engineering, SOP and maintenance files, diagnostic audit and revocation, telemetry, gateway mapping, row-level security, and schema versions."
       - name: Measure mixed inventory concurrency and resource use
         env:
           APP_ORIGIN: http://localhost:3000
@@ -427,6 +436,18 @@ jobs:
             psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atc "SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),chr(104)||chr(101)||chr(120)) AND byte_size=octet_length(file_data)"
           ')
           test "$integrity" = "1"
+          maintenance=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT count(*) FROM maintenance_work_order_attachments f
+            JOIN maintenance_work_orders m ON m.organization_id=f.organization_id AND m.id=f.work_order_id
+            JOIN audit_events a ON a.organization_id=m.organization_id AND a.entity_id=m.id
+           WHERE m.title='Recovered inspection' AND f.file_data=decode('B00C','hex') AND f.sha256=encode(sha256(f.file_data),'hex')
+             AND a.action='maintenance.attachment_added';
+          SQL
+          )
+          test "$maintenance" = "1"
           database=$(docker compose ps -q postgres)
           faildir=$(mktemp -d)
           trap 'docker start "$database" >/dev/null; rm -rf "$faildir"' EXIT

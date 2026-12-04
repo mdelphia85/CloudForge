@@ -6,6 +6,10 @@ export const maintenanceWorkTypes = [
 const manager = ["admin", "operator"] as const;
 const technician = ["admin", "operator", "viewer"] as const;
 
+export function maintenanceEvidenceEditable(status: string) {
+  return !["completed", "verified", "closed", "cancelled"].includes(status);
+}
+
 type Transition = {
   from: readonly string[];
   to: string;

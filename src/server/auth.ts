@@ -4,6 +4,7 @@ import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { verifyLoginMfa } from "@/server/mfa";
 import { clearLoginFailures } from "@/server/login-rate-limit";
+import { verifiedRouteUser } from "@/server/tenant-context";
 
 export type UserRole = "admin" | "operator" | "viewer";
 export type AccountAccess = "staff" | "customer" | "self";
@@ -150,7 +151,7 @@ export async function getAuthenticatedUser(request: Request, access: AccountAcce
 }
 
 export async function requireUser(request: Request, access: AccountAccess = "staff"): Promise<AuthenticatedUser> {
-  const user = await getAuthenticatedUser(request,access);
+  const user = verifiedRouteUser(request,access) ?? await getAuthenticatedUser(request,access);
   if (!user) throw new HttpError(401, "UNAUTHENTICATED", "Sign in to continue.");
   return user;
 }

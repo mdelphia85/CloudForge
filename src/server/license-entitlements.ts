@@ -21,9 +21,14 @@ export async function requireValidatedOrganizationLicense(
     throw new HttpError(403, "ORGANIZATION_SUSPENDED", "This organization is not active.");
   }
 
-  const result = await client.query<{ signed_payload: string; signature: string }>(
-    `SELECT signed_payload,signature FROM organization_licenses
-      WHERE organization_id=$1 ORDER BY issued_at DESC, installed_at DESC LIMIT 1`,
+  // Read the entitlement and seats after acquiring the organization lock.
+  // This preserves a fresh snapshot if that lock waited for a renewal or enrollment.
+  const result = await client.query<{ signed_payload: string; signature: string; seats: number }>(
+    `SELECT signed_payload,signature,
+        (SELECT COUNT(*)::int FROM organization_memberships m
+           JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 AND u.is_active) AS seats
+       FROM organization_licenses WHERE organization_id=$1
+      ORDER BY issued_at DESC, installed_at DESC LIMIT 1`,
     [organizationId],
   );
   if (!result.rows[0]) {
@@ -50,17 +55,12 @@ export async function requireValidatedOrganizationLicense(
     throw new HttpError(402, "LICENSE_NOT_ACTIVE",
       "The organization's license is not active. Contact the license administrator.");
   }
-  const usedSeats = await client.query<{ seats: number }>(
-    `SELECT COUNT(*)::int AS seats FROM organization_memberships m
-       JOIN users u ON u.id=m.user_id
-      WHERE m.organization_id=$1 AND u.is_active`,
-    [organizationId],
-  );
-  if ((usedSeats.rows[0]?.seats ?? 0) > claims.seatLimit) {
+  const { seats } = result.rows[0];
+  if (seats > claims.seatLimit) {
     throw new HttpError(403, "SEAT_LIMIT_EXCEEDED", "The organization exceeds its licensed active-user limit.");
   }
 
-  return { claims, status, seats: usedSeats.rows[0]?.seats ?? 0 };
+  return { claims, status, seats };
 }
 
 export async function requireLicensedModule(

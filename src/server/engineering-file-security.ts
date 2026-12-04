@@ -7,6 +7,45 @@ import { HttpError } from "@/server/errors";
 export const MAX_ENGINEERING_FILE_BYTES=50*1024*1024;
 const EXECUTABLE=/\.(exe|dll|com|msi|bat|cmd|ps1|vbs|js|mjs|cjs|html?|svg|sh)$/i;
 
+export const MAX_OPERATIONAL_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+export async function readOperationalAttachment(request: Request, errors: { limit: string; empty: string }) {
+  let decoded: string;
+  try { decoded = decodeURIComponent(request.headers.get("x-file-name") ?? ""); }
+  catch { throw new HttpError(400, "INVALID_NAME", "The attachment file name is invalid."); }
+  const name = validateEngineeringFileName(decoded);
+  const tooLarge = () => new HttpError(413, errors.limit, "Use an attachment up to 10 MiB.");
+  if (Number(request.headers.get("content-length")) > MAX_OPERATIONAL_ATTACHMENT_BYTES) throw tooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) throw new HttpError(400, errors.empty, "Choose an attachment.");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_OPERATIONAL_ATTACHMENT_BYTES) {
+        await reader.cancel();
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  if (!size) throw new HttpError(400, errors.empty, "Choose a non-empty file.");
+  return { name, bytes: Buffer.concat(chunks, size) };
+}
+
+export function operationalAttachmentResponse(row: { file_name: string; file_data: Buffer; bytes: number; sha256: string }) {
+  return new Response(new Uint8Array(row.file_data), { headers: {
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(row.file_name).replace(/'/g, "%27"),
+    "Content-Length": String(row.bytes),
+    "X-Content-Type-Options": "nosniff",
+    "X-File-SHA256": row.sha256,
+  } });
+}
+
 export function validateEngineeringFileName(raw:string):string {
   const name=raw.split(/[\\/]/).pop() ?? "";
   if(name.length<1||name.length>180||/[\x00-\x1f\x7f]/.test(name)||

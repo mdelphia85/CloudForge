@@ -194,6 +194,7 @@ describe("migrations", () => {
       "030_customer_quotes.sql",
       "031_customer_portal_access.sql",
       "032_customer_quote_service.sql",
+      "033_maintenance_attachments.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -217,7 +218,7 @@ describe("migrations", () => {
       "field_program_installs", "field_service_jobs", "field_service_parts", "field_service_updates",
       "gateway_allowed_tags", "gateway_telemetry_batches", "industrial_gateways",
       "inventory_items", "inventory_movements", "inventory_reservations", "inventory_stock",
-      "maintenance_plan_checklist", "maintenance_plans", "maintenance_work_order_checklist",
+      "maintenance_plan_checklist", "maintenance_plans", "maintenance_work_order_attachments", "maintenance_work_order_checklist",
       "maintenance_work_order_cost_events", "maintenance_work_order_events", "maintenance_work_order_parts",
       "maintenance_work_orders",
       "organization_invitations",

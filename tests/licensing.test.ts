@@ -50,6 +50,21 @@ describe("offline signed licenses", () => {
     }
   });
 
+  it("checks the supplied issuer after rotation and never reuses a verification decision", () => {
+    const rotated = generateKeyPairSync("ed25519");
+    const rotatedPublicKey = rotated.publicKey.export({ type: "spki", format: "pem" }).toString();
+    const original = envelope(claims);
+    const renewed = {
+      payload: original.payload,
+      signature: sign(null, Buffer.from(original.payload, "base64url"), rotated.privateKey).toString("base64url"),
+    };
+    expect(verifyLicense(original, publicKey, organizationId)).toEqual(claims);
+    expect(() => verifyLicense(original, rotatedPublicKey, organizationId)).toThrow(InvalidLicenseError);
+    expect(verifyLicense(renewed, rotatedPublicKey, organizationId)).toEqual(claims);
+    expect(() => verifyLicense(renewed, publicKey, organizationId)).toThrow(InvalidLicenseError);
+    expect(verifyLicense(original, publicKey, organizationId)).toEqual(claims);
+  });
+
   it("applies the selected 30-day expiration grace period at exact boundaries", () => {
     const verified = verifyLicense(envelope(claims), publicKey, organizationId);
     expect(licenseTimeStatus(verified, new Date("2026-01-01T23:59:59.999Z"))).toBe("not_active");

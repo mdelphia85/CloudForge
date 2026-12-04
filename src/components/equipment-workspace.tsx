@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
-import { maintenanceActions, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
+import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
 import LocalDictation from "@/components/local-dictation";
 
 type Row = Record<string, unknown>;
@@ -353,7 +353,8 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     statusTag?.quality === "good" && statusTag.orderingState === "ordered";
   const machineState = stateLive ? statusTag?.value ?? "unknown" : "Unavailable";
   const ordersForAsset = workOrders.filter((order) => order.assetId === selectedAssetId);
-  const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[] } | null;
+  const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[];
+    attachments?: { id: string; fileName: string; bytes: number }[] } | null;
   const selectedOrderStatus = String(detail?.workOrder?.status ?? selectedWorkOrder?.status ?? "");
   const selectedOrderAssignee = String(detail?.workOrder?.assigned_to ?? selectedWorkOrder?.assignedTo ?? "");
   const controlledOrder = detail?.workOrder?.controlled_workflow === true;
@@ -370,6 +371,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const selectedParts = detail?.parts ?? [];
   const selectedCosts = detail?.costs ?? [];
   const selectedEvents = detail?.events ?? [];
+  const attachments = detail?.attachments ?? [];
 
   if (loading) return <main className="grid min-h-screen place-items-center bg-slate-100 text-slate-600">Connecting to equipment operations…</main>;
   if (!user) return <main className="grid min-h-screen place-items-center bg-slate-100 p-5">
@@ -963,6 +965,34 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             <Button type="submit" disabled={busy}>Submit completed work</Button>
           </form>}
         </div>}
+
+        <section aria-labelledby="maintenance-attachments-title" className="mb-5 space-y-2">
+          <h3 id="maintenance-attachments-title" className="text-sm font-bold">Work order attachments</h3>
+          {attachments.length ? <ul className="space-y-1 text-sm">
+            {attachments.map(file => <li key={file.id} className="break-all">
+              <a className="text-teal-900 underline" href={`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/attachments/${file.id}`}>{file.fileName}</a>
+              {` (${file.bytes.toLocaleString()} bytes)`}
+            </li>)}
+          </ul> : <p className="text-sm text-slate-600">No attachments.</p>}
+          {maintenanceEvidenceEditable(selectedOrderStatus) && (user.role !== "viewer" || selectedOrderAssignee === user.id) && (
+            <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const file = new FormData(form).get("evidence");
+              if (!(file instanceof File)) return;
+              void run(async () => {
+                await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/attachments`, {
+                  method: "POST", body: file,
+                  headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+                });
+                form.reset();
+              }, "Attachment saved.");
+            }}>
+              <label className="block min-w-0 text-sm">Evidence file <input type="file" name="evidence" required className="block w-full max-w-full rounded border p-2" /></label>
+              <Button type="submit" disabled={busy}>Attach evidence</Button>
+            </form>
+          )}
+        </section>
 
         <div className="grid gap-5 lg:grid-cols-2">
           <section aria-labelledby="checklist-title">

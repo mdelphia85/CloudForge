@@ -8,7 +8,7 @@ import { audit, requireUuid, shortText } from "@/server/operations";
 import { optionalText, parseDate } from "@/server/phase4/shared";
 import { sopDraftAssistanceAvailable } from "@/server/sop-drafting";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
-import { scanEngineeringFile, validateEngineeringFileIntegrity, validateEngineeringFileName } from "@/server/engineering-file-security";
+import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 
 type Status = "draft" | "review" | "approved" | "published" | "rejected" | "superseded" | "archived";
 type Revision = {
@@ -19,7 +19,6 @@ type Revision = {
   author_id: string; submitted_by: string | null;
 };
 const detailFields = ["process", "responsible", "qualifications", "tools", "materials", "ppe", "precautions", "prerequisites"] as const;
-const fileLimit = 10 * 1024 * 1024;
 const relatedRecords = {
   maintenanceOrderId: { table: "maintenance_work_orders", license: "equipment", label: "Maintenance work order" },
   productionJobId: { table: "production_jobs", license: "production", label: "Production job" },
@@ -338,30 +337,7 @@ export async function uploadSopFile(user: AuthenticatedUser, id: string, request
     if (!result.rows[0]) throw new HttpError(404, "SOP_NOT_FOUND", "Procedure revision not found.");
     authorize(result.rows[0]);
   });
-  let decoded: string;
-  try { decoded = decodeURIComponent(request.headers.get("x-file-name") ?? ""); }
-  catch { throw new HttpError(400, "INVALID_NAME", "The attachment file name is invalid."); }
-  const name = validateEngineeringFileName(decoded);
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > fileLimit) throw new HttpError(413, "SOP_FILE_LIMIT", "Use an attachment up to 10 MiB.");
-  const reader = request.body?.getReader();
-  if (!reader) throw new HttpError(400, "SOP_FILE_REQUIRED", "Choose an attachment.");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > fileLimit) {
-        await reader.cancel();
-        throw new HttpError(413, "SOP_FILE_LIMIT", "Use an attachment up to 10 MiB.");
-      }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  if (!size) throw new HttpError(400, "SOP_FILE_REQUIRED", "Choose a non-empty file.");
-  const bytes = Buffer.concat(chunks, size);
+  const { name, bytes } = await readOperationalAttachment(request, { limit: "SOP_FILE_LIMIT", empty: "SOP_FILE_REQUIRED" });
   await scanEngineeringFile(bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return inTransaction(async client => {

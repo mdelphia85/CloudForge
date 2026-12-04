@@ -1,5 +1,5 @@
 import "server-only";
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, verify, type KeyObject } from "node:crypto";
 
 const MODULES = [
   "inventory", "projects", "engineering", "production", "purchasing", "field_service", "equipment", "telemetry", "crm",
@@ -22,6 +22,7 @@ export type LicenseTimeStatus = "not_active" | "active" | "grace" | "expired";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const GRACE_MILLISECONDS = 30 * 24 * 60 * 60 * 1000;
+let verificationKey: { pem: string; key: KeyObject } | undefined;
 
 export class InvalidLicenseError extends Error {
   constructor(message: string) {
@@ -67,15 +68,20 @@ export function verifyLicense(envelope: LicenseEnvelope, publicKey: string, orga
   const payload = decodeBase64Url(envelope.payload, 16_384);
   const signature = decodeBase64Url(envelope.signature, 128);
   if (signature.length !== 64) throw new InvalidLicenseError("Invalid license signature.");
-  if (!publicKey.trim().startsWith("-----BEGIN PUBLIC KEY-----")) throw new LicenseConfigurationError();
-  let key;
-  try {
-    key = createPublicKey(publicKey);
-  } catch {
-    throw new LicenseConfigurationError();
+  // Keep only the parsed public key. Verify the signed bytes and validate
+  // the organization and claims on every call, including after key rotation.
+  if (verificationKey?.pem !== publicKey) {
+    if (!publicKey.trim().startsWith("-----BEGIN PUBLIC KEY-----")) throw new LicenseConfigurationError();
+    let key: KeyObject;
+    try {
+      key = createPublicKey(publicKey);
+    } catch {
+      throw new LicenseConfigurationError();
+    }
+    if (key.asymmetricKeyType !== "ed25519") throw new LicenseConfigurationError();
+    verificationKey = { pem: publicKey, key };
   }
-  if (key.asymmetricKeyType !== "ed25519") throw new LicenseConfigurationError();
-  if (!verify(null, payload, key, signature)) throw new InvalidLicenseError("Invalid license signature.");
+  if (!verify(null, payload, verificationKey.key, signature)) throw new InvalidLicenseError("Invalid license signature.");
 
   let parsed: unknown;
   try {

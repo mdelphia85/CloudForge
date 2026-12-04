@@ -5,7 +5,8 @@ import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { requireLicensedModule } from "@/server/license-entitlements";
-import { maintenanceTransition, maintenanceWorkTypes } from "@/lib/maintenance-workflow";
+import { maintenanceEvidenceEditable, maintenanceTransition, maintenanceWorkTypes } from "@/lib/maintenance-workflow";
+import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 import { deductAvailableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
 import {
@@ -279,7 +280,7 @@ export async function createMaintenanceWorkOrder(body: Record<string, unknown>, 
 export async function getMaintenanceWorkOrder(workOrderId: string, user: AuthenticatedUser) {
   return inTransaction(async (client) => {
     await requireWorkOrder(client, workOrderId, user);
-    const [order, checklist, parts, costs, events] = await Promise.all([
+    const [order, checklist, parts, costs, events, attachments] = await Promise.all([
       client.query(
         "SELECT m.*,a.asset_tag AS \"assetTag\",a.name AS \"assetName\",u.display_name AS \"assigneeName\", " +
           "(SELECT COALESCE(sum(c.amount),0)::text FROM maintenance_work_order_cost_events c WHERE c.work_order_id=m.id) AS \"totalCost\" " +
@@ -310,9 +311,68 @@ export async function getMaintenanceWorkOrder(workOrderId: string, user: Authent
           "WHERE e.work_order_id=$1 ORDER BY e.created_at DESC LIMIT 200",
         [workOrderId],
       ),
+      client.query(
+        `SELECT id,file_name AS "fileName",octet_length(file_data) AS bytes,uploaded_at AS "uploadedAt"
+           FROM maintenance_work_order_attachments WHERE organization_id=$1 AND work_order_id=$2 ORDER BY uploaded_at,id`,
+        [user.organizationId,workOrderId],
+      ),
     ]);
-    return { workOrder: order.rows[0], checklist: checklist.rows, parts: parts.rows, costs: costs.rows, events: events.rows };
+    return { workOrder: order.rows[0], checklist: checklist.rows, parts: parts.rows, costs: costs.rows, events: events.rows, attachments: attachments.rows };
   });
+}
+
+export async function uploadMaintenanceAttachment(workOrderId: string, request: Request, user: AuthenticatedUser) {
+  const authorize = (order: MaintenanceWorkOrder) => {
+    if (!maintenanceEvidenceEditable(order.status)) {
+      throw new HttpError(409, "MAINTENANCE_EVIDENCE_LOCKED", "Attachments are locked once work is submitted or cancelled.");
+    }
+  };
+  await inTransaction(async client => authorize(await requireWorkOrder(client, workOrderId, user)));
+  const { name, bytes } = await readOperationalAttachment(request, { limit: "MAINTENANCE_FILE_LIMIT", empty: "MAINTENANCE_FILE_REQUIRED" });
+  await scanEngineeringFile(bytes);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const scope = [user.organizationId,workOrderId];
+
+  return inTransaction(async client => {
+    authorize(await requireWorkOrder(client, workOrderId, user, true));
+    const existing = await client.query<{ id: string; sha256: string }>(
+      "SELECT id,sha256 FROM maintenance_work_order_attachments WHERE organization_id=$1 AND work_order_id=$2 AND file_name=$3", [...scope,name],
+    );
+    if (existing.rows[0]) {
+      if (existing.rows[0].sha256 === sha256) return { id: existing.rows[0].id, replayed: true };
+      throw new HttpError(409, "MAINTENANCE_FILE_EXISTS", "Use a different name for different evidence.");
+    }
+    const count = await client.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM maintenance_work_order_attachments WHERE organization_id=$1 AND work_order_id=$2", scope,
+    );
+    if (count.rows[0].count >= 12) throw new HttpError(409, "MAINTENANCE_ATTACHMENT_LIMIT", "Use up to 12 attachments per work order.");
+    const added = await client.query<{ id: string }>(
+      `INSERT INTO maintenance_work_order_attachments (organization_id,work_order_id,file_name,file_data,sha256,uploaded_by)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [...scope,name,bytes,sha256,user.id],
+    );
+    const id = added.rows[0].id;
+    await audit(client,user,"maintenance.attachment_added","maintenance_work_order",workOrderId,{ attachmentId: id, sha256 });
+    return { id, replayed: false };
+  });
+}
+
+export async function downloadMaintenanceAttachment(workOrderId: string, id: string, user: AuthenticatedUser) {
+  const file = await inTransaction(async client => {
+    await requireWorkOrder(client, workOrderId, user);
+    const result = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number }>(
+      `SELECT file_name,file_data,sha256,octet_length(file_data) AS bytes FROM maintenance_work_order_attachments
+        WHERE organization_id=$1 AND work_order_id=$2 AND id=$3`, [user.organizationId,workOrderId,id],
+    );
+    if (!result.rows[0]) throw new HttpError(404, "MAINTENANCE_FILE_NOT_FOUND", "Maintenance attachment not found.");
+    return result.rows[0];
+  });
+  validateEngineeringFileIntegrity(file.file_data,file.sha256,file.bytes);
+  await scanEngineeringFile(file.file_data);
+  await inTransaction(async client => {
+    await requireWorkOrder(client, workOrderId, user, true);
+    await audit(client,user,"maintenance.attachment_downloaded","maintenance_work_order",workOrderId,{ attachmentId: id, sha256: file.sha256 });
+  });
+  return file;
 }
 
 async function recordWorkOrderEvent(
