@@ -4,8 +4,10 @@
 import argparse
 from collections import Counter
 import csv
+from functools import lru_cache
 from pathlib import Path
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -26,6 +28,8 @@ ID = re.compile(r"CF-\d+(?:\.\d+)?-\d+")
 BASE_DEPENDENCY = re.compile(r"Stage [1-7] prerequisites in gap analysis")
 PATH = re.compile(r"(?<![\w./-])(?:src|tests|scripts|migrations|deploy|docs|\.github|gateway)/[\w./-]+")
 TEST_FILE = re.compile(r"[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?")
+GIT_PATH = re.compile(r"(?<![\w./-])(?:src|tests|scripts|migrations|deploy|docs|\.github|gateway)/[\w./\[\]-]+")
+BLOB_LINK = re.compile(r"https://github\.com/mdelphia85/CloudForge/blob/([a-f0-9]{7,40})/([\w./\[\]-]+)")
 
 
 def read_owner_specification(path):
@@ -200,11 +204,45 @@ def validate(matrix, register, dependency_file):
     return errors + graph_errors, counts, len(rows), reviewed, reconciled, partial, graph_size
 
 
+def audit_exact_evidence(matrix):
+    """Check actual source and test files at the commits the enriched rows cite."""
+    @lru_cache(maxsize=None)
+    def paths_at(sha):
+        if not re.fullmatch(r"[a-f0-9]{7,40}", sha):
+            return None
+        snapshot = subprocess.run(
+            ["git", "ls-tree", "-r", "-t", "--name-only", sha], cwd=ROOT,
+            check=False, capture_output=True, text=True,
+        )
+        return set(snapshot.stdout.splitlines()) if snapshot.returncode == 0 else None
+
+    with matrix.open(newline="") as stream:
+        rows = [row for row in csv.DictReader(stream) if row.get("Traceability review") == "Fully enriched"]
+    errors = []
+    references = set()
+    for row in rows:
+        sha = row["Audited implementation SHA"]
+        if paths_at(sha) is None:
+            errors.append(f"{row['ID']}: audited revision {sha} is unavailable in this checkout")
+            continue
+        direct = {(sha, name.rstrip(".")) for field in ("Existing source files", "Automated tests")
+                  for name in GIT_PATH.findall(BLOB_LINK.sub("", row[field]))}
+        links = {(commit, path.rstrip(".")) for field in ("Existing source files", "Automated tests", "Evidence / assessment boundary")
+                 for commit, path in BLOB_LINK.findall(row[field])}
+        for commit, path in sorted(direct | links):
+            references.add((commit, path))
+            if path not in (paths_at(commit) or set()):
+                errors.append(f"{row['ID']}: {path} is unavailable at {commit}")
+    return errors, len(rows), len(references)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", type=Path, default=DOCS / "enterprise-expansion-requirements-matrix.csv")
     parser.add_argument("--register", type=Path, default=DOCS / "enterprise-expansion-requirement-ids.txt")
     parser.add_argument("--dependencies", type=Path, default=DOCS / "enterprise-foundation-dependencies.csv")
+    parser.add_argument("--check-git-evidence", action="store_true",
+                        help="Verify enriched source and test references against local historical Git objects.")
     args = parser.parse_args()
     errors, counts, length, reviewed, reconciled, partial, graph_size = validate(args.matrix, args.register, args.dependencies)
     for error in errors:
@@ -216,7 +254,13 @@ def main():
     print(f"{reviewed} enriched rows await foundation approval; {counts['BLOCKED']} classified BLOCKED")
     for value in CLASSIFICATIONS:
         print(f"{value}: {counts[value]}")
-    return bool(errors)
+    evidence_errors = []
+    if args.check_git_evidence:
+        evidence_errors, row_count, references = audit_exact_evidence(args.matrix)
+        for error in evidence_errors:
+            print(error)
+        print(f"{row_count} enriched rows, {references} distinct exact Git references, {len(evidence_errors)} evidence errors")
+    return bool(errors or evidence_errors)
 
 
 if __name__ == "__main__":

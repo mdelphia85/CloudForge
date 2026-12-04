@@ -36,11 +36,19 @@ the requirement register and the current matrix. It checks phase order,
 IDs, wording, code and test paths, accepted classification values and
 in-scope dependency relationships. The 585 statements are source-reconciled.
 
-The [foundation graph](enterprise-foundation-dependencies.csv) has 137
-fully enriched rows, including 62 first-slice requirements and 75 later
+Run `python3 scripts/validate-enterprise-matrix.py --check-git-evidence`
+from a checkout with the historical commits to verify source and test paths
+at their cited revisions. This review checked all 141 enriched rows and
+195 distinct exact Git references. Twenty-five planning references now
+identify their separate planning revision across 21 affected rows. The
+corrected review reports zero evidence errors and leaves the original
+specification and audit classifications in place.
+
+The [foundation graph](enterprise-foundation-dependencies.csv) has 141
+fully enriched rows, including 62 first-slice requirements and 79 later
 consumer or acceptance contracts. These rows have specific repository
 evidence, measurable acceptance conditions, estimates, and checked direct
-and transitive dependencies. The 448 incomplete rows include 17 partial
+and transitive dependencies. The 444 incomplete rows include 17 partial
 Phase 6 reviews with individual ownership and acceptance notes. The
 validator found zero structural errors or cycles in the declared graph.
 Do not use graph validation as evidence that the product features exist.
