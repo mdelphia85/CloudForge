@@ -247,6 +247,17 @@ operations APIs. The approved artwork and view files are identical to
 the preceding responsive checkpoint. The exact branding run continues
 to exercise the aggregate operation and capture the seven-width evidence.
 
+### Customer agreements
+
+Commercial source `df24a557dddb55f72a6f8dda69298c34eb3b4c45` adds contracts,
+service agreements, maintenance agreements and warranties to the authenticated
+customer workspace. The branded browser suite opens the draft by keyboard,
+verifies that draft authors lack the approval control, and approves a saved
+revision in a separate administrator session. It checks the agreement form
+and approved view at 320, 375, 390, 768, 1024, 1440 and 1920 px. Screenshot
+indexes record the exact branded commit and supplement the historical
+189-image evidence. Artwork, footer and social metadata remain unchanged.
+
 ### Customer Portal
 
 The branding branch incorporates the dedicated customer portal from commercial

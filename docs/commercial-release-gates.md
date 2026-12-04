@@ -1486,3 +1486,29 @@ Gate 9 compared `8503355f48bf48206f998e869f25995381aec2f1` and `deceb0f00ef9c4ec
 Both tenants reconciled in every run with zero unexpected errors. The follow-up removed approximately one observed pool acquisition per request. End-to-end latency improved at 100 clients and increased in the other two windows. At 200 clients, peak queues were 231 and 235 acquisitions and sampled lock waits were zero. The 100- and 200-client runs remain above the provisional 500 ms P95 target. These measurements do not establish a latency improvement or a production capacity limit. The independent production-equivalent and final-scope endurance gates remain open. The earlier two-hour workload retains its original SHA and conditions.
 
 The route-level profile of `40d53ea6cfeba4a98d0dbca14c35fd30ee028161` identified Operations Overview and Phase 3 Options as the two highest P95 read endpoints in the 50-, 100- and 200-client windows. The follow-up reuses the signed module snapshot within these two requests only. Other requests and tenants have independent license checks. The options handler reads its existing member and item projections in one scoped SQL statement. It omits inventory for a customer without the entitlement, and the endpoint schema and response ordering are retained.
+
+### Agreement lifecycle and restoration
+
+Gates 1, 6–8, 11 and 12 now include internal customer agreements via
+`/api/customers/[id]/agreements`. Migration 034 binds immutable revisions and
+covered facilities and assets to the same tenant and customer. Approval
+requires a different administrator. Pending revisions leave the approved
+snapshot available. The client loads agreements on demand, so ordinary
+customer detail requests add no agreement database calls.
+
+`npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts tests/integration/audit-constraints.test.ts`
+uses a disposable PostgreSQL 18.7 fixture and the restricted application role.
+The expected record is one successful update for competing submissions,
+independent approval and archival, preserved history, and zero record changes
+or disclosure to denied customers, tenants and portal accounts. The on-premises
+logical and encrypted restore steps verify the approved revision, pending
+revision, equipment relationship, audit event and three forced-RLS tables.
+The local suite passed 206 integration tests. Three tests requiring ClamAV
+are delegated to the hosted real-scanner job. The separate fault-injection run
+left the disposable database on migration 033 after SQLSTATE 22012 and then
+applied 034 on retry. The upgraded clone returned one intact agreement to
+its own tenant and zero to an unrelated tenant. Chromium exercised staff
+drafting, independent approval and saved facility and equipment coverage.
+The agreement form and approved view passed scoped axe and reflow checks at
+all seven widths from 320 to 1920 pixels.
+Exact hosted outcomes are available on the [candidate PR](https://github.com/mdelphia85/CloudForge/pull/24).

@@ -284,3 +284,18 @@ creation, and closure using the existing Field Service API.
 Two additional handler files and methods bring the inventory to 91 handlers and 129 methods, with 13 application pages and eight gateway interfaces. The prior nine fully qualified handlers, 16 methods and three isolated lifecycles retain their original scope.
 
 The existing work-order screen supports upload and authenticated download of scanned evidence. The lifecycle fixture verifies assignment, two-tenant separation, concurrent replay, rejection of a conflicting upload, persisted bytes, audit history and a locked evidence set after submission. Hosted backup verification includes migration 033 and an attachment under the existing tenant/work-order relationship. Expanded production-equivalent file limits and customer-site recovery remain open.
+
+## Customer contracts and warranties
+
+Migration 034 and the agreements route add one handler and two HTTP methods to
+the existing customer workspace. The inventory is 92 handlers, 131 methods,
+13 pages and eight gateway interfaces. The original nine fully qualified
+handlers, 16 methods and three isolated lifecycles retain their scope.
+
+The restricted PostgreSQL fixture exercises authorization, same-tenant
+customer and cross-tenant denial, portal exclusion, date and coverage
+validation, revision history, approval and archival, stale-write rejection,
+and preservation of the latest approved record during a pending revision.
+The on-premises qualification uses the same restored agreement state in the
+logical and encrypted recovery checks. Agreement documents, scheduled
+notifications and customer-facing publication remain technically incomplete.

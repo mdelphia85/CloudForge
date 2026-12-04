@@ -54,7 +54,7 @@ key with a different payload is rejected.
 
 ## Deployment and migration
 
-Apply migrations through 032 with the supported migration runner. Take a
+Apply migrations through 034 with the supported migration runner. Take a
 verified encrypted backup and preserve the compatible application artifact
 before an upgrade. Migration 028 creates tenant-scoped customers and their
 related records with forced row-level security, and adds customer references
@@ -77,6 +77,34 @@ scoped relationship and audit records in one transaction.
 Migration 032 adds nullable service job and equipment references to the
 quote. Composite foreign keys bind the quote, equipment and job to the
 same tenant and customer. Existing quotes retain their original records.
+
+## Contracts, service agreements and warranties
+
+Open a customer in Customers & CRM and select **Load agreements** under
+Contracts and warranties. Administrators and operators can record contracts,
+service and maintenance agreements, and warranties. Each agreement has a code
+unique within that customer, effective and expiry dates, an optional renewal
+date, coverage terms and a separately labeled contractual response commitment.
+Select existing facilities and assets to scope each revision. Equipment
+coverage requires the signed Equipment entitlement when licensing is enforced.
+
+Saving creates an immutable draft revision. A different administrator approves
+the revision. An existing approved revision remains available while changes
+await approval. Dates are interpreted in UTC. Administrators can archive the
+agreement and retain its history. Concurrent writes require the version shown
+to the user and one succeeds if they started with the same version. These are
+internal records. Approval records a workforce decision and has no customer
+communication side effects.
+
+Migration 034 adds three tables with forced row-level security for agreements,
+historical revisions and coverage. Composite foreign keys keep coverage on
+facilities and equipment belonging to the same customer and tenant. Backup
+and upgrade testing compares the approved revision, pending draft, coverage
+and approval audit record together. The existing customer portal excludes
+these records. Customer-facing publication, contract documents, renewal
+notifications and cross-customer reporting still require technical work.
+
+## Rollback
 
 To roll back a failed upgrade, stop application writes, restore a verified
 pre-upgrade snapshot to the compatible database version and start the previous

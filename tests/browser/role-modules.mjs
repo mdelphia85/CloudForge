@@ -133,6 +133,51 @@ async function auditBrandControls(page, root) {
   console.log("Scoped axe checks passed for " + await page.getByRole("heading", { level: 1 }).innerText());
 }
 
+async function verifyCustomerAgreementBrand(adminContext) {
+  const writerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const approver = await adminContext.newPage();
+  try {
+    const writer = await writerContext.newPage();
+    await signIn(writer, "operator@browser.example.test", password);
+    for (const page of [writer, approver]) {
+      await page.goto(origin + "/operations/customers");
+      await page.getByRole("button", { name: "Browser qualification customer", exact: true }).click();
+    }
+    const draft = writer.getByRole("region", { name: "Contracts and warranties" });
+    await draft.getByRole("button", { name: "Load agreements", exact: true }).focus();
+    await writer.keyboard.press("Tab");
+    const startDraft = draft.getByRole("button", { name: "New agreement", exact: true });
+    assert.ok(await startDraft.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+    await writer.keyboard.press("Enter");
+    await draft.getByLabel("Agreement code", { exact: true }).fill("BROWSER-WARRANTY");
+    await draft.getByLabel("Agreement type", { exact: true }).selectOption("warranty");
+    await draft.getByLabel("Agreement title", { exact: true }).fill("Synthetic equipment warranty");
+    await draft.getByLabel("Effective date (UTC)", { exact: true }).fill("2025-01-01");
+    await draft.getByLabel("Expiry date (UTC)", { exact: true }).fill("2099-12-31");
+    await draft.getByLabel("Renewal date (UTC)", { exact: true }).fill("2099-11-01");
+    await draft.getByLabel("Coverage terms", { exact: true }).fill("Synthetic replacement-part terms");
+    const save = draft.getByRole("button", { name: "Save agreement draft", exact: true });
+    await auditBrandControls(writer, draft);
+    await captureCompactBrand(writer, "customer-agreement-draft", "Customers & CRM", save);
+    await save.click();
+    await draft.getByRole("heading", { name: /BROWSER-WARRANTY/ }).waitFor();
+    assert.equal(await draft.getByRole("button", { name: "Approve agreement revision", exact: true }).count(), 0);
+
+    const approved = approver.getByRole("region", { name: "Contracts and warranties" });
+    await approved.getByRole("button", { name: "Load agreements", exact: true }).click();
+    await approved.getByRole("button", { name: "Approve agreement revision", exact: true }).click();
+    await approved.getByText(/Approved revision 1/).waitFor();
+    const view = approved.getByRole("button", { name: "View latest agreement revision", exact: true });
+    await view.click();
+    await approved.getByText("Synthetic replacement-part terms", { exact: true }).waitFor();
+    await auditBrandControls(approver, approved);
+    await captureCompactBrand(approver, "customer-agreement-approved", "Customers & CRM", view);
+  } finally {
+    await approver.close();
+    await writerContext.close();
+  }
+}
+
 async function completeAuthenticatorSetup(page, surface, heading) {
   await page.getByLabel("Confirm your password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
@@ -324,6 +369,7 @@ try {
           await accountForm.waitFor({ state: "hidden" });
           if (accountRole === "viewer") viewerId = user.id;
         }
+        if (screenshots) await verifyCustomerAgreementBrand(context);
       }
       if (role === "operator") {
         await add.click();
