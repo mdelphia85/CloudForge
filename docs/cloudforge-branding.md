@@ -241,6 +241,12 @@ captures are in the master qualification evidence directory. Follow the
 [draft PR #25 checks](https://github.com/mdelphia85/CloudForge/pull/25) for
 the exact branding SHA and hosted screenshot artifact.
 
+The follow-up commercial runtime at
+`f317f15014b50bba34e8f3fa3b77ae66d05a2778` optimizes the two aggregate
+operations APIs. The approved artwork and view files are identical to
+the preceding responsive checkpoint. The exact branding run continues
+to exercise the aggregate operation and capture the seven-width evidence.
+
 ### Customer Portal
 
 The branding branch incorporates the dedicated customer portal from commercial

@@ -360,6 +360,17 @@ it("lists operational workspace options and work centers for the selected organi
   expect(phaseB.body.users).toEqual([{ id: bUserId, displayName: "Second Tenant Admin", role: "admin" }]);
   expect(phaseA.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Org A Bolts" })]));
   expect(phaseB.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Org B Different Part" })]));
+  const projectOnly = await license(aOrg,3,["projects"],5_000);
+  try {
+    const [restricted,other] = await Promise.all([
+      call(phaseOptions.GET,{cookie:a.admin.cookie,path:phasePath}),
+      call(phaseOptions.GET,{cookie:bCookie,path:phasePath}),
+    ]);
+    expect(restricted).toMatchObject({status:200,body:{users:phaseA.body.users,items:[]}});
+    expect(other).toMatchObject({status:200,body:phaseB.body});
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[projectOnly]);
+  }
 
   const created = await call(workCenters.POST, {
     method: "POST", cookie: a.admin.cookie, path: "/api/operations/production/work-centers",

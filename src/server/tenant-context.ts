@@ -15,6 +15,7 @@ type VerifiedRoute = {
   request: Request;
   access: "staff" | "customer";
   user: AuthenticatedUser;
+  overviewModules?: readonly LicenseModule[];
 };
 
 type RouteContext = { organization: OrganizationContext; verified: VerifiedRoute };
@@ -84,14 +85,28 @@ function moduleForPath(path: string): LicenseModule | null {
   return resource ? directResources[resource] ?? null : null;
 }
 
-export async function enforceRouteLicense(organizationId: string, requestUrl: string): Promise<void> {
+function licenseEnforced() {
+  return process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
+    process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
+}
+
+export function verifiedOverviewModules(request: Request): ReadonlySet<LicenseModule> | undefined {
+  if (!licenseEnforced()) return undefined;
+  const verified = context.getStore()?.verified;
+  if (verified?.request !== request || !verified.overviewModules) {
+    throw new HttpError(403,"UNCLASSIFIED_OPERATION","The operation requires verified module entitlements.");
+  }
+  return new Set(verified.overviewModules);
+}
+
+async function enforceRouteLicense(organizationId: string, requestUrl: string): Promise<readonly LicenseModule[] | undefined> {
   const path = new URL(requestUrl).pathname;
   // Aggregate handlers filter their payloads by the active signed license.
   // Validate the organization entitlement here before executing either query.
   if (path === "/api/operations/overview" ||
       path === "/api/operations/phase3/options") {
-    await inTransaction(client => requireValidatedOrganizationLicense(client,organizationId));
-    return;
+    const { claims } = await inTransaction(client => requireValidatedOrganizationLicense(client,organizationId));
+    return claims.modules;
   }
   const licensedModule = moduleForPath(path);
   if (!licensedModule) {
@@ -115,14 +130,11 @@ export function withOrganizationRoute<Args extends unknown[]>(
         throw new HttpError(403,"MFA_SETUP_REQUIRED",
           "Set up an authenticator and recovery codes before accessing commercial operations.");
       }
-      if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
-          process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
-        await enforceRouteLicense(user.organizationId, request.url);
-      }
+      const overviewModules = licenseEnforced() ? await enforceRouteLicense(user.organizationId, request.url) : undefined;
       const response = await context.run(
         {
           organization: { organizationId: user.organizationId, userId: user.id },
-          verified: { request, access: account, user },
+          verified: { request, access: account, user, overviewModules },
         },
         () => handler(request, ...args),
       );
