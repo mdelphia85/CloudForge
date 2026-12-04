@@ -236,10 +236,22 @@ jobs:
           DECLARE
             tenant uuid; owner_id uuid; equipment_id uuid; procedure_id uuid; revision_id uuid;
             request_id uuid; tag_id uuid; source_id uuid; gateway_id uuid; maintenance_id uuid;
+            customer_id uuid; agreement_id uuid;
           BEGIN
             SELECT p.organization_id,p.created_by INTO STRICT tenant,owner_id FROM projects p WHERE p.code='RESTORE-TEST';
-            INSERT INTO engineering_assets(organization_id,asset_tag,name,customer_site,created_by)
-              VALUES(tenant,'RESTORE-ASSET','Backup test asset','Synthetic staging',owner_id) RETURNING id INTO equipment_id;
+            INSERT INTO customers(organization_id,code,company_name,status,created_by)
+              VALUES(tenant,'RESTORE-CUSTOMER','Synthetic recovery customer','active',owner_id) RETURNING id INTO customer_id;
+            INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,created_by)
+              VALUES(tenant,customer_id,'RESTORE-ASSET','Backup test asset','Synthetic staging',owner_id) RETURNING id INTO equipment_id;
+            INSERT INTO customer_agreements(organization_id,customer_id,code,kind,current_revision,approved_revision)
+              VALUES(tenant,customer_id,'RESTORE-WARRANTY','warranty',2,1) RETURNING id INTO agreement_id;
+            INSERT INTO customer_agreement_revisions(organization_id,customer_id,agreement_id,revision,title,effective_on,expires_on,renew_on,coverage,response_commitment,created_by)
+              VALUES(tenant,customer_id,agreement_id,1,'Approved warranty','2024-01-01','2099-12-31','2099-11-01','Original coverage','Next business day',owner_id),
+                    (tenant,customer_id,agreement_id,2,'Warranty renewal draft','2024-01-01','2099-12-31','2099-11-01','Pending coverage','Two business days',owner_id);
+            INSERT INTO customer_agreement_coverage(organization_id,customer_id,agreement_id,revision,asset_id)
+              VALUES(tenant,customer_id,agreement_id,1,equipment_id);
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.approved','customer',customer_id,jsonb_build_object('agreementId',agreement_id,'revision',1));
             INSERT INTO maintenance_work_orders(organization_id,asset_id,work_type,title,created_by)
               VALUES(tenant,equipment_id,'corrective','Recovered inspection',owner_id) RETURNING id INTO maintenance_id;
             INSERT INTO maintenance_work_order_attachments(organization_id,work_order_id,file_name,file_data,sha256,uploaded_by)
@@ -326,7 +338,12 @@ jobs:
           SQL
           )
           test "$industrial" = '1|1|1|1|3'
-          echo "Disposable PostgreSQL restore validated: inventory, engineering, SOP and maintenance files, diagnostic audit and revocation, telemetry, gateway mapping, row-level security, and schema versions."
+          agreement=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' < tests/onprem/customer-agreement-recovery.sql)
+          test "$agreement" = '1|3'
+          echo "Disposable PostgreSQL restore validated: inventory, engineering, SOP and maintenance files, diagnostic audit and revocation, telemetry, gateway mapping, customer agreement history and equipment coverage, row-level security, and schema versions."
       - name: Measure mixed inventory concurrency and resource use
         env:
           APP_ORIGIN: http://localhost:3000
@@ -448,6 +465,12 @@ jobs:
           SQL
           )
           test "$maintenance" = "1"
+          agreement=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
+          ' < tests/onprem/customer-agreement-recovery.sql)
+          test "$agreement" = '1|3'
+          echo "Encrypted restore validated the customer agreement approval, pending revision, equipment coverage and audit event."
           database=$(docker compose ps -q postgres)
           faildir=$(mktemp -d)
           trap 'docker start "$database" >/dev/null; rm -rf "$faildir"' EXIT

@@ -14,6 +14,7 @@ import { hashPassword } from "@/server/password";
 import * as inventory from "@/app/api/inventory/route";
 import * as customers from "@/app/api/customers/route";
 import * as customerDetail from "@/app/api/customers/[id]/route";
+import * as customerAgreements from "@/app/api/customers/[id]/agreements/route";
 import * as customerPortal from "@/app/api/customer-portal/route";
 import * as inviteAccept from "@/app/api/organization-invitations/accept/route";
 import * as organizationInvitations from "@/app/api/organizations/invitations/route";
@@ -1362,6 +1363,14 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const mineAsset = await addAsset(aOrg,mine,"PORTAL-OWN-EQUIPMENT");
     const otherAsset = await addAsset(aOrg,other,"PORTAL-OTHER-EQUIPMENT");
     const foreignAsset = await addAsset(bOrg,foreign,"PORTAL-FOREIGN-EQUIPMENT");
+    const agreementsPath = `/api/customers/${mine}/agreements`;
+    const internalAgreement = await call(req => customerAgreements.PATCH(req,{params:Promise.resolve({id:mine})}),{
+      path:agreementsPath,cookie:a.operator.cookie,method:"PATCH",body:{
+        action:"create",code:"PORTAL-PRIVATE-WARRANTY",kind:"warranty",title:"Private warranty",coverage:"Internal pricing reference",
+        effective_on:"2025-01-01",expires_on:"2099-12-31",asset_ids:[mineAsset],
+      },
+    });
+    expect(internalAgreement.status,JSON.stringify(internalAgreement.body)).toBe(201);
     const change = (cookie: string, body: object, id=mine) => call(
       req=>customerDetail.PATCH(req,{params:Promise.resolve({id})}),
       {path:"/api/customers/"+id,method:"PATCH",cookie,body},
@@ -1410,7 +1419,10 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(portal.status,JSON.stringify(portal.body)).toBe(200);
     expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});
     expect(portal.body.equipment.map((item:{id:string})=>item.id)).toEqual([mineAsset]);
-    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|PORTAL-OTHER|PORTAL-FOREIGN/);
+    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY/);
+    expect((await call(req => customerAgreements.GET(req,{params:Promise.resolve({id:mine})}),{
+      path:`${agreementsPath}?agreement=${internalAgreement.body.id}`,cookie,
+    })).status).toBe(401);
     const portalSubmit = (assetId: string, title="Fixture portal request") => call(customerPortal.POST,{
       path:"/api/customer-portal",method:"POST",cookie,body:{assetId,title,description:"Synthetic service description",idempotencyKey:"portal-request-fixture"},
     });
@@ -1441,4 +1453,90 @@ it("keeps a customer invitation and authenticator session confined to the grante
     if (portalUserId) await testPool().query("UPDATE users SET is_active=false WHERE id=$1",[portalUserId]);
     await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[portalLicense]);
   }
+});
+
+it("preserves independently approved customer agreement revisions and scoped equipment coverage", async () => {
+  async function customer(code: string, cookie: string) {
+    const result = await call(customers.POST, { path:"/api/customers",method:"POST",cookie,body:{code,company_name:code,status:"active"} });
+    expect(result.status,JSON.stringify(result.body)).toBe(201);
+    return result.body.id as string;
+  }
+  async function facility(customerId: string) {
+    const { rows } = await testPool().query<{ id: string }>(
+      "INSERT INTO customer_facilities(organization_id,customer_id,code,name) VALUES($1,$2,'AGREEMENT-SITE','Agreement site') RETURNING id", [aOrg,customerId],
+    );
+    return rows[0].id;
+  }
+  const own = await customer("AGREEMENT-OWN",a.admin.cookie);
+  const other = await customer("AGREEMENT-OTHER",a.admin.cookie);
+  const foreign = await customer("AGREEMENT-FOREIGN",bCookie);
+  const ownFacility = await facility(own);
+  const otherFacility = await facility(other);
+  const { rows: [asset] } = await testPool().query<{ id: string }>(
+    "INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,created_by) VALUES($1,$2,'WARRANTY-ASSET','Warranty equipment','Fixture site',$3) RETURNING id", [aOrg,own,a.admin.id],
+  );
+  const path = (id: string) => `/api/customers/${id}/agreements`;
+  const read = (cookie?: string, query = "", id = own) => call(req => customerAgreements.GET(req,{params:Promise.resolve({id})}),{
+    path:path(id)+query,cookie,
+  });
+  const write = (cookie: string, body: object, id = own) => call(req => customerAgreements.PATCH(req,{params:Promise.resolve({id})}),{
+    path:path(id),cookie,method:"PATCH",body,
+  });
+  const terms = {
+    code:"WARRANTY-01",kind:"warranty",title:"Isolated maintenance warranty",coverage:"Validated component coverage",
+    response_commitment:"Contracted next business day",effective_on:"2025-01-01",expires_on:"2099-12-31",renew_on:"2099-11-01",
+    facility_ids:[ownFacility],asset_ids:[asset.id],
+  };
+  const create = { action:"create", ...terms };
+  expect((await read()).status).toBe(401);
+  expect((await write(a.viewer.cookie,create)).status).toBe(403);
+  expect((await read(bCookie)).status).toBe(404);
+  expect((await write(a.operator.cookie,create,foreign)).status).toBe(404);
+  expect((await write(a.operator.cookie,{...create,expires_on:"2023-05-01"})).status).toBe(400);
+  expect((await write(a.operator.cookie,{...create,facility_ids:[otherFacility]})).status).toBe(404);
+  expect((await write(a.operator.cookie,{...create,facility_ids:[ownFacility,ownFacility]})).status).toBe(400);
+  expect((await read(a.admin.cookie)).body.agreements).toEqual([]);
+  const created = await write(a.operator.cookie,create);
+  expect(created.status,JSON.stringify(created.body)).toBe(201);
+  const { id } = created.body;
+  expect((await write(a.operator.cookie,create)).status).toBe(409);
+  const list = await read(a.admin.cookie);
+  expect(list.cacheControl).toBe("private, no-store");
+  expect(list.body.agreements).toMatchObject([{ id, current_revision:1, approved_revision:null, status:"draft", version:1 }]);
+  expect((await read(a.admin.cookie,`?agreement=${id}`,other)).status).toBe(404);
+  expect((await write(a.admin.cookie,{action:"approve",id,version:1},other)).status).toBe(404);
+  expect((await read(a.admin.cookie,`?agreement=${id}&revision=1`)).body.detail).toMatchObject({
+    revision:1,facility_ids:[ownFacility],asset_ids:[asset.id],response_commitment:terms.response_commitment,
+  });
+  expect((await write(a.operator.cookie,{action:"approve",id,version:1})).status).toBe(403);
+  const approval = await write(a.admin.cookie,{action:"approve",id,version:1});
+  expect(approval.status,JSON.stringify(approval.body)).toBe(200);
+  const revise = { ...terms,action:"revise",id,version:2,coverage:"Renewed component and labor coverage" };
+  const competing = await Promise.all([write(a.operator.cookie,revise),write(a.operator.cookie,revise)]);
+  expect(competing.map(value => value.status).sort()).toEqual([200,409]);
+  expect((await read(a.admin.cookie)).body.agreements).toMatchObject([{ approved_revision:1,current_revision:2,status:"active",version:3 }]);
+  expect((await read(a.admin.cookie,`?agreement=${id}&revision=1`)).body.detail.coverage).toBe(terms.coverage);
+  expect((await read(a.admin.cookie,`?agreement=${id}&revision=2`)).body.detail.coverage).toBe(revise.coverage);
+  await expect(testPool().query("UPDATE customer_agreement_revisions SET coverage='overwritten' WHERE agreement_id=$1",[id])).rejects.toThrow();
+  const narrowed = await license(aOrg,6,allModules.filter(module=>module!=="equipment"),1_000);
+  try {
+    expect((await read(a.admin.cookie,`?agreement=${id}`)).body.detail).toMatchObject({ asset_ids:[], equipment_coverage_locked:true });
+    expect((await write(a.admin.cookie,{action:"approve",id,version:3})).body.code).toBe("MODULE_NOT_LICENSED");
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[narrowed]);
+  }
+  expect((await write(a.admin.cookie,{action:"approve",id,version:3})).status).toBe(200);
+  expect((await write(a.operator.cookie,{action:"archive",id,version:4})).status).toBe(403);
+  expect((await write(a.admin.cookie,{action:"archive",id,version:4})).status).toBe(200);
+  expect((await write(a.operator.cookie,{...revise,version:5})).status).toBe(409);
+  expect((await read(a.admin.cookie)).body.agreements).toMatchObject([{ approved_revision:2,status:"archived",version:5 }]);
+  const events = await testPool().query(
+    "SELECT action FROM audit_events WHERE organization_id=$1 AND entity_id=$2 AND details->>'agreementId'=$3 ORDER BY occurred_at,id",[aOrg,own,id],
+  );
+  expect(events.rows.map(event=>event.action)).toEqual([
+    "customer.agreement.revised","customer.agreement.approved","customer.agreement.revised","customer.agreement.approved","customer.agreement.archived",
+  ]);
+  const adminDraft = await write(a.admin.cookie,{...create,code:"ADMIN-DRAFT"});
+  expect(adminDraft.status).toBe(201);
+  expect((await write(a.admin.cookie,{action:"approve",id:adminDraft.body.id,version:1})).body.code).toBe("INDEPENDENT_APPROVAL_REQUIRED");
 });
