@@ -196,12 +196,15 @@ it("enrolls a gateway, preserves source provenance and processes authenticated r
   }), nextKeys.privateKey)).status).toBe(200);
   expect((await status()).body.connection).toBe("connected");
   expect((await call((request) => alarms.GET(request, context), { cookie: actors.admin.cookie })).body.alarms[0].clearedAt).toBeTruthy();
+  const faultAt = new Date().toISOString();
   expect((await deliver({
-    sequence: 7, assetId, connected: false, capturedAt: new Date().toISOString(),
+    sequence: 7, assetId, connected: false, capturedAt: faultAt,
     readings: [], diagnostic: "invalid_reading",
   }, nextKeys.privateKey)).status).toBe(200);
   const invalid = await status();
   expect(invalid.body.connection).toBe("faulted");
+  expect(invalid.body.lastStatusAt).toBe(faultAt);
+  expect(invalid.body.lastSeenAt).toBe(reconnectedAt);
   expect(invalid.body.lastError).toContain("invalid value or timestamp");
   expect(invalid.body.tags.find((tag: { id: string }) => tag.id === temp.id).value).toBe("30");
   await testPool().query("UPDATE industrial_gateways SET expires_at=now()-interval '1 second' WHERE id=$1", [gatewayId]);

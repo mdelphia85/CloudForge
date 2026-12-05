@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { verifyPurchaseReceiptRetry } from "./purchasing-retry.mjs";
 import { verifyEffectiveProjectProcedure } from "./sop-effective.mjs";
+import { verifyMonitoringHealth } from "./plc-monitoring-health.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -585,6 +586,7 @@ try {
               await auditBrandControls(page, page.locator("main"));
             }
           });
+          await verifyMonitoringHealth(page, origin, reviewer.request);
         } finally {
           await reviewer.close();
         }

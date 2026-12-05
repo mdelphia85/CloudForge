@@ -6,6 +6,12 @@ The owner identified PLC Live Monitoring, SOP Builder, and Remote Diagnostics as
 
 Open **PLC Live Monitoring** from the application navigation. Select equipment and a telemetry source. The page polls every 15 seconds while equipment is selected and distinguishes simulator and gateway observations. Connection status, observation timestamps, quality, and ordering determine whether a recorded value is current. Existing equipment, alarms, downtime, production and maintenance history remain available through the equipment workspace.
 
+The connection indicator distinguishes a recent gateway fault from a
+disconnection. Open **Trend** to plot a numeric tag by observation time.
+The chart uses good samples received in order. The recent-samples table
+retains the observations excluded from that chart, with their quality and
+ordering shown.
+
 An administrator can add a number, boolean or text tag. Configure the same tag name and value type in the customer-managed gateway’s explicit OPC UA mapping. A new tag grants no gateway access until an administrator selects it during registration or explicitly allows the equipment’s current gateway in the tag form. Gateway ingestion continues to enforce the equipment and tag allowlist, signed batch identity, replay protection and input validation. The simulator emits only its six defined signals. It leaves custom signals without observations. See the [gateway runbook](gateway.md).
 
 Physical commissioning requires a customer-approved OPC UA trust configuration, an isolated pilot, mapping review and confirmation that monitoring cannot control equipment. Use the registered gateway identity and read-only OPC UA permissions.
@@ -23,6 +29,10 @@ An operator may ask the configured drafting provider to select verbatim steps fr
 ## Remote Diagnostics
 
 Open **Remote Diagnostics**. A customer administrator explicitly enables one asset. An enrolled technician signs in with a time-based authenticator, requests equipment-specific access for 5–60 minutes, and explains the purpose. A different customer administrator approves or rejects the request. Only the approved requester can open a read-only snapshot. It contains persisted source status, readings, alarms and notes, plus licensed maintenance, downtime, engineering revision metadata and service history where available. The workspace can export the scoped report. A customer administrator can revoke an individual session or disable the asset to revoke its requests. The API denies subsequent reads and the browser clears a denied snapshot on its next refresh. Fetch responses use private no-store caching.
+
+Snapshots and exports recheck expiration after assembling the response.
+If the session expires during that work, CloudForge denies the request and
+rolls back the successful-read audit entry.
 
 Migration 027 adds `diagnostic_settings`, `diagnostic_requests` and immutable `diagnostic_notes`. Session approval, access, export, notes, opt-in, rejection and revocation are audited. The elevation approval process records separate customer authorization with a scope note and expiry. The approved scope for this release candidate is unactioned at the gateway. Physical safety validation and explicit customer authorization are required before any industrial action could be enabled.
 

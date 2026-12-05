@@ -3,6 +3,7 @@
 import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { operationalSopHref } from "@/lib/sop-links";
+import { connectionStatus, telemetryFreshness, telemetryTrend } from "@/lib/telemetry-display";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
 import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
@@ -18,7 +19,7 @@ type TelemetryTag = Row & {
   freshness?: string; orderingState?: string | null;
 };
 type TelemetryStatus = {
-  assetId: string; connection: string; lastSeenAt: string | null; tags: TelemetryTag[];
+  assetId: string; connection: string; lastSeenAt: string | null; lastStatusAt: string | null; tags: TelemetryTag[];
   events: Row[]; staleAfterSeconds: number; disconnectedAfterSeconds: number; lastError: string;
   provider: "gateway" | "simulated"; availableSources: Array<"gateway" | "simulated">;
 };
@@ -328,28 +329,14 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     .map((tag) => ({ value: tag.id, label: `${tag.label}${tag.unit ? ` (${tag.unit})` : ""}` })) ?? [];
   const selectedHistory = history?.assetId === selectedAssetId && history.tag.id === selectedTagId &&
     history.provider === selectedTelemetry?.provider ? history : null;
-  const chartPoints = (selectedHistory?.points ?? [])
-    .filter((point) => point.numericValue !== null && point.numericValue !== undefined)
-    .map((point) => ({ x: new Date(point.timestamp).getTime(), y: Number(point.numericValue) }))
-    .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
-  const chartCoordinates = useMemo(() => {
-    if (chartPoints.length < 2) return "";
-    const minimum = Math.min(...chartPoints.map((point) => point.y));
-    const maximum = Math.max(...chartPoints.map((point) => point.y));
-    const span = maximum - minimum || 1;
-    return chartPoints.map((point, index) => {
-      const x = 10 + index * 280 / (chartPoints.length - 1);
-      const y = 110 - ((point.y - minimum) / span) * 90;
-      return `${x},${y}`;
-    }).join(" ");
-  }, [chartPoints]);
+  const chart = useMemo(() => telemetryTrend(selectedHistory?.points ?? []), [selectedHistory]);
   const statusTag = selectedTelemetry?.tags.find((tag) => tag.semanticType === "state");
-  const freshnessOf = (tag: TelemetryTag | undefined) => {
-    if (!tag?.observedAt || !Number.isFinite(Date.parse(tag.observedAt))) return "missing";
-    return clock - Date.parse(tag.observedAt) <= (selectedTelemetry?.staleAfterSeconds ?? 0) * 1000 ? "fresh" : "stale";
-  };
-  const sourceConnected = selectedTelemetry?.connection === "connected" && !!selectedTelemetry.lastSeenAt &&
-    clock - Date.parse(selectedTelemetry.lastSeenAt) <= selectedTelemetry.disconnectedAfterSeconds * 1000;
+  const now = new Date(clock);
+  const freshnessOf = (tag: TelemetryTag | undefined) =>
+    telemetryFreshness(tag?.observedAt ?? null, now, selectedTelemetry?.staleAfterSeconds);
+  const sourceConnection = selectedTelemetry ? connectionStatus(selectedTelemetry.connection, selectedTelemetry.lastSeenAt,
+    now, selectedTelemetry.lastStatusAt, selectedTelemetry.disconnectedAfterSeconds) : "unknown";
+  const sourceConnected = sourceConnection === "connected";
   const freshness = freshnessOf(statusTag);
   const stateLive = sourceConnected && freshness === "fresh" &&
     statusTag?.quality === "good" && statusTag.orderingState === "ordered";
@@ -575,7 +562,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             <div className="grid grid-cols-2 gap-3">
               <div className={`rounded-lg p-4 ${sourceConnected ? "bg-emerald-50 text-emerald-900" : "bg-rose-50 text-rose-900"}`}>
                 <span className="text-[10px] font-bold uppercase tracking-wider">Connection</span>
-                <strong className="mt-1 block text-lg capitalize">{selectedTelemetry ? (sourceConnected ? "connected" : "disconnected") : "unknown"}</strong>
+                <strong role="status" aria-label="Equipment connection state" className="mt-1 block text-lg capitalize">{sourceConnection}</strong>
                 <span className="text-[11px]">Last source heartbeat: {format(selectedTelemetry?.lastSeenAt)}</span>
                 {selectedTelemetry?.lastError && <p className="text-[11px]">{selectedTelemetry.lastError}</p>}
               </div>
@@ -614,12 +601,12 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
               </select></label>
               {selectedHistory && <>
                 <figure className="mt-3 rounded-lg bg-slate-50 p-3">
-                  <figcaption className="text-xs font-semibold">{selectedHistory.tag.label} trend · last 24 hours</figcaption>
-                  {chartCoordinates ? <svg viewBox="0 0 300 125" role="img" aria-label={`${selectedHistory.tag.label} numeric trend`} className="mt-2 h-36 w-full">
+                  <figcaption className="text-xs font-semibold">{selectedHistory.tag.label} trend{selectedHistory.tag.unit ? ` (${selectedHistory.tag.unit})` : ""} · last 24 hours</figcaption>
+                  {chart.coordinates ? <svg viewBox="0 0 300 125" role="img" aria-label={`${selectedHistory.tag.label} numeric trend`} className="mt-2 h-36 w-full">
                     <line x1="10" y1="110" x2="290" y2="110" stroke="#94a3b8" strokeWidth="1"/>
-                    <polyline points={chartCoordinates} fill="none" stroke="#0f766e" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/>
-                  </svg> : <p className="py-8 text-center text-xs text-slate-500">At least two valid numeric samples are required to draw a trend.</p>}
-                  <p className="text-[10px] text-slate-500">{selectedHistory.points.length} samples · bad-quality and non-numeric values are excluded from the chart.</p>
+                    <polyline points={chart.coordinates} fill="none" stroke="#0f766e" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/>
+                  </svg> : <p className="py-8 text-center text-xs text-slate-500">A trend requires two good, in-order numeric samples from different times.</p>}
+                  <p className="text-[10px] text-slate-500">{chart.eligibleSamples} of {selectedHistory.points.length} samples eligible for the trend.</p>
                 </figure>
                 <div role="region" aria-label="Recent telemetry samples" tabIndex={0} className="equipment-scroll mt-2 max-h-40 overflow-auto focus-visible:outline-2 focus-visible:outline-teal-800">
                   <table className="w-full text-left text-[10px]">

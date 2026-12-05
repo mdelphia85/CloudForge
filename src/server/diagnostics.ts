@@ -246,6 +246,13 @@ export async function getDiagnosticSnapshot(user: AuthenticatedUser, id: string,
     const notes = await client.query("SELECT notes,author_id,created_at FROM diagnostic_notes WHERE organization_id=$1 AND request_id=$2 ORDER BY created_at DESC LIMIT 100",
       [user.organizationId, id]);
     await audit(client, user, report ? "diagnostics.report_exported" : "diagnostics.snapshot_read", "diagnostic_request", id, { assetId: record.asset_id });
+    const { rows: [authorization] } = await client.query<{ active: boolean }>(
+      `SELECT expires_at>clock_timestamp() AS active FROM diagnostic_requests
+       WHERE organization_id=$1 AND id=$2`, [user.organizationId, id],
+    );
+    if (!authorization?.active) {
+      throw new HttpError(403, "DIAGNOSTICS_SESSION_DENIED", "This read-only diagnostic session is unavailable.");
+    }
     const now = new Date();
     return {
       equipment: equipment.rows[0], expiresAt: record.expires_at,

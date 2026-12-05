@@ -1,5 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import { connectionStatus, DISCONNECTED_AFTER_SECONDS, STALE_AFTER_SECONDS, telemetryFreshness } from "@/lib/telemetry-display";
 import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
@@ -25,8 +26,7 @@ export type ProviderReading = {
   idempotencyKey: string;
 };
 
-const STALE_AFTER_SECONDS = 90;
-const DISCONNECTED_AFTER_SECONDS = 180;
+export { connectionStatus, telemetryFreshness };
 const RETENTION_DAYS = 30;
 const MAX_HISTORY_DAYS = 365;
 const MAX_INGEST_AGE_DAYS = RETENTION_DAYS;
@@ -129,16 +129,6 @@ export async function configureTelemetryTag(assetId: string, user: Authenticated
     await audit(client, user, "telemetry.tag_configured", "engineering_asset", assetId, { tagId: id, tagName, gatewayId });
     return { id, tagName, gatewayId };
   });
-}
-
-export function telemetryFreshness(
-  observedAt: Date | string | null,
-  now: Date,
-): "fresh" | "stale" | "missing" {
-  if (!observedAt) return "missing";
-  const timestamp = observedAt instanceof Date ? observedAt : new Date(observedAt);
-  if (Number.isNaN(timestamp.getTime())) return "missing";
-  return now.getTime() - timestamp.getTime() <= STALE_AFTER_SECONDS * 1000 ? "fresh" : "stale";
 }
 
 export function validateTelemetryReading(tag: Tag, reading: ProviderReading, now: Date) {
@@ -363,21 +353,6 @@ export async function simulateTelemetry(
   });
 }
 
-export function connectionStatus(
-  state: string | null,
-  lastSeenAt: Date | string | null,
-  now: Date,
-  lastStatusAt: Date | string | null,
-): "connected" | "disconnected" | "faulted" {
-  if (state === "faulted") {
-    const statusTime = lastStatusAt ? new Date(lastStatusAt).getTime() : NaN;
-    return now.getTime() - statusTime <= DISCONNECTED_AFTER_SECONDS * 1000 ? "faulted" : "disconnected";
-  }
-  if (state !== "connected" || !lastSeenAt) return "disconnected";
-  const seen = lastSeenAt instanceof Date ? lastSeenAt : new Date(lastSeenAt);
-  return now.getTime() - seen.getTime() <= DISCONNECTED_AFTER_SECONDS * 1000 ? "connected" : "disconnected";
-}
-
 export async function getTelemetryStatus(assetId: string, user: AuthenticatedUser, provider: string | null = null) {
   if (provider !== null && provider !== "simulated" && provider !== "gateway") {
     throw new HttpError(400, "INVALID_PROVIDER", "Choose simulated or gateway telemetry.");
@@ -423,6 +398,7 @@ export async function getTelemetryStatus(assetId: string, user: AuthenticatedUse
       availableSources: sources.rows.map((row) => row.provider),
       connection,
       lastSeenAt: sourceRow?.last_seen_at ?? null,
+      lastStatusAt: sourceRow?.last_status_at ?? null,
       lastError: sourceRow?.last_error ?? "",
       tags: currentTags,
       events: events.rows,

@@ -1736,3 +1736,28 @@ sampled lock waiters, while the pool recorded up to 220 waiters and a
 saturation of the local test environment. A controlled hosted comparison
 is still needed to establish supported capacity. Metrics are in
 `crm-cmms-{50,100,200}`.
+
+The `qualification/cloudforge-capacity` ref runs the matched 50-, 100- and
+200-client pilot on the same standard public Linux runner profile as the
+two-hour workflow. The `qualification/cloudforge-endurance` ref runs 120
+measured minutes. Both exercise the exact pushed SHA and share the same
+workflow concurrency group.
+
+### PLC display and diagnostic expiration
+
+In the follow-up worktree based on `20cfb92fcad0dc9dddb22c9b74516b09f2e60771`,
+57 unit tests and 31 focused PostgreSQL 18.7 integration tests passed.
+Standalone Chromium exercised actual signed fixture ingestion and the
+15-second polling path. It verified accurate time spacing for three
+chart-eligible readings, exclusion of uncertain and invalid samples, the
+gateway fault state, and reconnection. The database retained six
+observations, four good and one invalid, and the connected state after
+recovery. Screens fit all seven supported widths. See `plc-trend-browser.log`
+and `plc-trend-*.png` in the shared evidence directory.
+
+The diagnostic regression delays the audit write on an authorized export
+until the session expires. The response is HTTP 403 with no equipment
+payload. The earlier successful export remains the only successful-export
+audit event. The regression runs with PostgreSQL 18.7 and restricted roles.
+See `plc-diagnostics-integration.log`. Issue #26 remains open for the
+remaining lifecycle and recovery criteria.

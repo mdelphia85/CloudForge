@@ -962,7 +962,29 @@ it("requires customer opt-in, MFA, a time-limited equipment grant and separate e
     const note=await act(a.operator.cookie,"note",{id,notes:"Observed a synthetic machine stop."});
     expect(note.status,JSON.stringify(note.body)).toBe(200);
     expect((await lookup(a.operator.cookie,id,"?report=true")).body.notes).toHaveLength(1);
-    await testPool().query("UPDATE diagnostic_requests SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[id]);
+    await testPool().query(`
+      CREATE FUNCTION test_delay_diagnostic_report() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action='diagnostics.report_exported' THEN PERFORM pg_sleep(2); END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER test_delay_diagnostic_report BEFORE INSERT ON audit_events
+        FOR EACH ROW EXECUTE FUNCTION test_delay_diagnostic_report();
+    `);
+    try {
+      await testPool().query("UPDATE diagnostic_requests SET expires_at=clock_timestamp()+interval '1.5 seconds' WHERE id=$1",[id]);
+      const started = performance.now();
+      const expiredReport = await lookup(a.operator.cookie,id,"?report=true");
+      expect(performance.now() - started).toBeGreaterThanOrEqual(1900);
+      expect(expiredReport).toMatchObject({status:403,body:{code:"DIAGNOSTICS_SESSION_DENIED"}});
+      expect(expiredReport.body.equipment).toBeUndefined();
+      expect((await testPool().query(`
+        SELECT count(*)::int AS reports FROM audit_events WHERE entity_id=$1 AND action='diagnostics.report_exported'`,
+        [id],
+      )).rows).toEqual([{reports:1}]);
+    } finally {
+      await testPool().query("DROP TRIGGER test_delay_diagnostic_report ON audit_events; DROP FUNCTION test_delay_diagnostic_report()");
+    }
     expect((await lookup(a.operator.cookie,id)).status).toBe(403);
 
     const elevated=await request("elevated");
