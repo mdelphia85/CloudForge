@@ -8,9 +8,9 @@ import { STRONG_PASSWORD, testPool } from "./harness";
 
 type Tenant = {
   id: string; email: string; location: string; cookie: string; receipts: number; planId: string;
-  customerId: string; assetId: string; workRequests: number;
+  customerId: string; assetId: string; workRequests: number; crmActivities: number;
 };
-type RequestOptions = { cookie?: string; data?: object; status?: number };
+type RequestOptions = { cookie?: string; data?: object; status?: number; method?: "PATCH" };
 const origin = "http://127.0.0.1:3024";
 const sku = "ENDURANCE-FIXTURE";
 const reads = [
@@ -32,7 +32,8 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     appendFileSync(join(evidenceDirectory, name + ".jsonl"), JSON.stringify(value) + "\n");
   const tenants: Tenant[] = ids.map((id, index) => ({
     id, email: index ? "second-tenant-admin@example.test" : firstEmail,
-    location: "Endurance Plant " + index, cookie: "", receipts: 0, planId: "", customerId: "", assetId: "", workRequests: 0,
+    location: "Endurance Plant " + index, cookie: "", receipts: 0, planId: "",
+    customerId: "", assetId: "", workRequests: 0, crmActivities: 0,
   }));
   const clients = short ? Number(process.env.CLOUDFORGE_ENDURANCE_PILOT_CLIENTS ?? "4") : 50;
   assert.ok([4,50,100,200].includes(clients), "Pilot client count must be 4, 50, 100 or 200.");
@@ -43,10 +44,15 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     const disk = statfsSync(root);
     return disk.bavail * disk.bsize / 1024 ** 2;
   };
+  const linuxCounter = (path: string) => {
+    try { return readFileSync(path, "utf8").trim(); }
+    catch { return null; }
+  };
   assert.ok(diskMiB() >= (short ? 64 : 6144), "Insufficient post-build free disk.");
   record("run", { sha: process.env.CANDIDATE_SHA ?? null, database: protocol.rows[0].version, clients, seconds,
     productionBuild: "Next.js standalone", postBuildDiskMiB: diskMiB(), pilot: short,
-    readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true });
+    cpuQuota: linuxCounter("/sys/fs/cgroup/cpu.max"), memoryLimit: linuxCounter("/sys/fs/cgroup/memory.max"),
+    readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true, controlledCrmActivityWrites: true });
 
   let child: ChildProcess | undefined;
   async function start() {
@@ -84,7 +90,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       headers.set("Content-Type", "application/json");
     }
     const response = await fetch(origin + path, {
-      method: options.data ? "POST" : "GET", headers,
+      method: options.method ?? (options.data ? "POST" : "GET"), headers,
       body: options.data ? JSON.stringify(options.data) : undefined,
       signal: AbortSignal.timeout(10_000),
     });
@@ -108,7 +114,8 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     bins[elapsed]++;
     requests++;
     const route = path.startsWith("/api/customers/") ? "/api/customers/[id]" : path;
-    const key = `${options.data ? "POST" : "GET"} ${route} ${options.status ?? 200}`;
+    const method = options.method ?? (options.data ? "POST" : "GET");
+    const key = `${method} ${route} ${options.status ?? 200}`;
     let samples = routeSamples.get(key);
     if (!samples) {
       samples = { bins: new Uint32Array(bins.length), count: 0 };
@@ -133,9 +140,13 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     assert.ok(pid);
     const status = readFileSync("/proc/" + pid + "/status", "utf8");
     const stat = readFileSync("/proc/" + pid + "/stat", "utf8").split(") ").at(-1)?.split(" ");
-    record("resources", { elapsedMs: measuredMs + (activeSince ? performance.now() - activeSince : 0), requests, diskMiB: diskMiB(),
+    const driver = process.cpuUsage();
+    record("resources", { elapsedMs: measuredMs + (activeSince ? performance.now() - activeSince : 0), requests, diskMiB: diskMiB(), appPid: pid,
       appRssKiB: Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]),
-      appCpuTicks: Number(stat?.[11]) + Number(stat?.[12]), ...result.rows[0] });
+      appCpuTicks: Number(stat?.[11]) + Number(stat?.[12]),
+      loadDriverRssBytes: process.memoryUsage.rss(), loadDriverCpuMicros: driver.user + driver.system,
+      cgroupCpu: linuxCounter("/sys/fs/cgroup/cpu.stat"), cgroupMemoryBytes: linuxCounter("/sys/fs/cgroup/memory.current"),
+      ...result.rows[0] });
   }
   const verifyScope = async (tenant: Tenant, result: Awaited<ReturnType<typeof request>>) => {
     assert.equal(result.body.selectedOrganizationId, tenant.id);
@@ -217,12 +228,19 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
                 assert.equal(duplicate.body.id,created.body.id);
                 tenant.workRequests++;
                 duplicates++;
+                const note = { action: "activity", kind: "note", summary: "Endurance synthetic account activity" };
+                await recordWork("/api/customers/" + tenant.customerId, { cookie: tenant.cookie, method: "PATCH", data: note });
+                tenant.crmActivities++;
                 await recordWork("/api/inventory", { status: 401 });
                 denials++;
                 await recordWork("/api/auth/organization", { cookie: tenant.cookie,
                   data: { organizationId: tenants[1 - index].id }, status: 403 });
                 denials++;
                 await recordWork("/api/customers/" + tenants[1 - index].customerId, { cookie: tenant.cookie, status: 404 });
+                denials++;
+                await recordWork("/api/customers/" + tenants[1 - index].customerId, {
+                  cookie: tenant.cookie, method: "PATCH", data: note, status: 404,
+                });
                 denials++;
               }
               const path = step % (reads.length + 1) === reads.length ? "/api/customers/" + tenant.customerId : reads[step % (reads.length + 1)];
@@ -283,7 +301,15 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     );
     assert.deepEqual(controlled.rows, tenants.map(tenant => ({ organization_id: tenant.id, work_requests: tenant.workRequests }))
       .sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
-    record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, passed: true });
+    const crm = await database.query(
+      `SELECT organization_id,customer_id,count(*)::int AS activities FROM customer_activities
+       WHERE customer_id=ANY($1::uuid[]) GROUP BY organization_id,customer_id ORDER BY organization_id`,
+      [tenants.map(tenant => tenant.customerId)],
+    );
+    assert.deepEqual(crm.rows, tenants.map(tenant => ({
+      organization_id: tenant.id, customer_id: tenant.customerId, activities: tenant.crmActivities,
+    })).sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
+    record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, crm: crm.rows, passed: true });
     assert.ok(measuredMs >= seconds * 1000);
   } catch (error) {
     failure ??= error;

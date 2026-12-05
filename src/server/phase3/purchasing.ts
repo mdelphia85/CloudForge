@@ -31,35 +31,69 @@ function parseLines(value: unknown): PurchaseLineInput[] {
   });
 }
 
-export async function listSuppliers() {
+export async function listSuppliers(user: AuthenticatedUser) {
   const result = await getPool().query(
-    "SELECT id,code,name,contact_name AS \"contactName\",email,phone,lead_time_days AS \"leadTimeDays\",is_active AS \"isActive\" " +
-      "FROM suppliers ORDER BY is_active DESC,name",
+    "SELECT id,code,name,contact_name AS \"contactName\",email,phone,lead_time_days AS \"leadTimeDays\",is_active AS \"isActive\", " +
+      "extract(epoch FROM updated_at)::text AS revision " +
+      "FROM suppliers WHERE organization_id=$1 ORDER BY is_active DESC,name,id",
+    [user.organizationId],
   );
   return result.rows;
 }
 
-export async function createSupplier(body: Record<string, unknown>, user: AuthenticatedUser) {
-  const code = shortText(body.code, "code", 40).toUpperCase();
+function supplierDetails(body: Record<string, unknown>) {
   const name = shortText(body.name, "name", 200);
   const contact = optionalText(body.contactName, "contactName", 160);
   const email = optionalText(body.email, "email", 254);
   const phone = optionalText(body.phone, "phone", 40);
   const leadTime = body.leadTimeDays === undefined ? 0 : Number(body.leadTimeDays);
-  if (!/^[A-Z0-9][A-Z0-9._-]{1,39}$/.test(code) || !Number.isInteger(leadTime) || leadTime < 0 || leadTime > 3650) {
-    throw new HttpError(400, "INVALID_SUPPLIER", "Supplier code or lead time is invalid.");
+  if (name.length < 2 || !Number.isInteger(leadTime) || leadTime < 0 || leadTime > 3650) {
+    throw new HttpError(400, "INVALID_SUPPLIER", "Supplier name or lead time is invalid.");
   }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new HttpError(400, "INVALID_EMAIL", "Provide a valid supplier email address.");
   }
+  return [name, contact, email, phone, leadTime] as const;
+}
+
+export async function createSupplier(body: Record<string, unknown>, user: AuthenticatedUser) {
+  const code = shortText(body.code, "code", 40).toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9._-]{1,39}$/.test(code)) {
+    throw new HttpError(400, "INVALID_SUPPLIER", "Supplier code is invalid.");
+  }
+  const details = supplierDetails(body);
   return inTransaction(async (client) => {
     const result = await client.query<{ id: string }>(
       "INSERT INTO suppliers(code,name,contact_name,email,phone,lead_time_days,created_by) " +
         "VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-      [code, name, contact, email, phone, leadTime, user.id],
+      [code, ...details, user.id],
     );
-    await audit(client, user, "supplier.created", "supplier", result.rows[0].id, { code, name });
+    await audit(client, user, "supplier.created", "supplier", result.rows[0].id, { code, name: details[0] });
     return { id: result.rows[0].id };
+  });
+}
+
+export async function updateSupplier(id: string, body: Record<string, unknown>, user: AuthenticatedUser) {
+  const details = supplierDetails(body);
+  const revision = shortText(body.revision, "Supplier revision", 40);
+  if (typeof body.isActive !== "boolean" || !/^\d{1,16}\.\d{6}$/.test(revision)) {
+    throw new HttpError(400, "INVALID_SUPPLIER", "Supplier status or revision is invalid.");
+  }
+  return inTransaction(async client => {
+    const { rows: [supplier] } = await client.query<{ code: string; revision: string }>(
+      `UPDATE suppliers SET name=$4,contact_name=$5,email=$6,phone=$7,lead_time_days=$8,is_active=$9,
+        updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
+        WHERE organization_id=$1 AND id=$2 AND extract(epoch FROM updated_at)::text=$3
+        RETURNING code,extract(epoch FROM updated_at)::text AS revision`,
+      [user.organizationId, id, revision, ...details, body.isActive],
+    );
+    if (!supplier) {
+      const { rowCount } = await client.query("SELECT 1 FROM suppliers WHERE organization_id=$1 AND id=$2", [user.organizationId,id]);
+      if (!rowCount) throw new HttpError(404, "SUPPLIER_NOT_FOUND", "Supplier not found.");
+      throw new HttpError(409, "SUPPLIER_CHANGED", "This supplier changed. Refresh the list and reopen the supplier to review its current details.");
+    }
+    await audit(client, user, "supplier.updated", "supplier", id, { code: supplier.code, isActive: body.isActive });
+    return { id, revision: supplier.revision };
   });
 }
 
@@ -144,7 +178,8 @@ export async function createPurchaseOrder(body: Record<string, unknown>, user: A
       }
       if (request.status !== "requested") throw new HttpError(409,"REQUISITION_CLOSED","Only a requested requisition can create a purchase order.");
     }
-    const supplier = await client.query("SELECT id FROM suppliers WHERE id=$1 AND is_active=true", [supplierId]);
+    const supplier = await client.query("SELECT id FROM suppliers WHERE organization_id=$1 AND id=$2 AND is_active=true FOR SHARE",
+      [user.organizationId,supplierId]);
     if (!supplier.rowCount) throw new HttpError(404, "SUPPLIER_NOT_FOUND", "An active supplier is required.");
     if (projectId) await requireProject(client, projectId);
     if (expectedDelivery && orderDate && expectedDelivery < orderDate) {

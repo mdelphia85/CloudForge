@@ -1688,3 +1688,51 @@ reconciliation. See `license-baseline-{50,100,200}` under
 `final-commercial/follow-up-qualification`. The 100- and 200-client results
 exceeded the provisional 500 ms objective. The final two-hour test remains
 open.
+
+### Supplier administration
+
+Staff with Purchasing entitlement and an administrator or operator role can
+update a supplier's contact information, lead time and availability.
+Existing orders keep their supplier association. New orders require an
+active supplier, and the purchase-order transaction holds a supplier lock
+until it commits. An edit requires the displayed revision, and the audit
+event commits with the edit.
+
+In the follow-up worktree based on `7197264a010e40849474123c4ed994d831286152`,
+37 focused PostgreSQL 18.7 tests passed. Checks included stale concurrent
+edits, rollback when the audit write failed, denied foreign-tenant, viewer
+and unlicensed updates, and preserved order history. Isolated Chromium
+verified editing, persisted deactivation across reload, reactivation, and
+active supplier choices. See `supplier-lifecycle-integration.log` and
+`supplier-lifecycle-browser.log` in the shared evidence directory.
+
+### Mixed CRM and maintenance endurance preparation
+
+The dedicated public-repository workflow uses a standard GitHub Linux runner.
+It records the synthetic workload metrics and reconciliation in its job log
+and runs without an uploaded Actions artifact or npm cache. The repository
+was confirmed public on 2026-12-05. GitHub documents the standard Linux runner
+as free for public repositories and excludes job logs from artifact storage.
+[Runner and storage billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+
+The workload now records CRM activities and rejects the same write across
+tenant boundaries. It reconciles persisted activity counts alongside work
+orders, scheduled maintenance and inventory. The first 50-client isolated
+pilot passed with 6,542 requests, 112 expected denials, 56 expected replays,
+333 ms P95 and zero unexpected errors over 30.57 measured seconds. Both
+tenants retained 14 activities and 14 controlled maintenance requests.
+This pilot used the supplier follow-up based on
+`7197264a010e40849474123c4ed994d831286152`, PostgreSQL 18.7 and a standalone
+build. Its evidence is in `crm-cmms-pilot`. The full workflow still requires
+the final candidate SHA and a passing post-build disk check.
+
+Three further 30-second windows with the same mixed workload returned P95
+of 387 ms at 50 clients, 604 ms at 100 and 1,153 ms at 200, with zero
+unexpected errors and passing reconciliation. The two-CPU environment hit
+its CPU quota in 295 of 321 measured scheduling periods at 200 clients.
+The driver used about 14.5% of the total CPU quota. PostgreSQL showed zero
+sampled lock waiters, while the pool recorded up to 220 waiters and a
+479 ms worst sampled connection acquisition P95. These runs establish
+saturation of the local test environment. A controlled hosted comparison
+is still needed to establish supported capacity. Metrics are in
+`crm-cmms-{50,100,200}`.

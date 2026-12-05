@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, closeDatabases, itemBody, loadHandlers, movementKey, ORIGIN, resetDatabase, seedActors, testPool, type Actors, type Handlers } from "./harness";
 import * as resources from "@/app/api/operations/[resource]/route";
 import * as suppliersRoute from "@/app/api/operations/suppliers/route";
+import * as supplierRoute from "@/app/api/operations/suppliers/[id]/route";
 import * as purchaseOrders from "@/app/api/operations/purchase-orders/route";
 import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/status/route";
 import * as receive from "@/app/api/operations/purchase-orders/[id]/receive/route";
@@ -229,6 +230,55 @@ describe("Phase 3 cross-department workflows", () => {
     } finally {
       await testPool().query("DELETE FROM purchase_orders WHERE organization_id=$1 AND po_number LIKE 'PAGE-FILLER-%'", [organizationId]);
     }
+  });
+
+  it("updates suppliers with conflict detection and keeps existing orders after deactivation", async () => {
+    const created = await call(suppliersRoute.POST, {
+      method: "POST", cookie: actors.operator.cookie, body: { code: "SERVICE-SUP", name: "Service parts supplier" },
+    });
+    expect(created.status).toBe(201);
+    const id = String(created.body.id);
+    const createOrder = (poNumber: string) => call(purchaseOrders.POST, {
+      method: "POST", cookie: actors.operator.cookie,
+      body: { poNumber, supplierId: id, lines: [{ sku: stockSku, quantity: "1" }] },
+    });
+    const prior = await createOrder("SUPPLIER-EXISTING-PO");
+    expect(prior.status).toBe(201);
+    const list = async () => {
+      const response = await call(suppliersRoute.GET, { cookie: actors.viewer.cookie });
+      return response.body.suppliers.find((row: Row) => row.id === id);
+    };
+    const { revision } = await list();
+    const details = { revision, name: "Updated service supplier", contactName: "Synthetic contact",
+      email: "service@example.test", phone: "5550100", leadTimeDays: 6, isActive: false };
+    const update = (body: object, cookie = actors.operator.cookie) => dynamicCall(supplierRoute.PUT, { id }, {
+      path: "/api/operations/suppliers/" + id, method: "PUT", cookie, body,
+    });
+    expect((await update(details, actors.viewer.cookie)).status).toBe(403);
+    expect((await update({...details, isActive: "false"})).status).toBe(400);
+    expect((await update({...details, email: "invalid"})).status).toBe(400);
+    const competing = await Promise.all([update(details), update(details)]);
+    expect(competing.map(result => result.status).sort()).toEqual([200,409]);
+    expect(await list()).toMatchObject({ name: details.name, email: details.email, isActive: false, leadTimeDays: 6 });
+    expect((await createOrder("SUPPLIER-INACTIVE-PO")).body.code).toBe("SUPPLIER_NOT_FOUND");
+    expect((await call(purchaseOrders.GET, { cookie: actors.viewer.cookie })).body.purchaseOrders).toContainEqual(
+      expect.objectContaining({ id: prior.body.id, supplierName: details.name }),
+    );
+    const latest = (await list()).revision;
+    await testPool().query("ALTER TABLE audit_events ADD CONSTRAINT test_supplier_audit_failure CHECK (action<>'supplier.updated') NOT VALID");
+    try {
+      expect((await update({...details, revision: latest, isActive: true})).status).toBe(400);
+      expect(await list()).toMatchObject({ isActive: false, revision: latest });
+    } finally {
+      await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT test_supplier_audit_failure");
+    }
+    expect((await update({...details, revision: latest, isActive: true})).status).toBe(200);
+    expect((await createOrder("SUPPLIER-REACTIVATED-PO")).status).toBe(201);
+    const state = await testPool().query("SELECT details FROM audit_events WHERE action='supplier.updated' AND entity_id=$1 ORDER BY occurred_at", [id]);
+    expect(state.rows).toEqual([
+      { details: { code: "SERVICE-SUP", isActive: false } },
+      { details: { code: "SERVICE-SUP", isActive: true } },
+    ]);
   });
 
   it("reserves stock atomically, consumes reservations with production issues, and reports shortages", async () => {

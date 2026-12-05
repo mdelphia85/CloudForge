@@ -354,3 +354,12 @@ A cursor supplied from another organization returned an empty page.
 Local Chromium exercised paging, search, confirmed cancellation and the
 receipt replay and compared the results with persisted stock and receipt
 records. Logs are in `final-commercial/follow-up-qualification`.
+
+Supplier maintenance adds one PUT handler. The matrix now inventories 93 API
+handler files, 132 HTTP methods, 13 pages and eight gateway interfaces. The
+new operation edits contact details and lead time and deactivates or
+reactivates suppliers without removing their order history. PostgreSQL 18.7
+fixtures exercised duplicate edits, audit rollback, role and entitlement
+denials, and cross-tenant denial. The browser verified new-order
+availability and historical order visibility after supplier edits.
+This operation has partial qualification.

@@ -546,6 +546,13 @@ try {
             await captureCompactBrand(page, "purchase-order-search", "Phase 3 Operations",
               page.getByRole("button", { name: "Find purchase orders", exact: true }));
           }
+        }, async supplierForm => {
+          await verifyWorkspaceWidth(page, "Supplier maintenance");
+          if (screenshots) {
+            await auditBrandControls(page, supplierForm);
+            await captureCompactBrand(page, "supplier-edit", "Phase 3 Operations",
+              supplierForm.getByRole("button", { name: "Save supplier", exact: true }));
+          }
         });
         if (screenshots) {
           const viewport = page.viewportSize();

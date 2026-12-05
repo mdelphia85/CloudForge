@@ -85,6 +85,13 @@ number and optionally select a status. Choose **Find purchase orders** to
 apply the filters. **Previous** and **Next** move between matching orders,
 newest first. Leave both filters blank to browse all orders.
 
+On the **Suppliers** table, administrators and operators can edit contact
+details and lead time. Clear **Available for new orders** to deactivate a
+supplier. Previous purchase orders remain visible and can still be received.
+Reopen the supplier and select the same option to reactivate it. If another
+person saved changes first, refresh the list and reopen the supplier before
+saving again.
+
 If a delivery confirmation is interrupted, reload the same tab and check the
 order's received quantity. An identical retry in that tab reuses its original
 receipt reference. Before entering the delivery again in another browser or

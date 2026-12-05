@@ -43,6 +43,7 @@ import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/r
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
+import * as supplier from "@/app/api/operations/suppliers/[id]/route";
 import * as purchaseOrders from "@/app/api/operations/purchase-orders/route";
 import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/status/route";
 import * as purchaseReceive from "@/app/api/operations/purchase-orders/[id]/receive/route";
@@ -1303,6 +1304,20 @@ it("reserves, issues and reconciles maintenance parts without sharing stock clai
     path:"/api/operations/suppliers",method:"POST",cookie:a.admin.cookie,body:{code:"CMMS-REQ-SUPPLIER",name:"Isolated parts supplier"},
   });
   expect(newSupplier.status).toBe(201);
+  const supplierId = String(newSupplier.body.id);
+  const supplierPath = "/api/operations/suppliers/" + supplierId;
+  const supplierList = await call(suppliers.GET,{path:"/api/operations/suppliers",cookie:a.admin.cookie});
+  const initialSupplier = supplierList.body.suppliers.find((row: { id: string }) => row.id === supplierId);
+  const updateSupplier = (cookie: string) => call(req=>supplier.PUT(req,{params:Promise.resolve({id:supplierId})}),{
+    path:supplierPath,method:"PUT",cookie,body:{name:"Unauthorized change",revision:initialSupplier.revision,isActive:false},
+  });
+  expect((await updateSupplier(bCookie)).status).toBe(404);
+  expect((await updateSupplier(a.viewer.cookie)).status).toBe(403);
+  const unavailablePurchasing = await license(aOrg,6,["inventory"],1_000);
+  try { expect((await updateSupplier(a.admin.cookie)).body.code).toBe("MODULE_NOT_LICENSED"); }
+  finally { await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[unavailablePurchasing]); }
+  expect((await testPool().query("SELECT name,is_active FROM suppliers WHERE id=$1",[supplierId])).rows)
+    .toEqual([{name:"Isolated parts supplier",is_active:true}]);
   const po = (poNumber: string, cookie = a.admin.cookie) => call(purchaseOrders.POST,{
     path:"/api/operations/purchase-orders",method:"POST",cookie,body:{poNumber,purchaseRequestId,supplierId:newSupplier.body.id,unitPrice:"2.1250"},
   });

@@ -7,8 +7,8 @@ import { createSupplier, listSuppliers } from "@/server/phase3/purchasing";
 
 async function handleGET(request: Request) {
   try {
-    await requireUser(request);
-    return NextResponse.json({ suppliers: await listSuppliers() }, { headers: { "Cache-Control": "no-store" } });
+    const user = await requireUser(request);
+    return NextResponse.json({ suppliers: await listSuppliers(user) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function verifyPurchaseReceiptRetry(page, origin, capture) {
+export async function verifyPurchaseReceiptRetry(page, origin, capture, captureSupplier) {
   async function post(path, data) {
     const response = await page.request.post(origin + path, {
       headers: { Origin: origin }, data,
@@ -101,4 +101,28 @@ export async function verifyPurchaseReceiptRetry(page, origin, capture) {
   assert.equal(await page.getByText("BROWSER-PAGE-0 · Browser retry supplier", { exact: true }).count(), 0);
   await capture?.();
   console.log("Purchasing UI verified requisition conversion, lost receipt retry, full receipt, cancellation, pagination and search.");
+
+  const edit = page.getByRole("button", { name: "Edit supplier BROWSER-RETRY-SUP", exact: true });
+  const supplierForm = page.getByRole("form", { name: "Edit supplier BROWSER-RETRY-SUP", exact: true });
+  const orderForm = page.locator("form").filter({
+    has: page.getByRole("button", { name: "Create purchase order", exact: true }),
+  });
+  const supplierOption = orderForm.locator(`select[name="supplierId"] option[value="${supplier.id}"]`);
+  await edit.click();
+  await supplierForm.getByRole("textbox", { name: /Supplier name/ }).fill("Updated browser supplier");
+  await captureSupplier?.(supplierForm);
+  await supplierForm.getByRole("checkbox", { name: "Available for new orders", exact: true }).uncheck();
+  await supplierForm.getByRole("button", { name: "Save supplier", exact: true }).click();
+  await supplierForm.waitFor({ state: "hidden" });
+  assert.equal(await supplierOption.count(), 0);
+  await page.getByText("BROWSER-CANCEL · Updated browser supplier", { exact: true }).waitFor();
+
+  await page.reload();
+  await edit.click();
+  assert.equal(await supplierForm.getByRole("checkbox", { name: "Available for new orders", exact: true }).isChecked(), false);
+  await supplierForm.getByRole("checkbox", { name: "Available for new orders", exact: true }).check();
+  await supplierForm.getByRole("button", { name: "Save supplier", exact: true }).click();
+  await supplierForm.waitFor({ state: "hidden" });
+  assert.equal(await supplierOption.count(), 1);
+  console.log("Purchasing UI verified supplier edits, new order availability, and preservation of historical orders.");
 }

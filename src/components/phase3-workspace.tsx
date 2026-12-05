@@ -76,6 +76,17 @@ function SelectField({ label, name, options, required = false, defaultValue = ""
   </label>;
 }
 
+function SupplierFields({ supplier }: { supplier?: Row }) {
+  return <>
+    <TextField name="name" label="Supplier name" defaultValue={String(supplier?.name ?? "")} required/>
+    <TextField name="contactName" label="Contact name" defaultValue={String(supplier?.contactName ?? "")}/>
+    <TextField name="email" label="Email" type="email" defaultValue={String(supplier?.email ?? "")}/>
+    <TextField name="phone" label="Phone" defaultValue={String(supplier?.phone ?? "")}/>
+    <TextField name="leadTimeDays" label="Lead time (days)" type="number" min="0" max="3650"
+      defaultValue={String(supplier?.leadTimeDays ?? 0)}/>
+  </>;
+}
+
 function Submit({ children = "Save", disabled = false }: { children?: ReactNode; disabled?: boolean }) {
   return <button disabled={disabled} className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
     {children}
@@ -107,6 +118,7 @@ export default function Phase3Workspace() {
   const [inventory, setInventory] = useState<Row[]>([]);
   const [team, setTeam] = useState<Row[]>([]);
   const [suppliers, setSuppliers] = useState<Row[]>([]);
+  const [editingSupplier, setEditingSupplier] = useState<Row | null>(null);
   const [orders, setOrders] = useState<Row[]>([]);
   const [nextOrderCursor, setNextOrderCursor] = useState<string | null>(null);
   const [orderPageNumber, setOrderPageNumber] = useState(1);
@@ -306,6 +318,7 @@ export default function Phase3Workspace() {
   const userOptions = users.map((row) => ({ value: String(row.id), label: String(row.display_name ?? row.displayName ?? row.email) }));
   const jobOptions = jobs.map((row) => ({ value: String(row.id), label: `${value(row, "job_code")} · ${value(row, "title")}` }));
   const serviceOptions = serviceJobs.map((row) => ({ value: String(row.id), label: `${value(row, "asset_tag")} · ${value(row, "title")}` }));
+  const supplierOptions = suppliers.filter(row => row.isActive).map(row => ({ value: String(row.id), label: String(row.name) }));
 
   if (!user) return <main className="min-h-screen bg-slate-100 p-8 text-slate-800">
     <section className="mx-auto max-w-lg rounded-xl bg-white p-8 text-center shadow">
@@ -345,9 +358,7 @@ export default function Phase3Workspace() {
         {canUsePurchasing && <>
         <div className="grid gap-5 xl:grid-cols-2">
           {canEdit && <Panel title="Add supplier"><form onSubmit={(event) => void sendForm(event, "/api/operations/suppliers", "Supplier added.")} className="grid gap-3 md:grid-cols-2">
-            <TextField name="code" label="Supplier code" required/><TextField name="name" label="Supplier name" required/>
-            <TextField name="contactName" label="Contact name"/><TextField name="email" label="Email" type="email"/>
-            <TextField name="phone" label="Phone"/><TextField name="leadTimeDays" label="Lead time (days)" type="number" min="0" defaultValue="0"/>
+            <TextField name="code" label="Supplier code" required/><SupplierFields/>
             <div className="md:col-span-2"><Submit>Add supplier</Submit></div>
           </form></Panel>}
           {canEdit && canUseInventory && <Panel title="Create purchase order"><form onSubmit={(event) => void sendForm(event, "/api/operations/purchase-orders", "Purchase order created.", (form) => ({
@@ -359,7 +370,7 @@ export default function Phase3Workspace() {
             })),
           }))} className="space-y-3">
             <div className="grid gap-3 md:grid-cols-2"><TextField name="poNumber" label="PO number" required/>
-              <SelectField name="supplierId" label="Supplier" options={suppliers.map((row) => ({ value: String(row.id), label: String(row.name) }))} required/>
+              <SelectField name="supplierId" label="Supplier" options={supplierOptions} required/>
               <SelectField name="projectId" label="Project" options={projectOptions}/>
               <TextField name="expectedDelivery" label="Expected delivery" type="date"/>
             </div>
@@ -373,7 +384,29 @@ export default function Phase3Workspace() {
               <Submit>Create purchase order</Submit></div>
           </form></Panel>}
         </div>
-        <Panel title="Suppliers"><Table rows={suppliers} columns={[["code","Code"],["name","Name"],["email","Email"],["phone","Phone"],["leadTimeDays","Lead time"],["isActive","Active"]]}/></Panel>
+        <Panel title="Suppliers">
+          <Table rows={suppliers} columns={[["code","Code"],["name","Name"],["email","Email"],["phone","Phone"],["leadTimeDays","Lead time"],["isActive","Active"]]}
+            actions={canEdit ? row => <button type="button" disabled={busy} className="text-teal-800 underline"
+              aria-label={`Edit supplier ${row.code}`} onClick={() => { setError(""); setEditingSupplier(row); }}>Edit</button> : undefined}/>
+          {canEdit && editingSupplier && <form key={`${editingSupplier.id}:${editingSupplier.revision}`} className="mt-4 grid gap-3 md:grid-cols-2"
+            aria-label={`Edit supplier ${editingSupplier.code}`} onSubmit={async event => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              const saved = await mutate(`/api/operations/suppliers/${editingSupplier.id}`,
+                { ...Object.fromEntries(fields), isActive: fields.get("isActive") === "on", revision: editingSupplier.revision },
+                "Supplier updated.", "PUT");
+              if (saved) setEditingSupplier(null);
+            }}>
+            <SupplierFields supplier={editingSupplier}/>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="isActive" defaultChecked={editingSupplier.isActive === true}/> Available for new orders
+            </label>
+            <div className="flex gap-3 md:col-span-2">
+              <Submit disabled={busy}>Save supplier</Submit>
+              <button type="button" disabled={busy} className="rounded border px-3 py-2 text-xs" onClick={() => setEditingSupplier(null)}>Discard edits</button>
+            </div>
+          </form>}
+        </Panel>
         <Panel title="Purchase requisitions">
           {openRequisitions.length > 0 && canEdit && canUseInventory && <form onSubmit={(event) => void sendForm(
             event,"/api/operations/purchase-orders","Purchase order created from requisition.",
@@ -382,7 +415,7 @@ export default function Phase3Workspace() {
               value: String(row.id), label: [row.sku,row.quantity,row.project_code,row.maintenance_work_order_id ? "Maintenance" : null].filter(Boolean).join(" · "),
             }))}/>
             <TextField name="poNumber" label="Requisition PO number" required/>
-            <SelectField name="supplierId" label="Requisition supplier" options={suppliers.filter(row => row.isActive).map(row => ({ value: String(row.id), label: String(row.name) }))} required/>
+            <SelectField name="supplierId" label="Requisition supplier" options={supplierOptions} required/>
             <TextField name="unitPrice" label="Requisition unit price" type="number" min="0" step="0.0001" required/>
             <TextField name="expectedDelivery" label="Requisition expected delivery" type="date"/>
             <div className="self-end"><Submit>Create order from requisition</Submit></div>
