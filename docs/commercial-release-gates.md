@@ -1538,3 +1538,26 @@ the existing logical and encrypted restoration fixtures. Release is still
 NO-GO while the remaining product, performance, deployment and security
 requirements are open. The [customer operating procedure](commercial-crm-cmms.md)
 documents the verified workflow and how to handle outstanding supplier orders.
+
+The upgrade rehearsal for `6a8d64f16ea5cbb2a1f2a37960892ba62b63a949`
+started from the 034 schema at `df24a557dddb55f72a6f8dda69298c34eb3b4c45`.
+In PostgreSQL 18.7, a fault at the end of migration 035 had to leave the
+prior schema and project data intact. The retry had to apply 035 and the cloned
+database had to return one linked reservation and requisition to the owning
+tenant and zero to an unrelated tenant. All three assertions passed in
+`final-commercial/migration-035-clone-proof.log`.
+
+### Commercial candidate branding and development dependency
+
+The candidate integrates the approved artwork and browser suite from
+`432e6a3a4e13e2de9e23eca13ea86e83c845c907`. The asset bytes match that
+revision. The candidate's purchasing tables now support keyboard scrolling
+and use higher contrast for column headings.
+
+The full application dependency audit identified GHSA-3924-r96c-gp9w in
+development-only `minimatch` 11.0.9 under `@typescript-eslint/typescript-estree`.
+The audit showed one low advisory and seven affected dependants. The production
+application and both gateway dependency scopes reported zero findings. The scoped
+override updates the affected copy to 11.0.10. A repeat of all four npm audits
+reported zero findings. The audit JSON is in the `final-commercial` evidence
+directory. This change is separate from the earlier rollback fixture findings.

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import CloudForgeBrand from "@/components/cloudforge-brand";
 
 type PortalUser = { displayName: string; customerPortal?: true; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean };
 type PortalData = {
@@ -82,7 +83,10 @@ export default function CustomerPortal() {
   return <main className="min-h-screen bg-slate-50 p-3 text-slate-950 sm:p-6">
     <div className="mx-auto max-w-5xl space-y-4">
       <header className={panel+" flex flex-wrap items-center justify-between gap-3"}>
-        <h1 className="text-2xl font-semibold">CloudForge Customer Portal</h1>
+        <div className="min-w-0 space-y-2">
+          <div className="w-fit rounded-lg bg-[#16272b] px-4 py-3"><CloudForgeBrand /></div>
+          <h1 className="text-2xl font-semibold">CloudForge Customer Portal</h1>
+        </div>
         {user?.customerPortal && <button className={button} disabled={busy} onClick={() => void run(async () => {
           await request("/api/auth/logout",{});
           window.location.replace("/");

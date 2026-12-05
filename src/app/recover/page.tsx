@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import { useEffect, useState, type FormEvent } from "react";
 
 export default function RecoverPassword() {
@@ -57,6 +58,7 @@ export default function RecoverPassword() {
   return (
     <main className="auth-screen">
       <section className="auth-card">
+        <CloudForgeBrand />
         <p className="eyebrow">CloudForge account security</p>
         <h1>{replacing ? "Choose a new password" : "Recover your password"}</h1>
         {finished ? (

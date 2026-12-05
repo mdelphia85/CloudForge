@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 type Asset = { id: string; asset_tag: string; name: string; enabled: boolean };
@@ -114,7 +115,10 @@ export default function DiagnosticsWorkspace() {
   return <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900">
     <div className="mx-auto max-w-5xl space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Remote Diagnostics</h1>
+        <div className="min-w-0">
+          <CloudForgeBrand />
+          <h1 className="mt-1 text-2xl font-bold">Remote Diagnostics</h1>
+        </div>
         <nav aria-label="Operations" className="flex flex-wrap gap-4 text-sm underline">
           <Link href="/">Inventory</Link><Link href="/operations/plc-monitoring">PLC Live Monitoring</Link><Link href="/operations/sop">SOP Builder</Link>
         </nav>

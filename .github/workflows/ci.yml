@@ -129,6 +129,7 @@ jobs:
           cache: npm
       - run: npm audit --audit-level=high
       - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --prefix gateway --audit-level=high
       - run: npm audit --prefix gateway --omit=dev --audit-level=high
 
   onprem:
@@ -542,13 +543,54 @@ jobs:
           database=$(docker compose ps -q postgres)
           NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second" "$database"
 
+      - name: Seed signed browser invitation license
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { randomUUID, sign } from "node:crypto";
+          import { readFileSync } from "node:fs";
+          assert.equal(process.env.GITHUB_ACTIONS, "true");
+          assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+          const {user:{id:owner,organizationId}} = JSON.parse(readFileSync("/tmp/cloudforge-bootstrap.json", "utf8"));
+          assert.match(organizationId, /^[0-9a-f-]{36}$/i);
+          const now = Date.now();
+          const issuedAt = new Date(now - 2 * 86400000).toISOString();
+          const expiresAt = new Date(now + 86400000).toISOString();
+          const licenseId = randomUUID();
+          const body = Buffer.from(JSON.stringify({ version: 1, licenseId, organizationId,
+            licenseType: "air_gapped", tier: "standard", seatLimit: 10, modules: ["inventory"],
+            issuedAt, activatedAt: issuedAt, expiresAt }));
+          const signature = sign(null, body, readFileSync("/tmp/cloudforge-ci-private.pem"))
+            .toString("base64url");
+          const psql = 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; exec psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1 "$@"';
+          execFileSync("docker", ["compose", "exec", "-T", "postgres", "sh", "-ec", psql, "sh",
+            "-v", "license_id=" + licenseId, "-v", "org=" + organizationId, "-v", "owner=" + owner,
+            "-v", "payload=" + body.toString("base64url"), "-v", "signature=" + signature,
+            "-v", "issued=" + issuedAt, "-v", "expires=" + expiresAt], {
+            input: "INSERT INTO organization_licenses(license_id,organization_id,signed_payload,signature,issued_at,activated_at,expires_at,installed_by) VALUES (:'license_id',:'org',:'payload',:'signature',:'issued',:'issued',:'expires',:'owner');",
+          });
+          JS
+
       - name: Verify browser navigation and controls by role
         run: |
           set -euo pipefail
           browser_tools="$RUNNER_TEMP/cloudforge-browser"
-          npm install --prefix "$browser_tools" playwright@1.65.1
+          npm install --prefix "$browser_tools" playwright@1.65.1 axe-core@4.10.3
           "$browser_tools/node_modules/.bin/playwright" install chromium
-          CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
+          CLOUDFORGE_BRANDING_SCREENSHOTS="$RUNNER_TEMP/cloudforge-branding" \
+            CLOUDFORGE_AXE="$browser_tools/node_modules/axe-core/axe.min.js" \
+            CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
+      - name: Upload branding screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cloudforge-branding
+          path: ${{ runner.temp }}/cloudforge-branding
+          if-no-files-found: ignore
 
       - name: Build traceable development rollback binary
         run: |

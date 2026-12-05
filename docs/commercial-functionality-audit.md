@@ -310,3 +310,11 @@ stock release. The integration tests cover duplicate retries, rejection across
 tenants and work orders, entitlement, over-receipt, excessive return, and
 the inventory and cost ledger after closure. Full commercial qualification of
 the surrounding inventory, maintenance and purchasing interfaces remains open.
+
+The four changed purchasing methods are tracked as partially qualified for
+the extended workflow. The earlier isolated supplier-to-purchase-order
+lifecycle remains historical evidence. The current matrix has six qualified
+handler files and 12 qualified HTTP methods. Eighty-six files and 119 methods
+have partial evidence. All 13 pages are in the matrix, with partial browser
+evidence for each. The current matrix carries two fully qualified isolated
+module lifecycles while the extended purchasing lifecycle stays open.

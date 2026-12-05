@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import { useEffect, useState, type FormEvent } from "react";
 
 type Step = { instruction: string; check: string };
@@ -162,7 +163,10 @@ export default function SopWorkspace() {
   return <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900">
     <div className="mx-auto max-w-5xl space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">SOP Builder</h1>
+        <div className="min-w-0">
+          <CloudForgeBrand />
+          <h1 className="mt-1 text-2xl font-bold">SOP Builder</h1>
+        </div>
         <nav aria-label="Operations" className="flex flex-wrap gap-4 text-sm underline">
           <Link href="/">Inventory</Link><Link href="/operations/plc-monitoring">PLC Live Monitoring</Link><Link href="/operations/diagnostics">Remote Diagnostics</Link>
         </nav>
@@ -184,7 +188,7 @@ export default function SopWorkspace() {
         {assetFilter && <button className={button + " mt-3"} type="button" onClick={() => void run(async () => { await loadList(filters, ""); setAssetFilter(""); })}>Show procedures for all equipment</button>}
         <ul className="mt-4 divide-y divide-slate-200">{listing.procedures.map(item =>
           <li key={item.revision_id} className="flex flex-wrap items-center gap-2 py-2">
-            <button className="break-all text-left font-semibold text-teal-900 underline" type="button" aria-current={item.revision_id === selected ? "true" : undefined}
+            <button className="min-w-0 text-left font-semibold text-teal-900 underline [overflow-wrap:anywhere]" type="button" aria-current={item.revision_id === selected ? "true" : undefined}
               onClick={() => void run(() => open(item.revision_id))} disabled={busy}>{item.identifier} — {item.title}</button>
             <span className="text-sm">Revision {item.revision} · {item.status}{item.is_template && " · Template"}</span>
           </li>)}</ul>

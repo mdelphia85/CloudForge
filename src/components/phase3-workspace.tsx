@@ -1,5 +1,6 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
@@ -74,10 +75,10 @@ function Table({ rows, columns, actions }: {
   rows: Row[]; columns: [string, string][]; actions?: (row: Row) => ReactNode;
 }) {
   return <div tabIndex={0} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-teal-700">
-    <table className="w-full text-left text-xs">
-      <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-700">
-        {columns.map(([key, label]) => <th key={key} className="whitespace-nowrap px-3 py-2">{label}</th>)}
-        {actions && <th className="px-3 py-2">Actions</th>}
+    <table className="phase3-table w-full text-left text-xs">
+      <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide">
+        {columns.map(([key, label]) => <th key={key} scope="col" className="whitespace-nowrap px-3 py-2">{label}</th>)}
+        {actions && <th scope="col" className="px-3 py-2">Actions</th>}
       </tr></thead>
       <tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)} className="border-b border-slate-100">
         {columns.map(([key]) => <td key={key} className="whitespace-nowrap px-3 py-2">{key === "kind" || key === "linkType" ? formatDisplayLabel(value(row, key)) : value(row, key)}</td>)}
@@ -262,6 +263,7 @@ export default function Phase3Workspace() {
 
   if (!user) return <main className="min-h-screen bg-slate-100 p-8 text-slate-800">
     <section className="mx-auto max-w-lg rounded-xl bg-white p-8 text-center shadow">
+      <div className="mb-4 flex justify-center"><CloudForgeBrand /></div>
       <h1 className="text-xl font-bold">CloudForge Phase 3</h1>
       <p className="my-4 text-sm text-slate-600">{error || "Sign in to access integrated manufacturing workflows."}</p>
       <Link href="/" className="text-teal-700 underline">Go to sign in</Link>
@@ -270,10 +272,11 @@ export default function Phase3Workspace() {
 
   return <main className="min-h-screen bg-[#f4f6f5] text-slate-800">
     <header className="flex flex-wrap items-center justify-between gap-4 border-b bg-white px-5 py-5 lg:px-10">
-      <div><p className="text-[10px] font-bold uppercase tracking-widest text-teal-700">CloudForge · Manufacturing Change Control</p>
+      <div><div className="mb-3"><CloudForgeBrand /></div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-teal-700">Manufacturing Change Control</p>
         <h1 className="text-2xl font-bold">Phase 3 Operations</h1>
         <p className="mt-1 text-xs text-slate-500">Live shared records · {user.displayName} · {user.role}</p></div>
-      <div className="flex gap-3"><Link href="/operations" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 1/2 workspace</Link>
+      <div className="flex flex-wrap gap-3"><Link href="/operations" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 1/2 workspace</Link>
         <Link href="/operations/equipment" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 4 equipment</Link>
         <button disabled={busy} onClick={() => {
           setError("");

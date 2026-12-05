@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import CustomerQuotes, { type CustomerQuote } from "@/components/customer-quotes";
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import CustomerAgreements from "@/components/customer-agreements";
 
 type Option = { id: string; code?: string; name: string };
@@ -234,6 +235,7 @@ export default function CustomerWorkspace() {
 
   return <main className="min-h-screen bg-slate-50 p-3 text-slate-950 sm:p-6">
     <div className="mx-auto max-w-7xl space-y-4">
+      <div className="w-fit rounded-lg bg-[#16272b] px-4 py-3"><CloudForgeBrand /></div>
       <nav aria-label="Workspace navigation" className="flex flex-wrap gap-4 text-sm">
         <Link className="text-teal-900 underline" href="/">Inventory</Link>
         <Link className="text-teal-900 underline" href="/operations">Operations</Link>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { verifyPurchaseReceiptRetry } from "./purchasing-retry.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
@@ -66,10 +67,215 @@ async function verifyWorkspaceWidth(page, surface) {
 
 const browser = await chromium.launch();
 let viewerId;
+const screenshots = process.env.CLOUDFORGE_BRANDING_SCREENSHOTS;
+const widths = [320, 375, 390, 768, 1024, 1440, 1920];
+
+async function captureBrandScreenshot(page, file, surface, variant, expected, observed, mask = []) {
+  await page.screenshot({ path: join(screenshots, file), fullPage: true, mask });
+  const { width, height } = page.viewportSize();
+  const fields = [file, surface, `${width}x${height}`, process.env.CANDIDATE_SHA, variant, expected, observed];
+  const row = fields.map(field => `"${String(field).replaceAll('"', '""')}"`).join(",");
+  await appendFile(join(screenshots, "screenshot-index.csv"), row + "\n");
+}
+
+async function verifyFooter(page) {
+  const footer = page.getByRole("contentinfo");
+  await footer.getByText("Built to Connect. Engineered to Perform.", { exact: true }).waitFor();
+  await footer.getByText("Developed by Delphia Designs.", { exact: true }).waitFor();
+}
+
+async function verifyBrand(page, width, variant) {
+  const logo = page.locator(`img[src="/branding/${variant}.webp"]`).first();
+  await logo.waitFor();
+  const dimensions = await logo.evaluate(async image => {
+    await image.decode();
+    const { x, width, height } = image.getBoundingClientRect();
+    return { x, width, height, ratio: image.naturalWidth / image.naturalHeight };
+  });
+  assert.ok(dimensions.x >= 0 && dimensions.x + dimensions.width <= width + 1);
+  assert.ok(Math.abs(dimensions.width / dimensions.height - dimensions.ratio) < 0.05);
+  assert.match(await logo.getAttribute("alt"), /CloudForge/);
+}
+
+
+async function captureCompactBrand(page, surface, heading, control, mask = []) {
+  const viewport = page.viewportSize();
+  try {
+    await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1000 });
+      await verifyBrand(page, width, "cloudforge-wordmark");
+      await verifyFooter(page);
+      const bounds = await control.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, surface);
+      const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.equal(scrollWidth, width, `${surface} must fit the ${width}px viewport`);
+      await captureBrandScreenshot(page, `${surface}-${width}.png`, surface, "compact wordmark",
+        "Approved compact artwork, footer, primary control and document fit the viewport",
+        "Artwork decoded and fit, footer matched, control fit, and document did not overflow", mask);
+    }
+    console.log(surface + " branding verified at all seven widths.");
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
+async function auditBrandControls(page, root) {
+  assert.ok(process.env.CLOUDFORGE_AXE, "Expected the hosted accessibility test library");
+  await page.addScriptTag({ path: process.env.CLOUDFORGE_AXE });
+  const violations = await root.evaluate(async element => {
+    const result = await window.axe.run(element, {
+      runOnly: { type: "rule", values: ["color-contrast", "link-name", "button-name", "image-alt"] },
+    });
+    return result.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }));
+  });
+  assert.deepEqual(violations, []);
+  console.log("Scoped axe checks passed for " + await page.getByRole("heading", { level: 1 }).innerText());
+}
+
+async function verifyCustomerAgreementBrand(adminContext) {
+  const writerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const approver = await adminContext.newPage();
+  try {
+    const writer = await writerContext.newPage();
+    await signIn(writer, "operator@browser.example.test", password);
+    for (const page of [writer, approver]) {
+      await page.goto(origin + "/operations/customers");
+      await page.getByRole("button", { name: "Browser qualification customer", exact: true }).click();
+    }
+    const draft = writer.getByRole("region", { name: "Contracts and warranties" });
+    await draft.getByRole("button", { name: "Load agreements", exact: true }).focus();
+    await writer.keyboard.press("Tab");
+    const startDraft = draft.getByRole("button", { name: "New agreement", exact: true });
+    assert.ok(await startDraft.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+    await writer.keyboard.press("Enter");
+    await draft.getByLabel("Agreement code", { exact: true }).fill("BROWSER-WARRANTY");
+    await draft.getByRole("combobox", { name: "Agreement type", exact: true }).selectOption("warranty");
+    await draft.getByLabel("Agreement title", { exact: true }).fill("Synthetic equipment warranty");
+    await draft.getByLabel("Effective date (UTC)", { exact: true }).fill("2025-01-01");
+    await draft.getByLabel("Expiry date (UTC)", { exact: true }).fill("2099-12-31");
+    await draft.getByLabel("Renewal date (UTC)", { exact: true }).fill("2099-11-01");
+    await draft.getByLabel("Coverage terms", { exact: true }).fill("Synthetic replacement-part terms");
+    const save = draft.getByRole("button", { name: "Save agreement draft", exact: true });
+    await auditBrandControls(writer, draft);
+    await captureCompactBrand(writer, "customer-agreement-draft", "Customers & CRM", save);
+    await save.click();
+    await draft.getByRole("heading", { name: /BROWSER-WARRANTY/ }).waitFor();
+    assert.equal(await draft.getByRole("button", { name: "Approve agreement revision", exact: true }).count(), 0);
+
+    const approved = approver.getByRole("region", { name: "Contracts and warranties" });
+    await approved.getByRole("button", { name: "Load agreements", exact: true }).click();
+    await approved.getByRole("button", { name: "Approve agreement revision", exact: true }).click();
+    await approved.getByText(/Approved revision 1/).waitFor();
+    const view = approved.getByRole("button", { name: "View latest agreement revision", exact: true });
+    await view.click();
+    await approved.getByText("Synthetic replacement-part terms", { exact: true }).waitFor();
+    await auditBrandControls(approver, approved);
+    await captureCompactBrand(approver, "customer-agreement-approved", "Customers & CRM", view);
+  } finally {
+    await approver.close();
+    await writerContext.close();
+  }
+}
+
+async function completeAuthenticatorSetup(page, surface, heading) {
+  await page.getByLabel("Confirm your password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
+  const uri = await page.getByRole("textbox", { name: "Authenticator setup URI", exact: true }).inputValue();
+  await page.getByLabel("Six-digit code from your authenticator", { exact: true }).fill(authenticatorCode(uri));
+  await page.getByRole("button", { name: "Verify and enable MFA", exact: true }).click();
+  const codes = page.getByRole("textbox", { name: "One-time recovery codes", exact: true });
+  const firstCode = (await codes.inputValue()).split("\n")[0];
+  assert.ok(firstCode);
+  if (screenshots) await captureCompactBrand(page, surface, heading,
+    page.getByRole("button", { name: "I saved my codes — sign in again", exact: true }), [codes]);
+  return firstCode;
+}
+
 try {
+  if (screenshots) {
+    assert.match(process.env.CANDIDATE_SHA ?? "", /^[a-f0-9]{40}$/);
+    await mkdir(screenshots, { recursive: true });
+    await writeFile(join(screenshots, "screenshot-index.csv"),
+      "file,screen,viewport,tested_sha,logo_variant,expected_appearance,observed_result\n");
+    const page = await browser.newPage();
+    try {
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(origin);
+        await page.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
+        await verifyBrand(page, width, "cloudforge");
+        await verifyFooter(page);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await captureBrandScreenshot(page, `login-${width}.png`, "public landing and sign-in", "full artwork",
+          "Full approved artwork and footer without horizontal overflow",
+          "Full artwork decoded and fit, footer matched, and page had no horizontal overflow");
+      }
+      assert.equal(await page.title(), "CloudForge | Built to Connect. Engineered to Perform.");
+      assert.equal(await page.locator('meta[property="og:title"]').getAttribute("content"), await page.title());
+      assert.equal(new URL(await page.locator('meta[property="og:image"]').getAttribute("content"), origin).pathname,
+        "/branding/cloudforge-social.jpg");
+      assert.equal(new URL(await page.locator('link[rel="icon"]').first().getAttribute("href"), origin).pathname,
+        "/favicon.ico");
+      await page.route("**/branding/cloudforge.webp", route => route.abort());
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 1000 });
+        const failedLogo = page.waitForEvent("requestfailed", request => request.url().endsWith("/branding/cloudforge.webp"));
+        await page.reload();
+        await failedLogo;
+        await verifyFooter(page);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await captureBrandScreenshot(page, `login-image-unavailable-${width}.png`, "sign-in image unavailable", "none",
+          "Text tagline and credit remain visible without horizontal overflow if artwork fails",
+          "Image request failed, footer text remained visible, and document fit the viewport");
+      }
+      for (const path of ["/favicon.ico", "/branding/cloudforge-icon.png", "/branding/cloudforge-social.jpg"]) {
+        const response = await page.request.get(origin + path);
+        assert.equal(response.status(), 200, path);
+        assert.match(response.headers()["content-type"], /^image\//);
+      }
+      console.log("Official artwork verified at all seven login viewport widths.");
+      await page.goto(origin + "/join");
+      const passwordInput = page.getByLabel("Account password", { exact: true });
+      await page.getByRole("alert").filter({ hasText: /invitation token is missing/ }).waitFor();
+      assert.ok(await page.getByRole("button", { name: "Accept Invitation", exact: true }).isDisabled());
+      await page.getByLabel("Display name (new accounts)", { exact: true }).focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await passwordInput.evaluate(input => input === document.activeElement &&
+        input.matches(":focus-visible")));
+      await captureCompactBrand(page, "invitation-entry", "Join a CloudForge Organization", passwordInput);
+      const denied = page.waitForResponse(response => response.url() === origin + "/api/platform/organizations");
+      await page.goto(origin + "/platform");
+      assert.equal((await denied).status(), 401);
+      await page.getByRole("alert").filter({ hasText: "Sign in to continue." }).waitFor();
+      await captureCompactBrand(page, "platform-sign-in-required", "Platform license administration",
+        page.getByRole("link", { name: "Back to CloudForge", exact: true }));
+      for (const [path, surface, heading] of [
+        ["/operations", "operations-sign-in-required", "CloudForge Operations"],
+        ["/operations/phase3", "phase3-sign-in-required", "CloudForge Phase 3"],
+        ["/operations/equipment", "equipment-sign-in-required", "Sign in required"],
+      ]) {
+        await page.goto(origin + path);
+        await captureCompactBrand(page, surface, heading, page.getByRole("link", { name: "Go to sign in" }));
+      }
+      await page.goto(origin + "/portal");
+      await captureCompactBrand(page,"customer-portal-sign-in","CloudForge Customer Portal",
+        page.getByRole("link",{ name:"Return to CloudForge sign-in" }));
+      const missingPage = await page.goto(origin + "/cloudforge-missing-page-fixture");
+      assert.equal(missingPage.status(), 404);
+      await captureCompactBrand(page, "not-found", "Page not found", page.getByRole("link", { name: "Return to CloudForge" }));
+    } finally {
+      await page.close();
+    }
+  }
   const recoveryPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
     await recoveryPage.goto(origin + "/recover");
+    if (screenshots) {
+      await auditBrandControls(recoveryPage, recoveryPage.getByRole("main"));
+      await captureCompactBrand(recoveryPage, "password-recovery-request", "Recover your password",
+        recoveryPage.getByRole("button", { name: "Send recovery link" }));
+    }
     await recoveryPage.getByLabel("Email", { exact: true }).fill("isolated-recovery@example.test");
     await recoveryPage.keyboard.press("Tab");
     assert.ok(await recoveryPage.getByRole("button", { name: "Send recovery link" })
@@ -79,6 +285,14 @@ try {
     await recoveryPage.getByRole("link", { name: "Return to sign in" }).click();
     await recoveryPage.getByRole("heading", { name: "Sign in to CloudForge" }).waitFor();
     console.log("Password recovery request and generic confirmation verified by keyboard.");
+    if (screenshots) {
+      await recoveryPage.goto(origin + "/recover#token=fixture-only");
+      await recoveryPage.getByLabel("New password", { exact: true }).waitFor();
+      assert.equal(new URL(recoveryPage.url()).hash, "");
+      await auditBrandControls(recoveryPage, recoveryPage.getByRole("main"));
+      await captureCompactBrand(recoveryPage, "password-recovery-replacement", "Choose a new password",
+        recoveryPage.getByRole("button", { name: "Change password" }));
+    }
   } finally {
     await recoveryPage.close();
   }
@@ -92,6 +306,49 @@ try {
       page.on("pageerror", error => errors.push(error.message));
       const nav = await signIn(page, role === "admin" ? adminEmail : role + "@browser.example.test",
         role === "admin" ? adminPassword : password);
+      if (screenshots && (role === "admin" || role === "viewer")) {
+        const customerPage = await context.newPage();
+        try {
+          const customerLink = nav.getByRole("link", { name: "Customers & CRM", exact: true });
+          if (role === "viewer") assert.equal(await customerLink.count(), 0);
+          else await customerLink.waitFor();
+          await customerPage.goto(origin + "/operations/customers");
+          if (role === "admin") {
+            await customerPage.getByRole("button", { name: "New customer", exact: true }).click();
+            await customerPage.getByLabel("Record code", { exact: true }).fill("BROWSER-CUSTOMER");
+            await customerPage.getByLabel("Company name", { exact: true }).fill("Browser qualification customer");
+            await customerPage.getByRole("button", { name: "Save customer", exact: true }).click();
+            await customerPage.getByRole("heading", { name: "Browser qualification customer", exact: true }).waitFor();
+            await auditBrandControls(customerPage, customerPage.getByRole("main"));
+            await captureCompactBrand(customerPage, "customer-record", "Customers & CRM",
+              customerPage.getByRole("button", { name: "Edit customer", exact: true }));
+          } else {
+            await customerPage.getByRole("alert").waitFor();
+            await captureCompactBrand(customerPage, "customer-access-restricted", "Customers & CRM",
+              customerPage.getByRole("link", { name: "Inventory", exact: true }));
+          }
+        } finally {
+          await customerPage.close();
+        }
+      }
+      if (screenshots && role === "admin") {
+        for (const width of widths) {
+          await page.setViewportSize({ width, height: 1000 });
+          await nav.getByRole("link", { name: "Operations", exact: true }).waitFor();
+          await verifyBrand(page, width, "cloudforge-wordmark");
+          await verifyFooter(page);
+          await page.getByLabel("Active Organization", { exact: true }).waitFor();
+          const accountControls = await page.getByRole("button", { name: "Manage accounts", exact: true }).boundingBox();
+          assert.ok(accountControls && accountControls.x >= 0 && accountControls.x + accountControls.width <= width + 1);
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+          await captureBrandScreenshot(page, `dashboard-${width}.png`, "authenticated dashboard", "compact wordmark",
+            "Approved compact artwork, footer, operations navigation, and account controls within viewport",
+            "Artwork decoded and fit, footer matched, account controls fit, and page had no horizontal overflow");
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await auditBrandControls(page, page.locator(".sidebar"));
+        console.log("Dashboard logo and operations navigation verified at all seven widths.");
+      }
       const add = page.getByRole("button", { name: "Add item", exact: true });
       assert.equal(await add.count(), role === "viewer" ? 0 : 1);
       assert.equal(await page.getByRole("button", { name: "Add user", exact: true }).count(), role === "admin" ? 1 : 0);
@@ -112,6 +369,7 @@ try {
           await accountForm.waitFor({ state: "hidden" });
           if (accountRole === "viewer") viewerId = user.id;
         }
+        if (screenshots) await verifyCustomerAgreementBrand(context);
       }
       if (role === "operator") {
         await add.click();
@@ -169,6 +427,16 @@ try {
 
       await nav.getByRole("link", { name: "Operations", exact: true }).click();
       const modules = page.getByRole("navigation", { name: "Operations modules" });
+      if (screenshots && role === "viewer") {
+        const projects = modules.getByRole("button", { name: "Projects", exact: true });
+        const tasks = modules.getByRole("button", { name: "Tasks & milestones", exact: true });
+        await projects.focus();
+        await page.keyboard.press("Tab");
+        assert.ok(await tasks.evaluate(button => button === document.activeElement &&
+          button.matches(":focus-visible")));
+        await captureCompactBrand(page, "operations-navigation", "Projects", projects);
+        await auditBrandControls(page, page.locator("aside"));
+      }
       for (const name of tabs) {
         await modules.getByRole("button", { name, exact: true }).click();
         await page.getByRole("heading", { name, exact: true }).waitFor();
@@ -242,7 +510,29 @@ try {
       }
       await page.goto(origin + "/operations/phase3");
       await page.getByRole("heading", { name: "Phase 3 Operations" }).waitFor();
-      if (role === "operator") await verifyPurchaseReceiptRetry(page, origin);
+      if (screenshots && role === "viewer") {
+        await captureCompactBrand(page, "phase3-navigation", "Phase 3 Operations",
+          page.getByRole("link", { name: "Phase 1/2 workspace", exact: true }));
+        await auditBrandControls(page, page.locator("main > header"));
+      }
+      if (role === "operator") {
+        await verifyPurchaseReceiptRetry(page, origin);
+        if (screenshots) {
+          const viewport = page.viewportSize();
+          await page.setViewportSize({ width: 390, height: 844 });
+          const requisitions = page.locator("section").filter({
+            has: page.getByRole("heading", { name: "Purchase requisitions", exact: true }),
+          });
+          const scroller = requisitions.locator("div[tabindex='0']");
+          await scroller.focus();
+          await page.keyboard.press("ArrowRight");
+          await page.waitForFunction(element => element.scrollLeft > 0, await scroller.elementHandle());
+          await auditBrandControls(page, requisitions);
+          await page.setViewportSize(viewport);
+          await captureCompactBrand(page, "purchasing-requisitions", "Phase 3 Operations",
+            page.getByRole("link", { name: "Phase 1/2 workspace", exact: true }));
+        }
+      }
       if (role === "viewer") {
         await page.getByRole("heading", { name: "Material availability and shortages", exact: true }).waitFor();
         await verifyWorkspaceWidth(page, "Phase 3 operations");
@@ -253,18 +543,39 @@ try {
         await page.getByRole("button", { name: "New procedure", exact: true }).click();
         await page.getByRole("heading", { name: "New procedure", exact: true }).waitFor();
         await verifyWorkspaceWidth(page, "SOP Builder draft");
+        if (screenshots) {
+          await page.getByLabel("Category", { exact: true }).first().focus();
+          await page.keyboard.press("Tab");
+          const search = page.getByRole("button", { name: "Search", exact: true });
+          assert.ok(await search.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+          await captureCompactBrand(page, "sop-builder-draft", "SOP Builder", page.getByLabel("Procedure identifier"));
+          await auditBrandControls(page, page.locator("main"));
+        }
         await page.getByRole("link", { name: "PLC Live Monitoring", exact: true }).click();
         await page.getByRole("heading", { name: "PLC Live Monitoring", exact: true }).waitFor();
         await page.getByRole("heading", { name: "Machine monitoring" }).waitFor();
         await verifyWorkspaceWidth(page, "PLC Live Monitoring");
+        if (screenshots) {
+          await captureCompactBrand(page, "plc-live-monitoring", "PLC Live Monitoring", page.getByRole("link", { name: "Integrated operations", exact: true }));
+          await auditBrandControls(page, page.locator("main > header"));
+        }
         await page.goto(origin);
         await page.getByRole("link", { name: "Remote Diagnostics", exact: true }).click();
         await page.getByRole("heading", { name: "Remote Diagnostics", exact: true }).waitFor();
         await page.getByRole("alert").filter({ hasText: "Use the configured secure CloudForge address" }).waitFor();
         await verifyWorkspaceWidth(page, "Remote Diagnostics TLS-required state");
+        if (screenshots) {
+          await captureCompactBrand(page, "remote-diagnostics-secure-address-required", "Remote Diagnostics", page.getByRole("link", { name: "SOP Builder", exact: true }));
+          await auditBrandControls(page, page.locator("main"));
+        }
       }
       await page.goto(origin + "/operations/equipment");
       await page.getByRole("heading", { name: "Equipment, maintenance & monitoring" }).waitFor();
+      if (screenshots && role === "viewer") {
+        await captureCompactBrand(page, "equipment-navigation", "Equipment, maintenance & monitoring",
+          page.getByRole("link", { name: "Integrated operations", exact: true }));
+        await auditBrandControls(page, page.locator("main > header"));
+      }
       const createWork = page.getByRole("button", { name: "Create work order", exact: true });
       assert.equal(await createWork.count(), role === "viewer" ? 0 : 1);
       await page.getByRole("heading", { name: "Reliability and failure history" }).waitFor();
@@ -316,24 +627,30 @@ try {
 
         await page.goto(origin);
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();
-        await page.getByLabel("Confirm your password", { exact: true }).fill(password);
-        await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
-        const uri = await page.getByRole("textbox", { name: "Authenticator setup URI", exact: true }).inputValue();
-        await page.getByLabel("Six-digit code from your authenticator", { exact: true }).fill(authenticatorCode(uri));
-        await page.getByRole("button", { name: "Verify and enable MFA", exact: true }).click();
-        const recovery = (await page.getByRole("textbox", { name: "One-time recovery codes", exact: true }).inputValue()).split("\n")[0];
-        assert.ok(recovery);
+        if (screenshots) await captureCompactBrand(page, "mfa-enrollment", "Set up multi-factor authentication",
+          page.getByRole("button", { name: "Start authenticator setup", exact: true }));
+        const recovery = await completeAuthenticatorSetup(page, "mfa-enrollment-completed",
+          "Set up multi-factor authentication");
         await page.getByRole("button", { name: "I saved my codes — sign in again", exact: true }).click();
         await page.getByLabel("Email", { exact: true }).fill("operator@browser.example.test");
         await page.getByLabel("Password", { exact: true }).fill(password);
         await page.getByPlaceholder("6-digit code or recovery code").fill(recovery);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).waitFor();
+        await page.getByRole("button", { name: "Replace lost authenticator", exact: true }).click();
+        if (screenshots) await captureCompactBrand(page, "mfa-recovery", "Replace lost authenticator",
+          page.getByRole("button", { name: "Start authenticator setup", exact: true }));
         const replay = await context.request.post(origin + "/api/auth/login", {
           headers: { Origin: origin },
           data: { email: "operator@browser.example.test", password, mfaCode: recovery },
         });
         assert.equal(replay.status(), 401);
+        const rotated = await completeAuthenticatorSetup(page, "mfa-recovery-completed",
+          "Replace lost authenticator");
+        assert.notEqual(rotated, recovery);
+        const stale = await context.request.get(origin + "/api/auth/status");
+        assert.equal(stale.status(), 200);
+        assert.equal((await stale.json()).user, null);
+        console.log("MFA replacement completed and the prior browser session was revoked.");
       }
       assert.deepEqual(errors, [], role + " browser exceptions");
       console.log("Browser module navigation and controls verified for " + role);
@@ -345,6 +662,58 @@ try {
   try {
     const page = await adminContext.newPage();
     const navigation = await signIn(page, adminEmail, adminPassword);
+
+    const invitedEmail = "browser-invitation-" + randomUUID() + "@example.test";
+    const invitation = await page.request.post(origin + "/api/organizations/invitations", {
+      headers: { Origin: origin },
+      data: { email: invitedEmail, role: "viewer" },
+    });
+    assert.equal(invitation.status(), 201);
+    const { inviteLink } = await invitation.json();
+    const invitedContext = await browser.newContext();
+    try {
+      const invitedPage = await invitedContext.newPage();
+      await invitedPage.goto(inviteLink);
+      await invitedPage.getByLabel("Display name (new accounts)", { exact: true }).fill("Browser invited viewer");
+      await invitedPage.getByLabel("Account password", { exact: true }).fill(password);
+      const submit = invitedPage.getByRole("button", { name: "Accept Invitation", exact: true });
+      await submit.click();
+      await invitedPage.getByRole("status").filter({ hasText: "Invitation accepted." }).waitFor();
+      if (screenshots) await captureCompactBrand(invitedPage, "invitation-accepted", "Join a CloudForge Organization",
+        invitedPage.getByRole("link", { name: "Return to sign in", exact: true }));
+      await signIn(invitedPage, invitedEmail, password);
+      assert.equal(await invitedPage.getByRole("button", { name: "Add user", exact: true }).count(), 0);
+      console.log("Invitation accepted in browser and invited viewer signed in.");
+      if (screenshots) {
+        // A separate browser session exercises the consumed invitation state.
+        const usedInviteContext = await browser.newContext();
+        try {
+          const usedInvitePage = await usedInviteContext.newPage();
+          await usedInvitePage.goto(inviteLink);
+          const invitePassword = usedInvitePage.getByLabel("Account password", { exact: true });
+          await invitePassword.fill(password);
+          const rejected = usedInvitePage.waitForResponse(response =>
+            response.url() === origin + "/api/organization-invitations/accept");
+          const accept = usedInvitePage.getByRole("button", { name: "Accept Invitation", exact: true });
+          await accept.click();
+          assert.equal((await rejected).status(), 400);
+          await usedInvitePage.getByRole("alert").filter({ hasText: "Invitation is invalid or expired." }).waitFor();
+          await auditBrandControls(usedInvitePage, usedInvitePage.getByRole("main"));
+          await captureCompactBrand(usedInvitePage, "invitation-used", "Join a CloudForge Organization",
+            accept, [invitePassword]);
+        } finally {
+          await usedInviteContext.close();
+        }
+      }
+    } finally {
+      await invitedContext.close();
+    }
+    if (screenshots) {
+      await page.goto(origin + "/organization/members");
+      await captureCompactBrand(page, "member-administration", "Organization Members",
+        page.getByRole("link", { name: "Back to CloudForge", exact: true }));
+      await page.goto(origin);
+    }
     await navigation.getByRole("link", { name: "Operations", exact: true }).click();
     await page.getByRole("button", { name: "Drawing & PLC/HMI Library", exact: true }).click();
     const document = page.getByRole("row").filter({ hasText: "Browser PLC program" });

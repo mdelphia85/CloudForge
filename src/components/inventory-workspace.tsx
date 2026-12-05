@@ -1,11 +1,12 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import OrganizationSwitcher from "@/components/organization-switcher";
 import Link from "next/link";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Archive, Boxes, CircleAlert, ClipboardList, FileClock, LogOut,
+  Archive, CircleAlert, ClipboardList, FileClock, LogOut,
   Package, Plus, RefreshCw, Search, ShieldCheck, Truck, Users, Wrench,
 } from "lucide-react";
 
@@ -309,7 +310,7 @@ export default function InventoryWorkspace() {
   }
 
   if (loading) {
-    return <main className="auth-screen"><div className="auth-card"><span className="brand-mark"><Boxes size={18} /></span><p className="eyebrow">CloudForge</p><h1>Connecting to your workspace</h1><p className="subtitle">Verifying the local session and inventory service.</p></div></main>;
+    return <main className="auth-screen"><div className="auth-card"><CloudForgeBrand /><h1>Connecting to your workspace</h1><p className="subtitle">Verifying the local session and inventory service.</p></div></main>;
   }
 
   if (!user) {
@@ -317,8 +318,7 @@ export default function InventoryWorkspace() {
     return (
       <main className="auth-screen">
         <section className="auth-card">
-          <span className="brand-mark"><Boxes size={20} /></span>
-          <p className="eyebrow">CloudForge · Inventory pilot</p>
+          <CloudForgeBrand full />
           <h1>{bootstrap ? "Set up your administrator" : setupRequired ? "Administrator setup is required" : "Sign in to CloudForge"}</h1>
           <p className="subtitle">
             {bootstrap
@@ -353,7 +353,7 @@ export default function InventoryWorkspace() {
 
   if (user && ((!user.mfaEnabled && mfaRequired) || mfaSetupOpen)) {
     return <main className="auth-screen"><section className="auth-card" style={{maxWidth:580}}>
-      <p className="eyebrow">CloudForge account security</p>
+      <CloudForgeBrand />
       <h1>{user.mfaEnabled ? "Replace lost authenticator" : "Set up multi-factor authentication"}</h1>
       <p className="subtitle">{user.mfaEnabled
         ? "You signed in with a one-time recovery code. Confirm your password, register a new authenticator, and save your replacement emergency codes."
@@ -392,7 +392,7 @@ export default function InventoryWorkspace() {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark"><Boxes size={18} /></span><span>cloud forge</span></div>
+        <div className="brand"><CloudForgeBrand /></div>
         <div className="workspace-switcher"><span className="workspace-dot" /><span>Inventory workspace</span></div>
         <nav className="main-nav" aria-label="Main navigation">
           <p className="nav-label">Modules</p>
