@@ -77,7 +77,13 @@ receipt updates inventory once. A maintenance requisition's receipt records
 the purchase in the purchasing ledger. The project maintenance ledger records
 the material cost at issue and credits it on return, so the receipt and issue
 do not charge the same project twice. Requesting purchase requires the Inventory
-and Purchasing entitlements alongside Equipment.
+and Purchasing entitlements alongside Equipment. Creating or receiving a
+purchase order requires Inventory and Purchasing.
+
+If a delivery confirmation is interrupted, reload the same tab and check the
+order's received quantity. An identical retry in that tab reuses its original
+receipt reference. Before entering the delivery again in another browser or
+tab, check the recorded receipt history to avoid double-counting it.
 
 ## Deployment and migration
 

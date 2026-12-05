@@ -99,7 +99,7 @@ export function verifiedOverviewModules(request: Request): ReadonlySet<LicenseMo
   return new Set(verified.overviewModules);
 }
 
-async function enforceRouteLicense(organizationId: string, requestUrl: string): Promise<readonly LicenseModule[] | undefined> {
+async function enforceRouteLicense(organizationId: string, requestUrl: string, additionalModule?: LicenseModule): Promise<readonly LicenseModule[] | undefined> {
   const path = new URL(requestUrl).pathname;
   // Aggregate handlers filter their payloads by the active signed license.
   // Validate the organization entitlement here before executing either query.
@@ -116,12 +116,16 @@ async function enforceRouteLicense(organizationId: string, requestUrl: string): 
     throw new HttpError(403, "UNCLASSIFIED_OPERATION",
       "The requested operation has not been approved for multi-organization licensing.");
   }
-  await inTransaction(client => requireLicensedModule(client, organizationId, licensedModule));
+  const { claims } = await inTransaction(client => requireLicensedModule(client, organizationId, licensedModule));
+  if (additionalModule && !claims.modules.includes(additionalModule)) {
+    throw new HttpError(403, "MODULE_NOT_LICENSED", `The ${additionalModule} module is also required for this operation.`);
+  }
 }
 
 export function withOrganizationRoute<Args extends unknown[]>(
   handler: (request: Request, ...args: Args) => Promise<Response>,
   account: "staff" | "customer" = "staff",
+  additionalModule?: LicenseModule,
 ): (request: Request, ...args: Args) => Promise<Response> {
   return async (request: Request, ...args: Args): Promise<Response> => {
     try {
@@ -130,7 +134,7 @@ export function withOrganizationRoute<Args extends unknown[]>(
         throw new HttpError(403,"MFA_SETUP_REQUIRED",
           "Set up an authenticator and recovery codes before accessing commercial operations.");
       }
-      const overviewModules = licenseEnforced() ? await enforceRouteLicense(user.organizationId, request.url) : undefined;
+      const overviewModules = licenseEnforced() ? await enforceRouteLicense(user.organizationId, request.url, additionalModule) : undefined;
       const response = await context.run(
         {
           organization: { organizationId: user.organizationId, userId: user.id },

@@ -1257,9 +1257,12 @@ it("reserves, issues and reconciles maintenance parts without sharing stock clai
   const po = (poNumber: string, cookie = a.admin.cookie) => call(purchaseOrders.POST,{
     path:"/api/operations/purchase-orders",method:"POST",cookie,body:{poNumber,purchaseRequestId,supplierId:newSupplier.body.id,unitPrice:"2.1250"},
   });
-  const poStatus = (id: string, status: string) => call(req=>purchaseStatus.POST(req,{params:Promise.resolve({id})}),{
-    path:`/api/operations/purchase-orders/${id}/status`,method:"POST",cookie:a.admin.cookie,body:{status},
+  const poStatus = (id: string, status: string, cookie = a.admin.cookie) => call(req=>purchaseStatus.POST(req,{params:Promise.resolve({id})}),{
+    path:`/api/operations/purchase-orders/${id}/status`,method:"POST",cookie,body:{status},
   });
+  const listOrders = (cookie?: string) => call(purchaseOrders.GET,{path:"/api/operations/purchase-orders",cookie});
+  expect((await listOrders()).status).toBe(401);
+  expect((await po("CMMS-VIEWER-DENIED",a.viewer.cookie)).status).toBe(403);
   expect((await po("CMMS-FOREIGN-REQ",bCookie)).body.code).toBe("REQUISITION_NOT_FOUND");
   const firstOrder = await po("CMMS-REQ-PREVIEW");
   expect(firstOrder.status,JSON.stringify(firstOrder.body)).toBe(201);
@@ -1269,21 +1272,55 @@ it("reserves, issues and reconciles maintenance parts without sharing stock clai
   expect(conversions.map(result=>result.status).sort()).toEqual([200,201]);
   const poId = conversions[0].body.id;
   expect(conversions[1].body.id).toBe(poId);
+  expect((await listOrders(a.viewer.cookie)).body.purchaseOrders).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:poId,purchaseRequestId,status:"draft"}),
+  ]));
+  expect((await listOrders(bCookie)).body.purchaseOrders).not.toEqual(expect.arrayContaining([expect.objectContaining({id:poId})]));
   expect((await po("CMMS-REQ-DUPLICATE")).body.code).toBe("REQUISITION_ORDER_EXISTS");
+  expect((await poStatus(poId,"submitted",a.viewer.cookie)).status).toBe(403);
+  expect((await poStatus(poId,"submitted",bCookie)).status).toBe(404);
+  expect((await poStatus(poId,"ordered")).status).toBe(409);
   expect((await poStatus(poId,"submitted")).body.status).toBe("submitted");
   expect((await poStatus(poId,"ordered")).body.status).toBe("ordered");
   const { rows: [line] } = await testPool().query<{ id: string; ordered: string; price: string }>(
     "SELECT id,ordered_qty::text AS ordered,unit_price::text AS price FROM purchase_order_lines WHERE purchase_order_id=$1",[poId],
   );
   expect(line).toMatchObject({ordered:"1.500",price:"2.1250"});
-  const receive = (quantity: string) => call(req=>purchaseReceive.POST(req,{params:Promise.resolve({id:poId})}),{
-    path:`/api/operations/purchase-orders/${poId}/receive`,method:"POST",cookie:a.admin.cookie,body:{
-      lineId:line.id,quantity,location:source.location,bin:source.bin,idempotencyKey:`maintenance-receipt-${quantity}`,
+  const receive = (quantity: string, cookie = a.admin.cookie, extra: object = {}) => call(req=>purchaseReceive.POST(req,{params:Promise.resolve({id:poId})}),{
+    path:`/api/operations/purchase-orders/${poId}/receive`,method:"POST",cookie,body:{
+      lineId:line.id,quantity,location:source.location,bin:source.bin,idempotencyKey:`maintenance-receipt-${quantity}`,...extra,
     },
   });
+  expect((await receive("0.500",a.viewer.cookie)).status).toBe(403);
+  expect((await receive("0.500",bCookie)).status).toBe(404);
+  expect((await receive("0.0001")).status).toBe(400);
+  const purchasingOnly = await license(aOrg,6,["purchasing"],1_000);
+  try {
+    expect((await listOrders(a.admin.cookie)).status).toBe(200);
+    expect((await po("CMMS-NO-INVENTORY")).body.code).toBe("MODULE_NOT_LICENSED");
+    expect((await receive("0.500")).body.code).toBe("MODULE_NOT_LICENSED");
+  } finally { await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[purchasingOnly]); }
+  const inventoryOnly = await license(aOrg,6,["inventory"],1_000);
+  try {
+    expect((await listOrders(a.admin.cookie)).body.code).toBe("MODULE_NOT_LICENSED");
+    expect((await po("CMMS-NO-PURCHASING")).body.code).toBe("MODULE_NOT_LICENSED");
+    expect((await poStatus(poId,"cancelled")).body.code).toBe("MODULE_NOT_LICENSED");
+    expect((await receive("0.500")).body.code).toBe("MODULE_NOT_LICENSED");
+  } finally { await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[inventoryOnly]); }
   expect((await receive("0.500")).body.status).toBe("partially_received");
   expect((await receive("0.500")).status).toBe(200);
+  expect((await receive("0.500",a.admin.cookie,{authorizeOverage:true})).body.code).toBe("KEY_REUSED");
+  expect((await poStatus(poId,"cancelled")).status).toBe(409);
   expect((await receive("2.000")).body.code).toBe("RECEIPT_OVERAGE");
+  await testPool().query("ALTER TABLE audit_events ADD CONSTRAINT test_linked_receipt_audit_rollback CHECK (action <> 'purchase_request.order_status_changed') NOT VALID");
+  try { expect((await receive("1.000")).status).toBe(400); }
+  finally { await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT test_linked_receipt_audit_rollback"); }
+  expect((await testPool().query(
+    `SELECT po.status AS order_status, r.status AS request_status, l.received_qty::text,
+            (SELECT count(*)::int FROM purchase_receipts pr WHERE pr.purchase_order_line_id=l.id) AS receipts
+       FROM purchase_orders po JOIN purchase_requests r ON r.id=po.purchase_request_id
+       JOIN purchase_order_lines l ON l.purchase_order_id=po.id WHERE po.id=$1`, [poId],
+  )).rows).toEqual([{order_status:"partially_received",request_status:"ordered",received_qty:"0.500",receipts:1}]);
   expect((await receive("1.000")).body.status).toBe("received");
   expect((await testPool().query("SELECT id FROM project_cost_entries WHERE project_id=$1",[project.id])).rows).toEqual([]);
   expect((await advance("start",order.id,a.viewer.cookie)).status).toBe(200);

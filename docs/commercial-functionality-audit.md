@@ -318,3 +318,29 @@ handler files and 12 qualified HTTP methods. Eighty-six files and 119 methods
 have partial evidence. All 13 pages are in the matrix, with partial browser
 evidence for each. The current matrix carries two fully qualified isolated
 module lifecycles while the extended purchasing lifecycle stays open.
+
+### Purchase-order qualification reconciliation
+
+Migration 035 altered four methods across three previously qualified handler
+files (CFV-API-079 through CFV-API-082). It added a linked maintenance order
+lifecycle, changed the receipt and cancellation transactions, and expanded
+the purchase-order list and create contracts. The move from nine to six
+qualified files, 16 to 12 methods, and three to two isolated lifecycles
+follows from these changed acceptance criteria. The interface inventory and
+earlier supplier and standalone purchasing evidence still apply to their
+original scopes.
+
+Local verification used the procurement changes based on
+`1010842b3e0c440466211b0b70516837d71bb3ba`, standalone production Next.js,
+Chromium and disposable PostgreSQL 18.7. The 35 focused PostgreSQL tests
+verify viewer and cross-tenant denials, both entitlements, duplicate and
+different-payload handling, stock range rejection, and rollback and retry
+after an audit write failure. Chromium reloaded the workspace after dropping
+a committed receipt response and submitted the same quantity in decimal
+form. The replay returned HTTP 200. After the final delivery, the order and
+requisition were received, with 8.000 units received, 9.000 units on hand,
+two receipt rows and two movement rows. The cancellation also survived reload.
+Logs are in `final-commercial/follow-up-qualification` in the shared evidence
+directory. The browser retry covers reload in the same tab, and the API
+replay checks use the original key. Full first-customer and interrupted
+deployment qualification are pending.

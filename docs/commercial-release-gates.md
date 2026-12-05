@@ -1613,3 +1613,14 @@ created its synthetic customer as prospective, then tried to publish an
 agreement summary. Publication correctly requires an active customer. The
 browser suite now chooses Active during creation and checks the publication
 HTTP response as well as the displayed revision.
+
+### Purchase-order receipt and procurement regression
+
+For Gates 6 through 8, the receipt form now reuses a pending receipt key when
+reloaded in the same tab. Creation and receipt require the Purchasing and
+Inventory entitlements on the server. The receipt transaction rejects attempts
+to reuse the key with different receipt details and returns a conflict if a
+stock or line quantity would exceed its database range. Local isolated browser
+and PostgreSQL 18.7 tests verified recovery from a lost committed response
+and an aborted database transaction. See the [functionality audit](commercial-functionality-audit.md#purchase-order-qualification-reconciliation)
+for the tested base, procedure and persisted results.

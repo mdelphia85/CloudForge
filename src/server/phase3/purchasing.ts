@@ -214,22 +214,20 @@ export async function receivePurchaseOrderLine(
     throw new HttpError(403, "FORBIDDEN", "Only an administrator can authorize a receipt overage.");
   }
   return inTransaction(async (client) => {
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["purchase-receipt:" + key]);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`purchase-receipt:${user.organizationId}:${key}`]);
     const previous = await client.query<{
       id: string; purchase_order_line_id: string; purchase_order_id: string; location: string; bin: string;
+      quantity_matches: boolean; overage_authorized: boolean;
     }>(
-      "SELECT r.id,r.purchase_order_line_id,l.purchase_order_id,r.location,r.bin " +
+      "SELECT r.id,r.purchase_order_line_id,l.purchase_order_id,r.location,r.bin," +
+        "r.quantity=$3::numeric AS quantity_matches,r.overage_authorized_by IS NOT NULL AS overage_authorized " +
         "FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id WHERE r.idempotency_key=$1 AND r.organization_id=$2",
-      [key,user.organizationId],
+      [key,user.organizationId,quantity],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];
-      const quantityMatches = await client.query<{ matches: boolean }>(
-        "SELECT quantity=$1::numeric AS matches FROM purchase_receipts WHERE id=$2",
-        [quantity, row.id],
-      );
-      if (row.purchase_order_id !== orderId || row.purchase_order_line_id !== lineId || !quantityMatches.rows[0].matches ||
-          row.location !== location || row.bin !== bin) {
+      if (row.purchase_order_id !== orderId || row.purchase_order_line_id !== lineId || !row.quantity_matches ||
+          row.location !== location || row.bin !== bin || row.overage_authorized !== authorizeOverage) {
         throw new HttpError(409, "KEY_REUSED", "The receipt idempotency key was already used for different details.");
       }
       return { id: row.id, replayed: true };
@@ -257,11 +255,13 @@ export async function receivePurchaseOrderLine(
     if (!amount.rows[0].within_order && !authorizeOverage) {
       throw new HttpError(409, "RECEIPT_OVERAGE", "Receipt exceeds the ordered quantity; administrator authorization is required.");
     }
-    await client.query(
+    const stock = await client.query(
       "INSERT INTO inventory_stock(item_id,location,bin,on_hand,updated_by) VALUES($1,$2,$3,$4,$5) " +
-        "ON CONFLICT(item_id,location,bin) DO UPDATE SET on_hand=inventory_stock.on_hand+EXCLUDED.on_hand,updated_at=now(),updated_by=EXCLUDED.updated_by",
+        "ON CONFLICT(item_id,location,bin) DO UPDATE SET on_hand=inventory_stock.on_hand+EXCLUDED.on_hand,updated_at=now(),updated_by=EXCLUDED.updated_by " +
+        "WHERE inventory_stock.on_hand+EXCLUDED.on_hand<1000000000000",
       [row.item_id, location, bin, quantity, user.id],
     );
+    if (!stock.rowCount) throw new HttpError(409,"STOCK_LIMIT_EXCEEDED","The location and bin cannot hold the resulting quantity.");
     const movement = await client.query<{ id: string }>(
       "INSERT INTO inventory_movements(item_id,movement_type,quantity_delta,to_location,to_bin,reference,actor_user_id,idempotency_key) " +
         "VALUES($1,'receipt',$2::numeric,$3,$4,$5,$6,$7) RETURNING id",
@@ -272,19 +272,16 @@ export async function receivePurchaseOrderLine(
         "VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
       [lineId, quantity, location, bin, movement.rows[0].id, key, authorizeOverage ? user.id : null, user.id],
     );
-    await client.query(
-      "UPDATE purchase_order_lines SET received_qty=received_qty+$2::numeric WHERE id=$1",
+    const received = await client.query(
+      "UPDATE purchase_order_lines SET received_qty=received_qty+$2::numeric WHERE id=$1 AND received_qty+$2::numeric<1000000000000",
       [lineId, quantity],
     );
+    if (!received.rowCount) throw new HttpError(409,"RECEIPT_LIMIT_EXCEEDED","The purchase order line cannot record the resulting quantity.");
     const pending = await client.query(
       "SELECT 1 FROM purchase_order_lines WHERE purchase_order_id=$1 AND received_qty<ordered_qty LIMIT 1",
       [orderId],
     );
-    const anyReceived = await client.query(
-      "SELECT 1 FROM purchase_order_lines WHERE purchase_order_id=$1 AND received_qty>0 LIMIT 1",
-      [orderId],
-    );
-    const status = pending.rowCount ? (anyReceived.rowCount ? "partially_received" : row.status) : "received";
+    const status = pending.rowCount ? "partially_received" : "received";
     await client.query("UPDATE purchase_orders SET status=$2,updated_at=now() WHERE id=$1", [orderId, status]);
     await syncPurchaseRequest(client,user,orderId,row.purchase_request_id,status === "received" ? "received" : "ordered");
     // A maintenance receipt replenishes inventory. Its project material cost

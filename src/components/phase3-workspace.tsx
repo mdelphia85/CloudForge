@@ -8,8 +8,7 @@ import { fetchOperationsOverview } from "@/lib/operations-overview";
 import type { LicenseModule } from "@/server/licensing";
 
 type Row = Record<string, unknown>;
-type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
-type ReceiptAttempt = { fingerprint: string; key: string; pending: boolean };
+type User = { id: string; organizationId: string; displayName: string; role: "admin" | "operator" | "viewer" };
 type Tab = "purchasing" | "engineering" | "projects" | "production" | "service";
 
 const tabs: { id: Tab; label: string; modules: LicenseModule[] }[] = [
@@ -118,7 +117,8 @@ export default function Phase3Workspace() {
   const [dependencyType, setDependencyType] = useState<"task" | "milestone">("task");
   const [reservationKind, setReservationKind] = useState<"project" | "production_job" | "field_service_job">("project");
   const [busy, setBusy] = useState(false);
-  const receiptAttempts = useRef(new Map<string, ReceiptAttempt>());
+  const receiptKeys = useRef(new Map<string, string>());
+  const pendingReceiptLines = useRef(new Set<string>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -229,29 +229,44 @@ export default function Phase3Workspace() {
 
   async function receiveOrderLine(event: FormEvent<HTMLFormElement>, orderId: string, lineId: string) {
     event.preventDefault();
-    const previous = receiptAttempts.current.get(lineId);
-    if (previous?.pending) return;
+    if (!user || pendingReceiptLines.current.has(lineId)) return;
+    pendingReceiptLines.current.add(lineId);
 
     const form = event.currentTarget;
     const fields = new FormData(form);
     const receipt = {
-      lineId, quantity: fields.get("quantity"), location: fields.get("location"), bin: fields.get("bin"),
+      lineId, quantity: String(fields.get("quantity") ?? ""),
+      location: String(fields.get("location") ?? "").trim(), bin: String(fields.get("bin") ?? "").trim(),
       authorizeOverage: fields.get("authorizeOverage") === "on",
     };
-    const fingerprint = JSON.stringify(receipt);
-    // An unchanged retry may follow a completed write whose response was lost.
-    const key = previous?.fingerprint === fingerprint ? previous.key : crypto.randomUUID();
-    const attempt = { fingerprint, key, pending: true };
-    receiptAttempts.current.set(lineId, attempt);
+    const [whole, fraction = ""] = receipt.quantity.split(".");
+    const quantity = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}`;
+    const fingerprint = JSON.stringify([user.organizationId, user.id, orderId, { ...receipt, quantity }]);
     try {
+      let storageKey: string | undefined;
+      let savedKey: string | null = null;
+      // Keep only a fingerprint and replay key in this tab, even if a committed response is lost before a reload.
+      try {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint));
+        storageKey = "cloudforge.purchase-receipt." + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,"0")).join("");
+        savedKey = sessionStorage.getItem(storageKey);
+      } catch { /* The open workspace still tracks retries when browser storage is unavailable. */ }
+      const key = receiptKeys.current.get(fingerprint) ?? savedKey ?? crypto.randomUUID();
+      receiptKeys.current.set(fingerprint, key);
+      if (storageKey) {
+        try { sessionStorage.setItem(storageKey, key); } catch { /* Keep the in-memory key. */ }
+      }
       const result = await mutate(`/api/operations/purchase-orders/${orderId}/receive`,
         { ...receipt, idempotencyKey: key }, "Receipt posted to inventory.");
       if (result) {
-        receiptAttempts.current.delete(lineId);
+        receiptKeys.current.delete(fingerprint);
+        if (storageKey) {
+          try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage may be disabled. */ }
+        }
         form.reset();
       }
     } finally {
-      attempt.pending = false;
+      pendingReceiptLines.current.delete(lineId);
     }
   }
 
@@ -360,7 +375,7 @@ export default function Phase3Workspace() {
             {lines.map((line) => <div key={String(line.id)} className="grid gap-3 border-t py-3 text-xs md:grid-cols-6">
               <span>{value(line, "sku")} · {value(line, "itemName")}</span>
               <span>Ordered {value(line, "orderedQty")}</span><span>Received {value(line, "receivedQty")}</span>
-              {canEdit && ["submitted", "ordered", "partially_received"].includes(status) &&
+              {canEdit && canUseInventory && ["submitted", "ordered", "partially_received"].includes(status) &&
                 <form onSubmit={(event) => void receiveOrderLine(event, String(order.id), String(line.id))}
                   className="grid gap-2 md:col-span-3 md:grid-cols-4">
                   <input name="quantity" type="number" step="0.001" min="0.001" required aria-label="Received quantity" placeholder="Receive qty" className="rounded border px-2 py-1"/>

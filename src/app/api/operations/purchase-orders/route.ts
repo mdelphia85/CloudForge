@@ -27,4 +27,4 @@ async function handlePOST(request: Request) {
 }
 
 export const GET = withOrganizationRoute(handleGET);
-export const POST = withOrganizationRoute(handlePOST);
+export const POST = withOrganizationRoute(handlePOST, "staff", "inventory");

@@ -105,6 +105,15 @@ describe("Phase 3 cross-department workflows", () => {
     const lineId = (await testPool().query("SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1", [orderId])).rows[0].id as string;
     const firstKey = movementKey() + "-receipt-a";
     const firstReceipt = { lineId, quantity: "4", location: "Main warehouse", bin: "A-01", idempotencyKey: firstKey };
+    const warehouseBin = "WHERE item_id=$1 AND location='Main warehouse' AND bin='A-01'";
+    await testPool().query(`UPDATE inventory_stock SET on_hand=999999999999.999 ${warehouseBin}`, [itemId]);
+    try {
+      expect(await dynamicCall(receive.POST, { id: orderId }, {
+        method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
+      })).toMatchObject({ status: 409, body: { code: "STOCK_LIMIT_EXCEEDED" } });
+      expect((await testPool().query(`SELECT on_hand::text FROM inventory_stock ${warehouseBin}`, [itemId])).rows)
+        .toEqual([{on_hand:"999999999999.999"}]);
+    } finally { await testPool().query(`UPDATE inventory_stock SET on_hand=10 ${warehouseBin}`, [itemId]); }
     await testPool().query(
       "ALTER TABLE audit_events ADD CONSTRAINT test_reject_purchase_audit CHECK (action <> 'purchase_order.received') NOT VALID",
     );
