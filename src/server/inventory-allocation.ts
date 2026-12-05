@@ -5,13 +5,33 @@ import { HttpError } from "@/server/errors";
 export type ReservationTarget =
   | { kind: "project"; id: string }
   | { kind: "production_job"; id: string; projectId?: string }
-  | { kind: "field_service_job"; id: string; projectId?: string };
+  | { kind: "field_service_job"; id: string; projectId?: string }
+  | { kind: "maintenance_work_order"; id: string };
 
 const targetColumn: Record<ReservationTarget["kind"], string> = {
   project: "project_id",
   production_job: "production_job_id",
   field_service_job: "field_service_job_id",
+  maintenance_work_order: "maintenance_work_order_id",
 };
+
+type StockLocation = { itemId: string; location: string; bin: string; quantity: string };
+
+export async function requireReservableStock(client: PoolClient, { itemId, location, bin, quantity }: StockLocation) {
+  const stock = await client.query<{ on_hand: string }>(
+    "SELECT on_hand::text FROM inventory_stock WHERE item_id=$1 AND location=$2 AND bin=$3 FOR UPDATE",
+    [itemId, location, bin],
+  );
+  if (!stock.rowCount) throw new HttpError(409, "INSUFFICIENT_STOCK", "No stock exists in this location and bin.");
+  const available = await client.query<{ sufficient: boolean }>(
+    `SELECT $1::numeric-COALESCE(SUM(quantity-consumed_qty),0)>=$2::numeric AS sufficient
+       FROM inventory_reservations WHERE item_id=$3 AND location=$4 AND bin=$5 AND status='reserved'`,
+    [stock.rows[0].on_hand, quantity, itemId, location, bin],
+  );
+  if (!available.rows[0].sufficient) {
+    throw new HttpError(409, "INSUFFICIENT_AVAILABLE_STOCK", "The requested quantity is not available after active reservations.");
+  }
+}
 
 export async function deductAvailableStock(
   client: PoolClient,
@@ -30,12 +50,12 @@ export async function deductAvailableStock(
     throw new HttpError(409, "INSUFFICIENT_STOCK", "No stock is available in this location and bin.");
   }
 
-  const filter = !target ? "false" : target.kind === "project"
-    ? "project_id=$4"
-    : `(${targetColumn[target.kind]}=$4 OR ($5::uuid IS NOT NULL AND project_id=$5))`;
+  const projectId = target && "projectId" in target ? target.projectId : undefined;
+  const filter = !target ? "false" : projectId
+    ? `(${targetColumn[target.kind]}=$4 OR project_id=$5)`
+    : `${targetColumn[target.kind]}=$4`;
   const reservedParams = !target ? [itemId, location, bin] :
-    target.kind === "project" ? [itemId, location, bin, target.id] :
-      [itemId, location, bin, target.id, target.projectId ?? null];
+    projectId ? [itemId, location, bin, target.id, projectId] : [itemId, location, bin, target.id];
   const reserved = await client.query<{ total: string; target: string }>(
     "SELECT COALESCE(SUM(quantity-consumed_qty),0)::text AS total, " +
       `COALESCE(SUM(quantity-consumed_qty) FILTER (WHERE ${filter}),0)::text AS target ` +
@@ -60,12 +80,10 @@ export async function deductAvailableStock(
   );
 
   if (!target || Number(reserved.rows[0].target) === 0) return;
-  const allocationPriority = target.kind === "project" ? "" : `CASE WHEN ${targetColumn[target.kind]}=$4 THEN 0 ELSE 1 END, `;
-  const allocationFilter = target.kind === "project" ? "project_id=$4" :
-    `(${targetColumn[target.kind]}=$4 OR ($5::uuid IS NOT NULL AND project_id=$5))`;
+  const allocationPriority = projectId ? `CASE WHEN ${targetColumn[target.kind]}=$4 THEN 0 ELSE 1 END, ` : "";
   const rows = await client.query<{ id: string; remaining: string }>(
     "SELECT id,(quantity-consumed_qty)::text AS remaining FROM inventory_reservations " +
-      `WHERE item_id=$1 AND location=$2 AND bin=$3 AND status='reserved' AND ${allocationFilter} ` +
+      `WHERE item_id=$1 AND location=$2 AND bin=$3 AND status='reserved' AND ${filter} ` +
       `ORDER BY ${allocationPriority}created_at,id FOR UPDATE`,
     reservedParams,
   );

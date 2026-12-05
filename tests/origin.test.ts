@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requireSameOrigin } from "@/server/errors";
+import { errorResponse, requireSameOrigin } from "@/server/errors";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -50,4 +50,21 @@ describe("same-origin validation", () => {
     expect(() => requireSameOrigin(local("http://localhost:3001")))
       .toThrow(expect.objectContaining({ status: 403, code: "INVALID_ORIGIN" }));
   });
+});
+
+it("keeps internal exception details out of the response and application log", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const exception = Object.assign(new Error("synthetic database exception"), {
+      detail: "synthetic row data",
+    });
+    const response = errorResponse(exception);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: "The request could not be completed.", code: "INTERNAL_ERROR",
+    });
+    expect(log.mock.calls).toEqual([["Unhandled API error."]]);
+  } finally {
+    log.mockRestore();
+  }
 });

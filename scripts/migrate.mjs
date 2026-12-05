@@ -12,19 +12,24 @@ if (!connectionString) {
 }
 
 const pool = new Pool({ connectionString });
-const lockClient = await pool.connect();
+let lockClient;
+let locked = false;
+let migrationName;
 try {
+  lockClient = await pool.connect();
+  await lockClient.query("SELECT pg_advisory_lock(208451190)");
+  locked = true;
   await lockClient.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       name text PRIMARY KEY,
       applied_at timestamptz NOT NULL DEFAULT now()
     )
   `);
-  await lockClient.query("SELECT pg_advisory_lock(208451190)");
 
   const directory = join(process.cwd(), "migrations");
   const files = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
   for (const name of files) {
+    migrationName = name;
     const alreadyApplied = await lockClient.query("SELECT 1 FROM schema_migrations WHERE name = $1", [name]);
     if (alreadyApplied.rowCount) continue;
 
@@ -38,17 +43,27 @@ try {
     } catch (error) {
       try {
         await lockClient.query("ROLLBACK");
-      } catch (rollbackError) {
-        console.error("Migration rollback failed.", rollbackError);
+      } catch {
+        console.error("Migration rollback failed.");
       }
       throw error;
     }
   }
+} catch (error) {
+  const code = typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code)
+    ? " (SQLSTATE " + error.code + ")" : "";
+  console.error(migrationName ? `Migration ${migrationName} failed${code}.` : `Database migration setup failed${code}.`);
+  process.exitCode = 1;
 } finally {
-  try {
-    await lockClient.query("SELECT pg_advisory_unlock(208451190)");
-  } finally {
-    lockClient.release();
-    await pool.end();
+  if (lockClient) {
+    try {
+      if (locked) await lockClient.query("SELECT pg_advisory_unlock(208451190)");
+    } catch {
+      console.error("Unable to release the database migration lock.");
+      process.exitCode = 1;
+    } finally {
+      lockClient.release();
+    }
   }
+  await pool.end();
 }

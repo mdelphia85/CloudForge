@@ -4,12 +4,10 @@ import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import type { AuthenticatedUser } from "@/server/auth";
 import { initializeSimulatedTelemetry } from "@/server/phase4/default-tags";
+import { OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
 
-export type Resource = "projects" | "tasks" | "assets" | "bom" | "documents" |
-  "production" | "purchasing" | "service";
-export const RESOURCES: Resource[] = [
-  "projects", "tasks", "assets", "bom", "documents", "production", "purchasing", "service",
-];
+export type Resource = OperationsResource;
+export const RESOURCES = Object.keys(OPERATIONS_RESOURCE_MODULES) as Resource[];
 
 type FieldType = "text" | "uuid" | "positive" | "date" | "choice" | "sku";
 type Field = { key: string; type: FieldType; required?: boolean; max?: number; values?: readonly string[] };
@@ -61,7 +59,7 @@ const SPECS: Record<Resource, ResourceSpec> = {
     table: "engineering_documents", label: "engineering document",
     fields: [
       field("project_id","uuid"),field("asset_id","uuid"),field("title","text",true),
-      field("kind","choice",true,0,["drawing","spec","bom","manual","sop","plc","hmi","other"]),
+      field("kind","choice",true,0,["drawing","spec","bom","manual","sop","plc","hmi","electrical_schematic","mechanical_schematic","other"]),
     ],
     read: "SELECT d.*,p.code AS project_code,a.asset_tag, (SELECT COUNT(*)::int FROM engineering_revisions r WHERE r.document_id=d.id) AS revisions, (SELECT max(revision) FROM engineering_revisions r WHERE r.document_id=d.id AND r.status='approved') AS approved_revision FROM engineering_documents d LEFT JOIN projects p ON p.id=d.project_id LEFT JOIN engineering_assets a ON a.id=d.asset_id ORDER BY d.created_at DESC LIMIT 200",
   },
@@ -81,7 +79,11 @@ const SPECS: Record<Resource, ResourceSpec> = {
       field("quantity","positive",true),field("supplier","text",false,200),
       field("reference","text",false,120),field("needed_by","date"),
     ],
-    read: "SELECT r.*,p.code AS project_code,i.sku,i.name AS item_name,i.unit FROM purchase_requests r LEFT JOIN projects p ON p.id=r.project_id JOIN inventory_items i ON i.id=r.item_id ORDER BY r.created_at DESC LIMIT 200",
+    read: "SELECT r.id,r.project_id,r.item_id,r.quantity,r.supplier,r.status,r.reference,r.needed_by,r.created_by,r.created_at,r.updated_at, " +
+      "r.organization_id,r.request_origin,r.maintenance_work_order_id,p.code AS project_code,i.sku,i.name AS item_name,i.unit,po.po_number AS linked_po_number " +
+      "FROM purchase_requests r LEFT JOIN projects p ON p.id=r.project_id JOIN inventory_items i ON i.id=r.item_id " +
+      "LEFT JOIN purchase_orders po ON po.organization_id=r.organization_id AND po.purchase_request_id=r.id AND po.status<>'cancelled' " +
+      "ORDER BY r.created_at DESC LIMIT 200",
   },
   service: {
     table: "field_service_jobs", label: "field service job",
@@ -145,20 +147,57 @@ function parseValue(value: unknown, rule: Field): unknown {
 
 export async function audit(client: PoolClient, user: AuthenticatedUser, action: string, entityType: string, entityId: string, details: Record<string, unknown> = {}) {
   await client.query(
-    "INSERT INTO audit_events (actor_user_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5::jsonb)",
-    [user.id,action,entityType,entityId,JSON.stringify(details)],
+    "INSERT INTO audit_events (actor_user_id,organization_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5,$6::jsonb)",
+    [user.id,user.organizationId,action,entityType,entityId,JSON.stringify(details)],
   );
 }
 
-export async function listResource(resource: Resource, user: AuthenticatedUser): Promise<Record<string,unknown>[]> {
-  const result = resource === "service"
-    ? await getPool().query(SPECS[resource].read, [user.role === "viewer" ? user.id : null])
-    : await getPool().query(SPECS[resource].read);
+// All operational overview lists must be filtered by the organization derived
+// from the authenticated session, never by an unverified request parameter.
+const RESOURCE_ALIAS: Record<Resource,string> = {
+  projects:"p",tasks:"t",assets:"a",bom:"b",documents:"d",
+  production:"j",purchasing:"r",service:"s",
+};
+
+export async function listResource(
+  resource: Resource,
+  user: AuthenticatedUser,
+  database: Pick<PoolClient, "query"> = getPool(),
+): Promise<Record<string,unknown>[]> {
+  const read=SPECS[resource].read;
+  const alias=RESOURCE_ALIAS[resource];
+  const order=read.lastIndexOf(" ORDER BY ");
+  if(order<0) throw new Error("Unscoped resource query cannot be executed.");
+  const prefix=read.slice(0,order);
+  const suffix=read.slice(order);
+  // service already has $1 for assigned technician. Other reads have no placeholders.
+  const sql=resource==="service"
+    ? prefix+" AND s.organization_id=$2"+suffix
+    : prefix+" WHERE "+alias+".organization_id=$1"+suffix;
+  const parameters=resource==="service"
+    ? [user.role==="viewer"?user.id:null,user.organizationId]
+    : [user.organizationId];
+  const result=await database.query(sql,parameters);
   return result.rows;
 }
-export async function listOverview(user: AuthenticatedUser): Promise<Record<Resource,Record<string,unknown>[]>> {
-  const entries = await Promise.all(RESOURCES.map(async resource => [resource, await listResource(resource, user)] as const));
-  return Object.fromEntries(entries) as Record<Resource,Record<string,unknown>[]>;
+export async function listOverview(
+  user: AuthenticatedUser,
+  licensedModules?: ReadonlySet<string>,
+): Promise<Record<Resource,Record<string,unknown>[]>> {
+  const overview = Object.fromEntries<Record<string, unknown>[]>(RESOURCES.map(resource => [resource, []])) as
+    Record<Resource, Record<string, unknown>[]>;
+  const allowed = RESOURCES.filter(resource =>
+    !licensedModules || licensedModules.has(OPERATIONS_RESOURCE_MODULES[resource]));
+  if (allowed.length) {
+    // Keep the verified tenant scope on one connection instead of queuing a
+    // separate pool checkout and transaction for every overview resource.
+    await inTransaction(async client => {
+      for (const resource of allowed) {
+        overview[resource] = await listResource(resource, user, client);
+      }
+    });
+  }
+  return overview;
 }
 
 export async function createResource(resource: Resource, payload: Record<string,unknown>, user: AuthenticatedUser) {
@@ -184,10 +223,48 @@ export async function createResource(resource: Resource, payload: Record<string,
     const skuAt = spec.fields.findIndex(x=>x.key==="sku");
     if (skuAt >= 0) {
       const i = fields.indexOf("item_id");
-      const item = await client.query<{id:string}>("SELECT id FROM inventory_items WHERE sku = $1 AND is_active=true",[values[i]]);
+      const item = await client.query<{id:string}>("SELECT id FROM inventory_items WHERE sku = $1 AND organization_id=$2 AND is_active=true",[values[i],user.organizationId]);
       if (!item.rowCount) throw new HttpError(400,"SKU_NOT_FOUND","Add the SKU to inventory first.");
       values[i]=item.rows[0].id;
     }
+    // Verify every cross-record association is inside the active organization.
+    const ownerReferences=new Set(["owner_user_id","assignee_id","assigned_to"]);
+    const entityReferences: Record<string,string> = {
+      project_id:"projects",asset_id:"engineering_assets",
+    };
+    for (let index=0;index<fields.length;index++) {
+      const key=fields[index],reference=values[index];
+      if (reference===undefined || reference===null) continue;
+      const table=entityReferences[key];
+      if (table) {
+        const found=await client.query(
+          "SELECT 1 FROM "+table+" WHERE id=$1 AND organization_id=$2",
+          [reference,user.organizationId],
+        );
+        if (!found.rowCount) throw new HttpError(400,"INVALID_REFERENCE",
+          "The selected "+key+" does not belong to your organization.");
+      } else if (ownerReferences.has(key)) {
+        const found=await client.query(
+          "SELECT 1 FROM organization_memberships WHERE user_id=$1 AND organization_id=$2",
+          [reference,user.organizationId],
+        );
+        if (!found.rowCount) throw new HttpError(400,"INVALID_REFERENCE",
+          "The selected user does not belong to your organization.");
+      }
+    }
+    if (resource==="documents" && fields.includes("project_id") && fields.includes("asset_id")) {
+      const projectId=values[fields.indexOf("project_id")];
+      const assetId=values[fields.indexOf("asset_id")];
+      const check=await client.query<{project_id:string|null}>(
+        "SELECT project_id FROM engineering_assets WHERE id=$1 AND organization_id=$2",
+        [assetId,user.organizationId],
+      );
+      if (check.rows[0]?.project_id && check.rows[0].project_id!==projectId) {
+        throw new HttpError(400,"INVALID_REFERENCE","Equipment belongs to another project.");
+      }
+    }
+    fields.push("organization_id");
+    values.push(user.organizationId);
     fields.push(resource === "bom" ? "added_by" : "created_by");
     values.push(user.id);
     const columns = fields.join(",");
@@ -197,7 +274,7 @@ export async function createResource(resource: Resource, payload: Record<string,
       values,
     );
     const id=result.rows[0].id;
-    if (resource === "assets") await initializeSimulatedTelemetry(client,id,user.id);
+    if (resource === "assets") await initializeSimulatedTelemetry(client,id,user.id,user.organizationId);
     await audit(client,user,spec.label+".created",spec.table,id);
     return {id};
   });
@@ -227,10 +304,20 @@ export async function updateStatus(resource: Resource, id: string, next: unknown
   if (!allowed || typeof next !== "string") throw new HttpError(400,"INVALID_STATUS","This status cannot be edited here.");
   return inTransaction(async client=>{
     const table = SPECS[resource].table;
-    const found = await client.query<{status:string}>("SELECT status FROM "+table+" WHERE id=$1 FOR UPDATE",[id]);
+    const found = await client.query<{status:string}>("SELECT status FROM "+table+" WHERE id=$1 AND organization_id=$2 FOR UPDATE",[id,user.organizationId]);
     if (!found.rowCount) throw new HttpError(404,"NOT_FOUND","Record not found.");
     const old=found.rows[0].status;
     if (old === next) return {id,status:old};
+    if (resource === "purchasing") {
+      const { rows: [request] } = await client.query<{ maintenance_work_order_id: string | null; linked: boolean }>(
+        `SELECT r.maintenance_work_order_id,EXISTS (
+            SELECT 1 FROM purchase_orders po WHERE po.organization_id=r.organization_id AND po.purchase_request_id=r.id AND po.status<>'cancelled'
+          ) AS linked FROM purchase_requests r WHERE r.organization_id=$1 AND r.id=$2`, [user.organizationId,id],
+      );
+      if (request.linked || (request.maintenance_work_order_id && next !== "cancelled")) {
+        throw new HttpError(409,"REQUISITION_LINKED_TO_ORDER","Use the purchase order workflow to record ordering and receiving for this requisition.");
+      }
+    }
     if (!allowed[old]?.includes(next)) throw new HttpError(409,"INVALID_TRANSITION","Status cannot change from "+old+" to "+next+".");
     if (resource === "tasks" && next === "done") {
       const pending = await client.query(
@@ -240,7 +327,7 @@ export async function updateStatus(resource: Resource, id: string, next: unknown
       );
       if (pending.rowCount) throw new HttpError(409,"DEPENDENCY_PENDING","Complete prerequisite tasks before marking this task done.");
     }
-    await client.query("UPDATE "+table+" SET status=$2"+(resource==="service"?"":",updated_at=now()")+" WHERE id=$1",[id,next]);
+    await client.query("UPDATE "+table+" SET status=$2"+(resource==="service"?"":",updated_at=now()")+" WHERE id=$1 AND organization_id=$3",[id,next,user.organizationId]);
     if (resource === "service") {
       await client.query(
         "INSERT INTO field_service_updates(service_job_id,update_type,status,notes,actor_id) " +

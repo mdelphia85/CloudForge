@@ -1,8 +1,11 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
+import LocalDictation from "@/components/local-dictation";
 
 type Row = Record<string, unknown>;
 type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
@@ -53,18 +56,26 @@ function seconds(value: number | null): string {
   return `${hours}h ${minutes}m`;
 }
 
+function localDateTime(value: unknown) {
+  if (typeof value !== "string") return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
 function Panel({ children, title, className = "" }: { children: ReactNode; title: string; className?: string }) {
-  return <section className={`rounded-xl border border-slate-200 bg-white p-5 shadow-sm ${className}`}>
+  return <section className={`min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm ${className}`}>
     <h2 className="mb-4 text-base font-bold text-slate-800">{title}</h2>{children}
   </section>;
 }
 
-function Field({ label, name, type = "text", required = false, defaultValue, min, step }: {
-  label: string; name: string; type?: string; required?: boolean; defaultValue?: string; min?: string; step?: string;
+function Field({ label, name, type = "text", required = false, defaultValue, min, step, maxLength }: {
+  label: string; name: string; type?: string; required?: boolean; defaultValue?: string; min?: string; step?: string; maxLength?: number;
 }) {
   return <label className="block text-xs font-semibold text-slate-700">
     <span className="mb-1 block">{label}{required ? " *" : ""}</span>
-    <input name={name} type={type} required={required} defaultValue={defaultValue} min={min} step={step}
+    <input name={name} type={type} required={required} defaultValue={defaultValue} min={min} step={step} maxLength={maxLength}
       className="h-10 w-full rounded-md border border-slate-300 px-2 text-sm"/>
   </label>;
 }
@@ -92,7 +103,7 @@ function Select({ label, name, options, required = false, defaultValue = "" }: {
   </label>;
 }
 
-export default function EquipmentWorkspace() {
+export default function EquipmentWorkspace({ monitoring = false }: { monitoring?: boolean }) {
   const [user, setUser] = useState<User | null>(null);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [plans, setPlans] = useState<Row[]>([]);
@@ -109,6 +120,8 @@ export default function EquipmentWorkspace() {
   const [selectedAssetId, setSelectedAssetId] = useState("");
   const [selectedTagId, setSelectedTagId] = useState("");
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState("");
+  const [maintenanceIntakeKey, setMaintenanceIntakeKey] = useState("");
+  const [workDescription, setWorkDescription] = useState("");
   const [workOrderDetail, setWorkOrderDetail] = useState<Row | null>(null);
   const [windowDays, setWindowDays] = useState(30);
   const [simulationMode, setSimulationMode] = useState("normal");
@@ -120,7 +133,8 @@ export default function EquipmentWorkspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const canManage = user?.role === "admin" || user?.role === "operator";
+  const role = user?.role;
+  const canManage = role === "admin" || role === "operator";
   const selectedAsset = equipment.find((item) => item.id === selectedAssetId) ?? null;
   const selectedWorkOrder = workOrders.find((item) => item.id === selectedWorkOrderId) ?? null;
   const selectedTelemetry = telemetry?.assetId === selectedAssetId && (!sourceChoice || telemetry.provider === sourceChoice) ? telemetry : null;
@@ -128,51 +142,73 @@ export default function EquipmentWorkspace() {
   const selectedDowntime = downtimeAssetId === selectedAssetId ? downtime : [];
   const selectedEquipmentDetail = detailAssetId === selectedAssetId ? equipmentDetail : null;
 
-  const refresh = useCallback(async () => {
-    if (!user) return;
+  const loadDashboard = useCallback(async () => {
+    if (!role) return null;
     const [equipmentData, workOrderData, analyticsData] = await Promise.all([
       api<{ equipment: Equipment[] }>("/api/operations/equipment"),
       api<{ workOrders: WorkOrder[] }>("/api/operations/maintenance/work-orders"),
       api<Analytics>(`/api/operations/analytics/reliability?days=${windowDays}`),
     ]);
-    setEquipment(equipmentData.equipment);
-    setWorkOrders(workOrderData.workOrders);
-    setAnalytics(analyticsData);
-    if (user.role === "admin") {
-      setGateways((await api<{ gateways: Row[] }>("/api/gateways")).gateways);
-    }
-    if (canManage) {
-      const [planData, optionData] = await Promise.all([
+    const gateways = role === "admin" ? (await api<{ gateways: Row[] }>("/api/gateways")).gateways : null;
+    const maintenance = canManage ? await Promise.all([
         api<{ plans: Row[] }>("/api/operations/maintenance/plans"),
         api<Options>("/api/operations/maintenance/options"),
-      ]);
-      setPlans(planData.plans);
-      setOptions(optionData);
+      ]) : null;
+    return { equipmentData, workOrderData, analyticsData, gateways, maintenance };
+  }, [canManage, role, windowDays]);
+
+  const showDashboard = useCallback((data: Awaited<ReturnType<typeof loadDashboard>>) => {
+    if (!data) return;
+    setEquipment(data.equipmentData.equipment);
+    setWorkOrders(data.workOrderData.workOrders);
+    setAnalytics(data.analyticsData);
+    if (data.gateways) setGateways(data.gateways);
+    if (data.maintenance) {
+      const [plans, options] = data.maintenance;
+      setPlans(plans.plans);
+      setOptions(options);
     }
-    if (!selectedAssetId && equipmentData.equipment[0]) setSelectedAssetId(equipmentData.equipment[0].id);
-  }, [canManage, selectedAssetId, user, windowDays]);
+    const firstAssetId = data.equipmentData.equipment[0]?.id;
+    if (firstAssetId) setSelectedAssetId((current) => current || firstAssetId);
+  }, []);
+
+  const refresh = useCallback(async () => showDashboard(await loadDashboard()), [loadDashboard, showDashboard]);
 
   useEffect(() => {
     let active = true;
-    void api<{ user: User | null }>("/api/auth/status").then(async (result) => {
+    void api<{ user: User | null }>("/api/auth/status").then((result) => {
       if (!active) return;
       setUser(result.user);
-      if (result.user) await refresh();
+      if (!result.user) setLoading(false);
+    }).catch((reason: unknown) => {
+      if (!active) return;
+      setError(reason instanceof Error ? reason.message : "Unable to load equipment operations.");
+      setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!role) return;
+    let active = true;
+    void loadDashboard().then((data) => {
+      if (active) showDashboard(data);
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Unable to load equipment operations.");
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [refresh]);
+  }, [loadDashboard, role, showDashboard]);
 
-  const loadTelemetry = useCallback(async () => {
+  const loadTelemetry = useCallback(async (signal?: AbortSignal) => {
     if (!selectedAssetId) return;
     const [status, downtimeData, alarms] = await Promise.all([
-      api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`),
-      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`),
-      api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`),
+      api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`, { signal }),
+      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`, { signal }),
+      api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`, { signal }),
     ]);
+    if (signal?.aborted) return;
     setTelemetry(status);
     setAlarmData({ assetId: selectedAssetId, ...alarms });
     setDowntime(downtimeData.downtime);
@@ -183,36 +219,24 @@ export default function EquipmentWorkspace() {
   }, [selectedAssetId, sourceChoice]);
 
   useEffect(() => {
-    let active = true;
     if (!selectedAssetId) return;
-    void Promise.all([
-      api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`),
-      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`),
-      api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`),
-    ]).then(([status, downtimeData, alarms]) => {
-      if (!active) return;
-      setTelemetry(status);
-      setAlarmData({ assetId: selectedAssetId, ...alarms });
-      setDowntime(downtimeData.downtime);
-      setDowntimeAssetId(selectedAssetId);
-      setSelectedTagId((current) => current && status.tags.some((tag) => tag.id === current)
-        ? current
-        : String(status.tags.find((tag) => tag.semanticType === "metric" && tag.dataType === "number")?.id ?? ""));
-    }).catch((reason: unknown) => {
-      if (active) setError(reason instanceof Error ? reason.message : "Unable to load equipment telemetry.");
-    });
-    return () => { active = false; };
-  }, [selectedAssetId, sourceChoice]);
-
-  useEffect(() => {
-    if (!selectedAssetId) return;
-    const timer = setInterval(() => {
-      void loadTelemetry().catch((reason: unknown) => {
-        setTelemetry(null);
-        setError(reason instanceof Error ? reason.message : "Unable to refresh telemetry.");
-      });
-    }, 15_000);
-    return () => clearInterval(timer);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        await loadTelemetry(controller.signal);
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          setTelemetry(null);
+          setAlarmData(null);
+          setError(reason instanceof Error ? reason.message : "Unable to refresh telemetry.");
+        }
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 15_000);
+      }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [loadTelemetry, selectedAssetId]);
 
   useEffect(() => {
@@ -330,17 +354,53 @@ export default function EquipmentWorkspace() {
     statusTag?.quality === "good" && statusTag.orderingState === "ordered";
   const machineState = stateLive ? statusTag?.value ?? "unknown" : "Unavailable";
   const ordersForAsset = workOrders.filter((order) => order.assetId === selectedAssetId);
-  const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[] } | null;
+  const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[];
+    attachments?: { id: string; fileName: string; bytes: number }[];
+    reservations?: { id: string; sku: string; location: string; bin: string; quantity: string; consumedQty: string; status: string }[];
+    canReserveParts?: boolean; canRequestParts?: boolean;
+    purchaseRequests?: { id: string; sku: string; quantity: string; status: string; neededBy: string | null; poNumber: string | null; orderStatus: string | null }[];
+    procedures?: { id: string; identifier: string; title: string; revision: number }[]; proceduresAvailable?: boolean } | null;
   const selectedOrderStatus = String(detail?.workOrder?.status ?? selectedWorkOrder?.status ?? "");
   const selectedOrderAssignee = String(detail?.workOrder?.assigned_to ?? selectedWorkOrder?.assignedTo ?? "");
+  const controlledOrder = detail?.workOrder?.controlled_workflow === true;
+  const availableWorkActions = controlledOrder && user ? maintenanceActions(selectedOrderStatus, user.role).filter(([key]) =>
+    key !== "verify" || (detail?.workOrder?.completed_by !== user.id && selectedOrderAssignee !== user.id),
+  ) : [];
+
+  function changeControlledOrder(action: MaintenanceAction, fields: object = {}) {
+    return api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...fields }),
+    });
+  }
   const selectedChecklist = detail?.checklist ?? [];
   const selectedParts = detail?.parts ?? [];
+  const reservations = detail?.reservations ?? [];
+  const pendingMaterialRequest = useRef<{ payload: string; key: string } | undefined>(undefined);
+  function submitMaterialRequest(event: FormEvent<HTMLFormElement>, action: "reserve" | "request_purchase") {
+    event.preventDefault();
+    const values = formValues(event.currentTarget);
+    const fields = action === "reserve"
+      ? { action, sku: values.sku, quantity: values.quantity, location: values.location, bin: values.bin }
+      : { action, sku: values.sku, quantity: values.quantity, neededBy: values.neededBy };
+    const payload = JSON.stringify([selectedWorkOrderId,fields]);
+    if (pendingMaterialRequest.current?.payload !== payload) pendingMaterialRequest.current = { payload, key: crypto.randomUUID() };
+    const attempt = pendingMaterialRequest.current;
+    void run(async () => {
+      await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...fields, idempotencyKey: attempt.key }),
+      });
+      if (pendingMaterialRequest.current === attempt) pendingMaterialRequest.current = undefined;
+    }, action === "reserve" ? "Parts reserved for this work order." : "Purchase requisition saved for this work order.");
+  }
   const selectedCosts = detail?.costs ?? [];
   const selectedEvents = detail?.events ?? [];
+  const attachments = detail?.attachments ?? [];
 
   if (loading) return <main className="grid min-h-screen place-items-center bg-slate-100 text-slate-600">Connecting to equipment operations…</main>;
   if (!user) return <main className="grid min-h-screen place-items-center bg-slate-100 p-5">
     <section className="max-w-md rounded-xl border bg-white p-8 text-center shadow-sm">
+      <CloudForgeBrand />
       <h1 className="text-xl font-bold">Sign in required</h1>
       <p className="my-4 text-sm text-slate-600">Sign in to view equipment, maintenance, and telemetry records.</p>
       <Link href="/" className="text-teal-700 underline">Go to sign in</Link>
@@ -352,11 +412,13 @@ export default function EquipmentWorkspace() {
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-200">CloudForge · Equipment operations</p>
-          <h1 className="mt-1 text-2xl font-bold">Equipment, maintenance & monitoring</h1>
+          <CloudForgeBrand />
+          <h1 className="mt-1 text-2xl font-bold">{monitoring ? "PLC Live Monitoring" : "Equipment, maintenance & monitoring"}</h1>
           <p className="mt-1 text-xs text-slate-300">Read-only equipment monitoring · simulator and customer gateway sources</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/operations" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">Integrated operations</Link>
+          {!monitoring && <Link href="/operations/plc-monitoring" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">PLC Live Monitoring</Link>}
           <Link href="/operations/phase3" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">Phase 3 workflows</Link>
           <Button tone="secondary" disabled={busy} onClick={reload}>Refresh</Button>
         </div>
@@ -368,7 +430,9 @@ export default function EquipmentWorkspace() {
       {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
-        <Panel title="Equipment register" className="min-w-0">
+        <Panel title="Equipment register">
+          {selectedAsset && <Link className="mb-3 inline-block text-sm text-teal-900 underline" href={"/operations/sop?equipment=" + selectedAsset.id}>Equipment procedures</Link>}
+
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <label className="min-w-[220px] flex-1 text-xs font-semibold">
               Selected equipment
@@ -496,6 +560,7 @@ export default function EquipmentWorkspace() {
         </Panel>
 
         <Panel title="Machine monitoring">
+          {monitoring && <p className="mb-3 text-sm text-slate-700">Readings refresh every 15 seconds. Simulator observations are labeled separately.</p>}
           {!selectedAsset && <p className="text-sm text-slate-500">Register or select equipment to view telemetry.</p>}
           {selectedAsset && <>
             <label className="mb-3 block text-xs font-semibold">Telemetry source
@@ -555,7 +620,7 @@ export default function EquipmentWorkspace() {
                   </svg> : <p className="py-8 text-center text-xs text-slate-500">At least two valid numeric samples are required to draw a trend.</p>}
                   <p className="text-[10px] text-slate-500">{selectedHistory.points.length} samples · bad-quality and non-numeric values are excluded from the chart.</p>
                 </figure>
-                <div className="mt-2 max-h-40 overflow-auto">
+                <div role="region" aria-label="Recent telemetry samples" tabIndex={0} className="equipment-scroll mt-2 max-h-40 overflow-auto focus-visible:outline-2 focus-visible:outline-teal-800">
                   <table className="w-full text-left text-[10px]">
                     <caption className="sr-only">Recent telemetry samples</caption>
                     <thead><tr><th className="p-1">Observed</th><th className="p-1">Value</th><th className="p-1">Quality / order</th></tr></thead>
@@ -578,6 +643,26 @@ export default function EquipmentWorkspace() {
                     () => api(`/api/operations/equipment/${selectedAsset.id}/alarms/${String(entry.id)}`, { method: "POST" }),
                     "Alarm acknowledged in CloudForge only.",
                   )}>Acknowledge</Button>}
+                  {canManage && <details className="my-2">
+                    <summary className="cursor-pointer font-semibold text-teal-900">Request condition-based maintenance</summary>
+                    <form className="mt-2 space-y-2" onSubmit={submit(async values => {
+                      const result = await api<{ id: string }>("/api/operations/maintenance/work-orders", {
+                        method: "POST", headers: { "content-type": "application/json" },
+                        body: JSON.stringify({
+                          assetId: selectedAsset.id, sourceAlarmId: entry.id, title: values.alarmWorkTitle,
+                          description: values.alarmWorkDescription, workType: "condition", controlledWorkflow: true,
+                          idempotencyKey: "alarm-" + String(entry.id),
+                        }),
+                      });
+                      setSelectedWorkOrderId(result.id);
+                    }, "Maintenance request linked to the alarm.")}>
+                      <Field label="Work request title" name="alarmWorkTitle" required />
+                      <label className="block">Observations and requested work
+                        <textarea name="alarmWorkDescription" required rows={2} maxLength={2000} className="mt-1 w-full rounded-md border p-2 text-sm" />
+                      </label>
+                      <Button type="submit" disabled={busy}>Submit alarm-linked request</Button>
+                    </form>
+                  </details>}
                   <details><summary>History</summary><ol>{(entry.events as Row[]).map((event, index) =>
                     <li key={`${String(event.at)}-${index}`}>{String(event.action)} · {format(event.at)} · {format(event.actor)} {event.value != null ? `· ${format(event.value)}` : ""}</li>
                   )}</ol></details>
@@ -648,6 +733,33 @@ export default function EquipmentWorkspace() {
 
       {user.role === "admin" && selectedAsset && <Panel title="Customer gateway administration">
         <p className="mb-3 text-xs text-slate-600">Register an Ed25519 public key and explicitly allowed tags. Never paste a private key or password here. One gateway source per equipment is supported.</p>
+        <details className="mb-4 rounded border p-3">
+          <summary className="cursor-pointer text-xs font-semibold">Configure a read-only telemetry tag</summary>
+          <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = new FormData(form);
+            void run(async () => {
+              await api(`/api/operations/equipment/${selectedAsset.id}/telemetry`, {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ tagName: data.get("tagName"), label: data.get("label"), dataType: data.get("dataType"),
+                  unit: data.get("unit"), allowCurrentGateway: data.has("allowCurrentGateway") }),
+              });
+              form.reset();
+            }, "Telemetry tag saved. Map its tag name in the customer gateway configuration.");
+          }}>
+            <Field label="Gateway tag name" name="tagName" required maxLength={120}/>
+            <Field label="Display label" name="label" required maxLength={160}/>
+            <Select label="Value type" name="dataType" required options={[
+              { value: "number", label: "Number" }, { value: "boolean", label: "Boolean" }, { value: "string", label: "Text" },
+            ]}/>
+            <Field label="Unit for numeric values" name="unit" maxLength={24}/>
+            {selectedTelemetry?.availableSources.includes("gateway") && <label className="text-xs sm:col-span-2">
+              <input type="checkbox" name="allowCurrentGateway"/> Allow the equipment’s registered gateway to report this tag
+            </label>}
+            <div><Button type="submit" disabled={busy}>Save telemetry tag</Button></div>
+          </form>
+        </details>
         <form className="grid gap-3 md:grid-cols-2" onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
@@ -698,8 +810,8 @@ export default function EquipmentWorkspace() {
         </li>)}</ul>
       </Panel>}
 
-      {canManage && <div className="grid gap-5 xl:grid-cols-2">
-        <Panel title="Preventive maintenance plans">
+      <div className={canManage ? "grid gap-5 xl:grid-cols-2" : "grid gap-5"}>
+        {canManage && <Panel title="Preventive maintenance plans">
           <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
             const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
             await api("/api/operations/maintenance/plans", {
@@ -742,7 +854,7 @@ export default function EquipmentWorkspace() {
               }, "Maintenance schedule checked.")}>Generate due work orders</Button>
             </div>
           </form>
-          <div className="mt-5 overflow-x-auto">
+          <div role="region" aria-label="Preventive maintenance schedule" tabIndex={0} className="equipment-scroll mt-5 overflow-x-auto focus-visible:outline-2 focus-visible:outline-teal-800">
             <table className="w-full text-left text-xs">
               <caption className="sr-only">Preventive maintenance schedule</caption>
               <thead><tr className="border-b text-[10px] uppercase text-slate-500"><th className="p-2">Equipment / plan</th><th className="p-2">Trigger</th><th className="p-2">Next due</th><th className="p-2">State</th><th className="p-2">Actions</th></tr></thead>
@@ -762,43 +874,55 @@ export default function EquipmentWorkspace() {
               {!plans.length && <tr><td className="p-3 text-slate-500" colSpan={5}>No maintenance plans yet.</td></tr>}</tbody>
             </table>
           </div>
-        </Panel>
+        </Panel>}
 
         <Panel title="Maintenance work orders">
-          <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
-            const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
-            await api("/api/operations/maintenance/work-orders", {
-              method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                assetId: values.assetId, title: values.title, description: values.description,
-                workType: values.workType, priority: values.priority, dueAt: values.dueAt ? new Date(String(values.dueAt)).toISOString() : undefined,
-                assignedTo: values.assignedTo || null, checklist,
-              }),
-            });
-          }, "Maintenance work order created.")}>
+          {canManage && <form className="grid gap-3 md:grid-cols-2" onSubmit={event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const values = formValues(form);
+            void run(async () => {
+              const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
+              const key = maintenanceIntakeKey || crypto.randomUUID();
+              setMaintenanceIntakeKey(key);
+              await api("/api/operations/maintenance/work-orders", {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  assetId: values.assetId, title: values.title, description: values.description,
+                  workType: values.workType, priority: values.priority, dueAt: values.dueAt ? new Date(String(values.dueAt)).toISOString() : undefined,
+                  assignedTo: values.assignedTo || null, checklist, controlledWorkflow: true, idempotencyKey: key,
+                }),
+              });
+              form.reset();
+              setWorkDescription("");
+              setMaintenanceIntakeKey("");
+            }, "Maintenance work request created.");
+          }}>
             <Select label="Equipment" name="assetId" required options={options.equipment.map((item) => ({
               value: String(item.id), label: `${String(item.assetTag)} · ${String(item.name)}`,
             }))}/>
             <Field label="Work order title" name="title" required/>
-            <Select label="Work type" name="workType" required options={[
-              { value: "preventive", label: "Preventive" }, { value: "corrective", label: "Corrective / repair" },
-            ]}/>
+            <Select label="Work type" name="workType" required options={maintenanceWorkTypes.map(value => ({ value, label: formatDisplayLabel(value) }))}/>
             <Select label="Priority" name="priority" options={["low","normal","high","critical"].map((value) => ({ value,label:value }))}/>
             <Field label="Due date/time" name="dueAt" type="datetime-local"/>
             <Select label="Assignee" name="assignedTo" options={options.users.map((member) => ({
               value: String(member.id), label: `${String(member.displayName)} · ${String(member.role)}`,
             }))}/>
-            <label className="text-xs font-semibold md:col-span-2">Description<input name="description" className="mt-1 h-10 w-full rounded-md border px-2 text-sm"/></label>
+            <div className="space-y-2 md:col-span-2">
+              <label className="block text-xs font-semibold">Description<textarea name="description" rows={3} maxLength={2000}
+                className="mt-1 w-full rounded-md border px-2 py-2 text-sm" value={workDescription} onChange={event => setWorkDescription(event.target.value)} /></label>
+              <LocalDictation disabled={busy} onTranscript={text => setWorkDescription(current => [current.trim(),text].filter(Boolean).join(" ").slice(0,2000))} />
+            </div>
             <label className="text-xs font-semibold md:col-span-2">Checklist (one step per line)<textarea name="checklist" rows={2} className="mt-1 w-full rounded-md border px-2 py-2 text-sm"/></label>
             <div className="md:col-span-2"><Button type="submit" disabled={busy}>Create work order</Button></div>
-          </form>
+          </form>}
           <div className="mt-5">
             <label className="text-xs font-semibold">Open a work order<select value={selectedWorkOrderId} onChange={(event) => setSelectedWorkOrderId(event.target.value)}
               className="mt-1 h-10 w-full rounded-md border bg-white px-2">
-              {!ordersForAsset.length && <option value="">No work orders for selected equipment</option>}
+              <option value="">{workOrders.length ? "Choose a work order" : "No work orders available"}</option>
               {workOrders.map((order) => <option key={order.id} value={order.id}>{String(order.assetTag)} · {order.title} · {order.status}</option>)}
             </select></label>
-            <div className="mt-3 max-h-52 overflow-auto">
+            <div role="region" aria-label="Equipment work orders" tabIndex={0} className="equipment-scroll mt-3 max-h-52 overflow-auto focus-visible:outline-2 focus-visible:outline-teal-800">
               <table className="w-full text-left text-xs">
                 <thead><tr className="border-b text-[10px] uppercase text-slate-500"><th className="p-2">Work order</th><th className="p-2">Due / assigned</th><th className="p-2">Status</th></tr></thead>
                 <tbody>{ordersForAsset.map((order) => <tr key={order.id} className="border-b">
@@ -810,32 +934,102 @@ export default function EquipmentWorkspace() {
             </div>
           </div>
         </Panel>
-      </div>}
+      </div>
 
       {selectedWorkOrderId && detail?.workOrder && String(detail.workOrder.id) === selectedWorkOrderId && <Panel title={`Work order · ${String(detail.workOrder.title)}`}>
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded bg-slate-100 px-2 py-1">{selectedOrderStatus}</span>
+          <span className="rounded bg-slate-100 px-2 py-1">{formatDisplayLabel(selectedOrderStatus)}</span>
           <span>Due {format(detail.workOrder.due_at)}</span>
           <span>Assigned to {format(detail.workOrder.assigneeName)}</span>
           <span>Total net cost ${Number(detail.workOrder.totalCost ?? 0).toFixed(2)}</span>
           <Button tone="secondary" disabled={busy} onClick={() => { setSelectedWorkOrderId(""); setWorkOrderDetail(null); }}>Close details</Button>
-          {selectedOrderStatus === "scheduled" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
+          {!controlledOrder && selectedOrderStatus === "scheduled" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
             onClick={() => void run(() => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "start" }),
             }), "Maintenance work order started.")}>Start</Button>}
-          {selectedOrderStatus === "in_progress" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
+          {!controlledOrder && selectedOrderStatus === "in_progress" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
             onClick={() => void run(() => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "complete" }),
             }), "Maintenance work order completed.")}>Complete</Button>}
-          {canManage && selectedOrderStatus === "completed" && <Button disabled={busy} onClick={() => void run(() =>
+          {!controlledOrder && canManage && selectedOrderStatus === "completed" && <Button disabled={busy} onClick={() => void run(() =>
             api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close" }),
             }), "Maintenance work order closed.")}>Close work order</Button>}
-          {canManage && selectedOrderStatus === "scheduled" && <Button tone="secondary" disabled={busy} onClick={() => void run(() =>
+          {!controlledOrder && canManage && selectedOrderStatus === "scheduled" && <Button tone="secondary" disabled={busy} onClick={() => void run(() =>
             api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
               method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "cancel" }),
             }), "Maintenance work order cancelled.")}>Cancel</Button>}
+          {availableWorkActions.filter(([key]) => !["schedule", "assign", "complete"].includes(key)).map(([key, transition]) =>
+            <Button key={key} disabled={busy} onClick={() => {
+              if (key === "cancel" && !window.confirm("Cancel this work order?")) return;
+              void run(() => changeControlledOrder(key), "Work order updated.");
+            }}>{transition.label}</Button>
+          )}
         </div>
+        {controlledOrder && <div className="mb-4 space-y-3 text-sm">
+          {typeof detail.workOrder.scheduled_start_at === "string" && <p>Scheduled {format(detail.workOrder.scheduled_start_at)} to {format(detail.workOrder.scheduled_end_at)}</p>}
+          {typeof detail.workOrder.completion_notes === "string" && detail.workOrder.completion_notes && <p className="break-words">Completion notes: {detail.workOrder.completion_notes}</p>}
+          {availableWorkActions.some(([key]) => key === "schedule") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async values => {
+            await changeControlledOrder("schedule", {
+              scheduledStartAt: new Date(String(values.start)).toISOString(), scheduledEndAt: new Date(String(values.end)).toISOString(),
+            });
+          }, "Work order schedule saved.")}>
+            <label>Scheduled start<input className="block rounded border p-2" name="start" type="datetime-local" required defaultValue={localDateTime(detail.workOrder.scheduled_start_at)} /></label>
+            <label>Scheduled end<input className="block rounded border p-2" name="end" type="datetime-local" required defaultValue={localDateTime(detail.workOrder.scheduled_end_at)} /></label>
+            <div className="sm:col-span-2"><Button type="submit" disabled={busy}>Save schedule</Button></div>
+          </form>}
+          {availableWorkActions.some(([key]) => key === "assign") && <form className="space-y-2" onSubmit={submit(async values => {
+            await changeControlledOrder("assign", { assignedTo: values.assignee });
+          }, "Technician assigned.")}>
+            <Select label="Technician" name="assignee" required options={options.users.map(member => ({ value: String(member.id), label: String(member.displayName) }))}/>
+            <Button type="submit" disabled={busy}>Assign technician</Button>
+          </form>}
+          {availableWorkActions.some(([key]) => key === "complete") && <form className="space-y-2" onSubmit={submit(async values => {
+            await changeControlledOrder("complete", { notes: values.notes });
+          }, "Work submitted for verification.")}>
+            <label className="block">Completion notes<textarea className="block w-full rounded border p-2" name="notes" required maxLength={2000} rows={3} /></label>
+            <Button type="submit" disabled={busy}>Submit completed work</Button>
+          </form>}
+        </div>}
+
+        {detail.proceduresAvailable && <section aria-labelledby="maintenance-procedures-title" className="mb-5 space-y-2">
+          <h3 id="maintenance-procedures-title" className="text-sm font-bold">Published procedures</h3>
+          {detail.procedures?.length ? <ul className="space-y-1 text-sm">
+            {detail.procedures.map(procedure => <li key={procedure.id} className="break-words">
+              <Link className="text-teal-900 underline" href={`/operations/sop?revision=${procedure.id}`}>
+                {procedure.identifier} · {procedure.title} · Revision {procedure.revision}
+              </Link>
+            </li>)}
+          </ul> : <p className="text-sm text-slate-600">No published procedures for this work order or equipment.</p>}
+        </section>}
+
+        <section aria-labelledby="maintenance-attachments-title" className="mb-5 space-y-2">
+          <h3 id="maintenance-attachments-title" className="text-sm font-bold">Work order attachments</h3>
+          {attachments.length ? <ul className="space-y-1 text-sm">
+            {attachments.map(file => <li key={file.id} className="break-all">
+              <a className="text-teal-900 underline" href={`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/attachments/${file.id}`}>{file.fileName}</a>
+              {` (${file.bytes.toLocaleString()} bytes)`}
+            </li>)}
+          </ul> : <p className="text-sm text-slate-600">No attachments.</p>}
+          {maintenanceEvidenceEditable(selectedOrderStatus) && (user.role !== "viewer" || selectedOrderAssignee === user.id) && (
+            <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const file = new FormData(form).get("evidence");
+              if (!(file instanceof File)) return;
+              void run(async () => {
+                await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/attachments`, {
+                  method: "POST", body: file,
+                  headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+                });
+                form.reset();
+              }, "Attachment saved.");
+            }}>
+              <label className="block min-w-0 text-sm">Evidence file <input type="file" name="evidence" required className="block w-full max-w-full rounded border p-2" /></label>
+              <Button type="submit" disabled={busy}>Attach evidence</Button>
+            </form>
+          )}
+        </section>
 
         <div className="grid gap-5 lg:grid-cols-2">
           <section aria-labelledby="checklist-title">
@@ -843,7 +1037,7 @@ export default function EquipmentWorkspace() {
             <div className="space-y-2">
               {selectedChecklist.map((item) => <div key={String(item.id)} className="flex flex-wrap items-center gap-2 rounded border p-2 text-xs">
                 <span className="min-w-[180px] flex-1">{String(item.label)}{item.required ? " *" : ""}</span>
-                {selectedOrderStatus === "scheduled" || selectedOrderStatus === "in_progress" ? <select aria-label={`Result for ${String(item.label)}`}
+                {["scheduled","assigned","in_progress"].includes(selectedOrderStatus) ? <select aria-label={`Result for ${String(item.label)}`}
                   value={String(item.result)} onChange={(event) => void run(() => api(
                     `/api/operations/maintenance/work-orders/${selectedWorkOrderId}/checklist/${String(item.id)}`,
                     { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ result: event.target.value }) },
@@ -856,8 +1050,44 @@ export default function EquipmentWorkspace() {
           </section>
 
           <section>
+            <h3 className="mb-2 text-sm font-bold">Part reservations</h3>
+            {detail?.canReserveParts && options.items.length > 0 && <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => submitMaterialRequest(event,"reserve")}>
+              <Select label="Part to reserve" name="sku" required options={options.items.map(item => ({ value: String(item.sku), label: `${String(item.sku)} · ${String(item.name)}` }))}/>
+              <Field label="Reservation quantity" name="quantity" type="number" min="0.001" step="0.001" required/>
+              <Field label="Reservation location" name="location" required/>
+              <Field label="Reservation bin" name="bin" required/>
+              <div className="sm:col-span-2"><Button type="submit" disabled={busy}>Reserve parts</Button></div>
+            </form>}
+            <ul className="mb-4 mt-2 space-y-2 text-xs">
+              {reservations.map(reservation => <li key={reservation.id} className="flex flex-wrap items-center gap-2 border-b py-2">
+                <span className="min-w-0 break-words">{reservation.sku} · {reservation.location}/{reservation.bin} · {reservation.consumedQty} of {reservation.quantity} issued · {formatDisplayLabel(reservation.status)}</span>
+                {canManage && reservation.status === "reserved" && <Button type="button" disabled={busy} onClick={() => void run(
+                  () => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
+                    method: "POST", headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ action: "release", reservationId: reservation.id }),
+                  }), "Unissued parts released.",
+                )}>Release reservation</Button>}
+              </li>)}
+              {!reservations.length && <li className="text-slate-500">No reservation history to display.</li>}
+            </ul>
+            {(detail?.canRequestParts || Boolean(detail?.purchaseRequests?.length)) && <div className="mb-4 border-t pt-3">
+              <h3 className="mb-2 text-sm font-bold">Part purchase requisitions</h3>
+              {detail?.canRequestParts && options.items.length > 0 && <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => submitMaterialRequest(event,"request_purchase")}>
+                <Select label="Part to purchase" name="sku" required options={options.items.map(item => ({ value: String(item.sku), label: `${String(item.sku)} · ${String(item.name)}` }))}/>
+                <Field label="Requested quantity" name="quantity" type="number" min="0.001" step="0.001" required/>
+                <Field label="Needed by" name="neededBy" type="date"/>
+                <div className="self-end"><Button type="submit" disabled={busy}>Request purchase</Button></div>
+              </form>}
+              <ul className="mt-2 space-y-1 text-xs">
+                {detail?.purchaseRequests?.map(request => <li className="break-words" key={request.id}>
+                  {request.sku} · {request.quantity} requested · {formatDisplayLabel(request.status)}
+                  {request.neededBy && ` · Needed ${request.neededBy}`}
+                  {request.poNumber && ` · PO ${request.poNumber} · ${formatDisplayLabel(request.orderStatus ?? "")}`}
+                </li>)}
+              </ul>
+            </div>}
             <h3 className="mb-2 text-sm font-bold">Parts issued / returned</h3>
-            {(selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async (values) => {
+            {options.items.length > 0 && (selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async (values) => {
               await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
                 method: "POST", headers: { "content-type": "application/json" },
                 body: JSON.stringify({

@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { getPool } from "@/server/db";
 
 // 8 bad attempts in 10 minutes produce a temporary login lock.
@@ -47,8 +48,8 @@ export async function recordFailedLogin(email: string): Promise<boolean> {
     "RETURNING COALESCE(blocked_until > now(), false) AS blocked), " +
     "event AS (INSERT INTO audit_events (actor_user_id, action, entity_type, entity_id, details) " +
     "SELECT NULL, 'auth.login_failed', 'authentication', NULL, " +
-    "jsonb_build_object('identifierHash', $1::text, 'blocked', blocked) FROM attempt RETURNING id) " +
-    "SELECT attempt.blocked FROM attempt CROSS JOIN event";
+    "jsonb_build_object('identifierHash', $1::text, 'blocked', blocked) FROM attempt) " +
+    "SELECT attempt.blocked FROM attempt";
   const result = await getPool().query<{ blocked: boolean }>(
     sql,
     [identifierHash(email), WINDOW_MINUTES, MAX_FAILURES],
@@ -56,8 +57,8 @@ export async function recordFailedLogin(email: string): Promise<boolean> {
   return result.rows[0]?.blocked === true;
 }
 
-export async function clearLoginFailures(email: string): Promise<void> {
-  await getPool().query(
+export async function clearLoginFailures(email: string, db: Pick<PoolClient, "query"> = getPool()): Promise<void> {
+  await db.query(
     "DELETE FROM auth_login_attempts WHERE identifier_hash = $1",
     [identifierHash(email)],
   );

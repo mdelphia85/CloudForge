@@ -1,0 +1,7 @@
+services:
+  clamav:
+    entrypoint: ["clamd"]
+    command:
+      - --foreground
+      - --fail-if-cvd-older-than=${CLOUDFORGE_CLAMAV_MAX_SIGNATURE_AGE_DAYS:?Set the offline scanner signature age limit in days}
+    pull_policy: never

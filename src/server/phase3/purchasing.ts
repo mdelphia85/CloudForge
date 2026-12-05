@@ -1,4 +1,6 @@
 import "server-only";
+import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
@@ -63,7 +65,7 @@ export async function createSupplier(body: Record<string, unknown>, user: Authen
 export async function listPurchaseOrders() {
   const result = await getPool().query(
     "SELECT po.id,po.po_number AS \"poNumber\",po.status,po.order_date AS \"orderDate\", " +
-      "po.expected_delivery AS \"expectedDelivery\",po.notes,s.name AS \"supplierName\",p.code AS \"projectCode\", " +
+      "po.expected_delivery AS \"expectedDelivery\",po.notes,po.purchase_request_id AS \"purchaseRequestId\",s.name AS \"supplierName\",p.code AS \"projectCode\", " +
       "COALESCE(jsonb_agg(jsonb_build_object('id',l.id,'sku',i.sku,'itemName',i.name,'orderedQty',l.ordered_qty::text, " +
       "'receivedQty',l.received_qty::text,'unitPrice',l.unit_price::text,'projectId',l.project_id) ORDER BY l.line_number) " +
       "FILTER(WHERE l.id IS NOT NULL),'[]'::jsonb) AS lines " +
@@ -77,12 +79,45 @@ export async function listPurchaseOrders() {
 export async function createPurchaseOrder(body: Record<string, unknown>, user: AuthenticatedUser) {
   const poNumber = shortText(body.poNumber, "poNumber", 60).toUpperCase();
   const supplierId = requireUuid(body.supplierId, "supplierId");
-  const projectId = body.projectId ? requireUuid(body.projectId, "projectId") : null;
+  const proposedProjectId = body.projectId ? requireUuid(body.projectId, "projectId") : null;
+  const purchaseRequestId = body.purchaseRequestId ? requireUuid(body.purchaseRequestId,"Purchase requisition") : null;
   const orderDate = optionalDate(body.orderDate, "orderDate");
   const expectedDelivery = optionalDate(body.expectedDelivery, "expectedDelivery");
   const notes = optionalText(body.notes, "notes", 2000);
-  const lines = parseLines(body.lines);
+  const manualLines = purchaseRequestId ? [] : parseLines(body.lines);
+  if (purchaseRequestId && body.lines !== undefined) {
+    throw new HttpError(400,"REQUISITION_ORDER_LINES","The item and quantity come from the purchase requisition.");
+  }
   return inTransaction(async (client) => {
+    let projectId = proposedProjectId;
+    let lines = manualLines;
+    let fingerprint: string | null = null;
+    if (purchaseRequestId) {
+      const { rows: [request] } = await client.query<{ sku: string; quantity: string; project_id: string | null; status: string }>(
+        `SELECT i.sku,r.quantity::text,r.project_id,r.status
+           FROM purchase_requests r JOIN inventory_items i ON i.organization_id=r.organization_id AND i.id=r.item_id
+          WHERE r.organization_id=$1 AND r.id=$2 FOR UPDATE OF r`,[user.organizationId,purchaseRequestId],
+      );
+      if (!request) throw new HttpError(404,"REQUISITION_NOT_FOUND","Purchase requisition not found.");
+      if (proposedProjectId && proposedProjectId !== request.project_id) {
+        throw new HttpError(409,"REQUISITION_PROJECT_CONFLICT","The purchase order must use the requisition's project.");
+      }
+      projectId = request.project_id;
+      const [whole,fraction = ""] = nonNegativeMoney(body.unitPrice ?? 0,"Unit price").split(".");
+      const unitPrice = `${BigInt(whole)}.${fraction.padEnd(4,"0")}`;
+      lines = [{ sku:request.sku,quantity:request.quantity,projectId,unitPrice }];
+      fingerprint = createHash("sha256").update(JSON.stringify({poNumber,supplierId,projectId,orderDate,expectedDelivery,notes,lines})).digest("hex");
+      const { rows: [prior] } = await client.query<{ id: string; purchase_request_order_sha256: string }>(
+        `SELECT id,purchase_request_order_sha256 FROM purchase_orders
+          WHERE organization_id=$1 AND purchase_request_id=$2 AND (status<>'cancelled' OR po_number=$3)
+          ORDER BY (po_number=$3) DESC,created_at DESC LIMIT 1`, [user.organizationId,purchaseRequestId,poNumber],
+      );
+      if (prior) {
+        if (prior.purchase_request_order_sha256 === fingerprint) return { id: prior.id, replayed: true };
+        throw new HttpError(409,"REQUISITION_ORDER_EXISTS","A purchase order already uses this requisition or order number.");
+      }
+      if (request.status !== "requested") throw new HttpError(409,"REQUISITION_CLOSED","Only a requested requisition can create a purchase order.");
+    }
     const supplier = await client.query("SELECT id FROM suppliers WHERE id=$1 AND is_active=true", [supplierId]);
     if (!supplier.rowCount) throw new HttpError(404, "SUPPLIER_NOT_FOUND", "An active supplier is required.");
     if (projectId) await requireProject(client, projectId);
@@ -90,9 +125,9 @@ export async function createPurchaseOrder(body: Record<string, unknown>, user: A
       throw new HttpError(400, "INVALID_DELIVERY_DATE", "Expected delivery cannot precede the order date.");
     }
     const order = await client.query<{ id: string }>(
-      "INSERT INTO purchase_orders(po_number,supplier_id,project_id,order_date,expected_delivery,notes,created_by) " +
-        "VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-      [poNumber, supplierId, projectId, orderDate, expectedDelivery, notes, user.id],
+      "INSERT INTO purchase_orders(po_number,supplier_id,project_id,order_date,expected_delivery,notes,created_by,purchase_request_id,purchase_request_order_sha256) " +
+        "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+      [poNumber, supplierId, projectId, orderDate, expectedDelivery, notes, user.id,purchaseRequestId,fingerprint],
     );
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
@@ -110,10 +145,21 @@ export async function createPurchaseOrder(body: Record<string, unknown>, user: A
       );
     }
     await audit(client, user, "purchase_order.created", "purchase_order", order.rows[0].id, {
-      poNumber, supplierId, projectId, lineCount: lines.length,
+      poNumber, supplierId, projectId, purchaseRequestId, lineCount: lines.length,
     });
-    return { id: order.rows[0].id };
+    return { id: order.rows[0].id, replayed: false };
   });
+}
+
+async function syncPurchaseRequest(client: PoolClient, user: AuthenticatedUser, orderId: string, requestId: string | null, status: "requested" | "ordered" | "received") {
+  if (!requestId) return;
+  const result = await client.query(
+    `UPDATE purchase_requests SET status=$3,updated_at=now()
+      WHERE organization_id=$1 AND id=$2 AND status IS DISTINCT FROM $3`, [user.organizationId,requestId,status],
+  );
+  if (result.rowCount) {
+    await audit(client,user,"purchase_request.order_status_changed","purchase_request",requestId,{orderId,status});
+  }
 }
 
 export async function updatePurchaseOrderStatus(
@@ -125,8 +171,8 @@ export async function updatePurchaseOrderStatus(
     throw new HttpError(400, "INVALID_STATUS", "Choose submitted, ordered, or cancelled.");
   }
   return inTransaction(async (client) => {
-    const order = await client.query<{ status: string }>(
-      "SELECT status FROM purchase_orders WHERE id=$1 FOR UPDATE",
+    const order = await client.query<{ status: string; purchase_request_id: string | null }>(
+      "SELECT status,purchase_request_id FROM purchase_orders WHERE id=$1 FOR UPDATE",
       [orderId],
     );
     if (!order.rowCount) throw new HttpError(404, "NOT_FOUND", "Purchase order not found.");
@@ -144,6 +190,9 @@ export async function updatePurchaseOrderStatus(
       if (received.rowCount) throw new HttpError(409, "ALREADY_RECEIVED", "Orders with received items cannot be cancelled.");
     }
     await client.query("UPDATE purchase_orders SET status=$2,updated_at=now() WHERE id=$1", [orderId, next]);
+    if (next === "ordered" || next === "cancelled") {
+      await syncPurchaseRequest(client,user,orderId,order.rows[0].purchase_request_id,next === "ordered" ? "ordered" : "requested");
+    }
     await audit(client, user, "purchase_order.status_changed", "purchase_order", orderId, { from: current, to: next });
     return { id: orderId, status: next };
   });
@@ -167,10 +216,11 @@ export async function receivePurchaseOrderLine(
   return inTransaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["purchase-receipt:" + key]);
     const previous = await client.query<{
-      id: string; purchase_order_line_id: string; quantity: string; location: string; bin: string; overage_authorized_by: string | null;
+      id: string; purchase_order_line_id: string; purchase_order_id: string; location: string; bin: string;
     }>(
-      "SELECT id,purchase_order_line_id,quantity::text,location,bin,overage_authorized_by FROM purchase_receipts WHERE idempotency_key=$1",
-      [key],
+      "SELECT r.id,r.purchase_order_line_id,l.purchase_order_id,r.location,r.bin " +
+        "FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id WHERE r.idempotency_key=$1 AND r.organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];
@@ -178,7 +228,7 @@ export async function receivePurchaseOrderLine(
         "SELECT quantity=$1::numeric AS matches FROM purchase_receipts WHERE id=$2",
         [quantity, row.id],
       );
-      if (row.purchase_order_line_id !== lineId || !quantityMatches.rows[0].matches ||
+      if (row.purchase_order_id !== orderId || row.purchase_order_line_id !== lineId || !quantityMatches.rows[0].matches ||
           row.location !== location || row.bin !== bin) {
         throw new HttpError(409, "KEY_REUSED", "The receipt idempotency key was already used for different details.");
       }
@@ -186,11 +236,13 @@ export async function receivePurchaseOrderLine(
     }
     const line = await client.query<{
       id: string; status: string; item_id: string; ordered_qty: string; received_qty: string;
-      unit_price: string; project_id: string | null; po_id: string; po_number: string;
+      unit_price: string; project_id: string | null; po_id: string; po_number: string; purchase_request_id: string | null; maintenance_work_order_id: string | null;
     }>(
       "SELECT l.id,po.status,l.item_id,l.ordered_qty::text,l.received_qty::text,l.unit_price::text,l.project_id, " +
-        "po.id AS po_id,po.po_number FROM purchase_order_lines l " +
-        "JOIN purchase_orders po ON po.id=l.purchase_order_id WHERE l.id=$1 AND po.id=$2 FOR UPDATE OF l,po",
+        "po.id AS po_id,po.po_number,po.purchase_request_id,r.maintenance_work_order_id FROM purchase_order_lines l " +
+        "JOIN purchase_orders po ON po.id=l.purchase_order_id " +
+        "LEFT JOIN purchase_requests r ON r.organization_id=po.organization_id AND r.id=po.purchase_request_id " +
+        "WHERE l.id=$1 AND po.id=$2 FOR UPDATE OF l,po",
       [lineId, orderId],
     );
     if (!line.rowCount) throw new HttpError(404, "LINE_NOT_FOUND", "Purchase order line not found.");
@@ -234,7 +286,10 @@ export async function receivePurchaseOrderLine(
     );
     const status = pending.rowCount ? (anyReceived.rowCount ? "partially_received" : row.status) : "received";
     await client.query("UPDATE purchase_orders SET status=$2,updated_at=now() WHERE id=$1", [orderId, status]);
-    if (row.project_id) {
+    await syncPurchaseRequest(client,user,orderId,row.purchase_request_id,status === "received" ? "received" : "ordered");
+    // A maintenance receipt replenishes inventory. Its project material cost
+    // accrues in the maintenance ledger when the spare is issued.
+    if (row.project_id && !row.maintenance_work_order_id) {
       await client.query(
         "INSERT INTO project_cost_entries(project_id,cost_type,description,source,unit,quantity,actual_unit_cost,source_reference,created_by) " +
           "SELECT $1,'material',i.name,'purchase_order',i.unit,$2::numeric,$3::numeric,$4,$5 FROM inventory_items i WHERE i.id=$6",
