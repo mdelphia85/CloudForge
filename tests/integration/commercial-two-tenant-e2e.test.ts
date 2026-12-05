@@ -1074,11 +1074,24 @@ it("links CRM to existing equipment and projects without assigning an asset to a
   expect((await link(one.body.id, "project", projectId)).status).toBe(200);
   expect((await link(two.body.id, "equipment", assetId)).status).toBe(409);
   expect((await link(one.body.id, "equipment", assetId)).status).toBe(200);
-  const result = await call(request => customerDetail.GET(request, { params: Promise.resolve({ id: one.body.id }) }), {
-    path: path + "/" + one.body.id, cookie: a.admin.cookie,
-  });
+  const read = (id: string, cookie: string) => call(
+    request => customerDetail.GET(request, { params: Promise.resolve({ id }) }), { path: path + "/" + id, cookie },
+  );
+  const result = await read(one.body.id,a.admin.cookie);
+  expect(result.status,JSON.stringify(result.body)).toBe(200);
   expect(result.body.projects).toMatchObject([{ id: projectId, code: "CRM-LINK" }]);
   expect(result.body.equipment).toMatchObject([{ id: assetId, code: "CRM-ASSET" }]);
+  expect((await read(two.body.id,a.admin.cookie)).body).toMatchObject({ projects:[], equipment:[], maintenance:[], service:[] });
+  expect((await read(one.body.id,a.operator.cookie)).body).toMatchObject({ unlinkedProjects:[], unlinkedEquipment:[] });
+  const crmOnly = await license(aOrg,3,["crm"],5_000);
+  try {
+    expect((await read(one.body.id,a.admin.cookie)).body).toMatchObject({
+      projects:[], equipment:[], maintenance:[], service:[], unlinkedProjects:[], unlinkedEquipment:[],
+      canLinkProjects:false, canLinkEquipment:false, canCreateQuoteService:false,
+    });
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[crmOnly]);
+  }
   expect((await testPool().query("SELECT customer,customer_id FROM projects WHERE id=$1", [projectId])).rows)
     .toEqual([{ customer: "Historical name", customer_id: one.body.id }]);
 });

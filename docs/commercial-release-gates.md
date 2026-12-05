@@ -1594,3 +1594,22 @@ the pool queued up to 228 acquisitions and the worst sampled acquisition P95
 reached 581 ms. Samples recorded zero database lock waiters. Establishing the
 cause of the latency increase and qualifying production capacity require
 longer matched runs. Final-scope two-hour endurance remains open.
+
+At `1bbcb26149697832a28d0e2e48b2a3367fe53d54`, the same 50, 100 and 200-client
+profile measured P95 values of 337, 635 and 1,177 ms. An additional 200-client
+diagnostic run logged pool waits and categorized query durations without
+recording SQL arguments. Most sampled customer statements completed in under
+14 ms at P95, while overall P95 was 1,167 ms. Customer detail now retrieves its
+six bounded operational collections in one SQL round trip. The same database
+transaction retains the CRM entitlement checks, customer scope and row policies.
+The PostgreSQL 18.7 restricted-role plan returned one related project, asset,
+maintenance order and service job from 501 synthetic customer records at
+0.324 ms server-side. It visited zero related tables when their matching
+entitlements were disabled. See the query plan and integration results in the
+`final-commercial` evidence directory. End-to-end capacity remains open.
+
+The on-premises browser job at `1bbcb26149697832a28d0e2e48b2a3367fe53d54`
+created its synthetic customer as prospective, then tried to publish an
+agreement summary. Publication correctly requires an active customer. The
+browser suite now chooses Active during creation and checks the publication
+HTTP response as well as the displayed revision.

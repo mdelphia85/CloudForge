@@ -160,20 +160,44 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     const activities = (await client.query("SELECT * FROM customer_activities WHERE organization_id=$1 AND customer_id=$2 ORDER BY occurred_at DESC,id LIMIT 100", scope)).rows;
     const history = (await client.query("SELECT action,actor_user_id,details,occurred_at FROM audit_events WHERE organization_id=$1 AND entity_type='customer' AND entity_id=$2 ORDER BY occurred_at DESC LIMIT 100", scope)).rows;
     const members = (await client.query("SELECT u.id,u.display_name AS name FROM users u JOIN organization_memberships m ON m.user_id=u.id WHERE m.organization_id=$1 AND u.is_active ORDER BY u.display_name,u.id LIMIT 500", [user.organizationId])).rows;
-    const projects = (!modules || modules.includes("projects")) ? (await client.query("SELECT id,code,name,status FROM projects WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 100", scope)).rows : [];
-    const equipment = (!modules || modules.includes("equipment")) ? (await client.query("SELECT id,asset_tag AS code,name,status,customer_facility_id FROM engineering_assets WHERE organization_id=$1 AND customer_id=$2 ORDER BY asset_tag LIMIT 100", scope)).rows : [];
-    const maintenance = (!modules || modules.includes("equipment")) ? (await client.query(
-      "SELECT m.id,m.title,m.status,a.asset_tag AS equipment FROM maintenance_work_orders m JOIN engineering_assets a ON a.id=m.asset_id AND a.organization_id=m.organization_id WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY m.created_at DESC,m.id LIMIT 100", scope,
-    )).rows : [];
-    const service = fieldServiceAllowed ? (await client.query(
-      "SELECT j.id,j.title,j.status,a.asset_tag AS equipment FROM field_service_jobs j JOIN engineering_assets a ON a.id=j.asset_id AND a.organization_id=j.organization_id WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY j.created_at DESC,j.id LIMIT 100", scope,
-    )).rows : [];
-    const canLinkProjects = user.role === "admin" && (!modules || modules.includes("projects"));
-    const canLinkEquipment = user.role === "admin" && (!modules || modules.includes("equipment"));
+    const projectsAllowed = !modules || modules.includes("projects");
+    const equipmentAllowed = !modules || modules.includes("equipment");
+    const canLinkProjects = user.role === "admin" && projectsAllowed;
+    const canLinkEquipment = user.role === "admin" && equipmentAllowed;
     const canCreateQuoteService = record.status === "active" && canLinkEquipment && fieldServiceAllowed;
-    const unlinkedProjects = canLinkProjects ? (await client.query("SELECT id,code,name FROM projects WHERE organization_id=$1 AND customer_id IS NULL ORDER BY code LIMIT 200", [user.organizationId])).rows : [];
-    const unlinkedEquipment = canLinkEquipment ? (await client.query(`SELECT a.id,a.asset_tag AS code,a.name FROM engineering_assets a LEFT JOIN projects p ON p.id=a.project_id AND p.organization_id=a.organization_id WHERE a.organization_id=$1 AND a.customer_id IS NULL AND (p.customer_id IS NULL OR p.customer_id=$2) ORDER BY a.asset_tag LIMIT 200`, scope)).rows : [];
-    return { customer: record, facilities, contacts, opportunities, quotes, portalAccounts, activities, history, members, projects, equipment, maintenance, service, unlinkedProjects, unlinkedEquipment, canLinkProjects, canLinkEquipment, canCreateQuoteService, actorId: user.id };
+    // Hold one tenant-scoped connection while fetching the bounded operational
+    // projections. Disabled sections are skipped by their SQL CASE expressions.
+    const { rows: [operational] } = await client.query(
+      `SELECT
+         CASE WHEN $3 THEN ARRAY(SELECT row_to_json(p) FROM (
+           SELECT id,code,name,status FROM projects WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 100
+         ) p) ELSE '{}'::json[] END AS projects,
+         CASE WHEN $4 THEN ARRAY(SELECT row_to_json(a) FROM (
+           SELECT id,asset_tag AS code,name,status,customer_facility_id FROM engineering_assets
+            WHERE organization_id=$1 AND customer_id=$2 ORDER BY asset_tag LIMIT 100
+         ) a) ELSE '{}'::json[] END AS equipment,
+         CASE WHEN $4 THEN ARRAY(SELECT row_to_json(m) FROM (
+           SELECT m.id,m.title,m.status,a.asset_tag AS equipment FROM maintenance_work_orders m
+            JOIN engineering_assets a ON a.id=m.asset_id AND a.organization_id=m.organization_id
+            WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY m.created_at DESC,m.id LIMIT 100
+         ) m) ELSE '{}'::json[] END AS maintenance,
+         CASE WHEN $5 THEN ARRAY(SELECT row_to_json(j) FROM (
+           SELECT j.id,j.title,j.status,a.asset_tag AS equipment FROM field_service_jobs j
+            JOIN engineering_assets a ON a.id=j.asset_id AND a.organization_id=j.organization_id
+            WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY j.created_at DESC,j.id LIMIT 100
+         ) j) ELSE '{}'::json[] END AS service,
+         CASE WHEN $6 THEN ARRAY(SELECT row_to_json(p) FROM (
+           SELECT id,code,name FROM projects WHERE organization_id=$1 AND customer_id IS NULL ORDER BY code LIMIT 200
+         ) p) ELSE '{}'::json[] END AS "unlinkedProjects",
+         CASE WHEN $7 THEN ARRAY(SELECT row_to_json(a) FROM (
+           SELECT a.id,a.asset_tag AS code,a.name FROM engineering_assets a
+            LEFT JOIN projects p ON p.id=a.project_id AND p.organization_id=a.organization_id
+            WHERE a.organization_id=$1 AND a.customer_id IS NULL AND (p.customer_id IS NULL OR p.customer_id=$2)
+            ORDER BY a.asset_tag LIMIT 200
+         ) a) ELSE '{}'::json[] END AS "unlinkedEquipment"`,
+      [...scope, projectsAllowed, equipmentAllowed, fieldServiceAllowed, canLinkProjects, canLinkEquipment],
+    );
+    return { customer: record, facilities, contacts, opportunities, quotes, portalAccounts, activities, history, members, ...operational, canLinkProjects, canLinkEquipment, canCreateQuoteService, actorId: user.id };
   });
 }
 

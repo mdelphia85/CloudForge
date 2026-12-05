@@ -177,7 +177,11 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await summary.fill("Synthetic scheduled inspection coverage");
     await auditBrandControls(approver, approved);
     await captureCompactBrand(approver, "customer-agreement-publication", "Customers & CRM", summary);
+    const publication = approver.waitForResponse(response => response.request().method() === "PATCH"
+      && response.url().endsWith("/agreements") && response.request().postDataJSON()?.action === "publish");
     await approved.getByRole("button", { name: "Publish agreement summary", exact: true }).click();
+    const published = await publication;
+    assert.equal(published.status(), 200, await published.text());
     await approved.getByText("Portal publication · Revision 1", { exact: true }).waitFor();
     approver.once("dialog", dialog => dialog.accept());
     await approved.getByRole("button", { name: "Withdraw portal summary", exact: true }).click();
@@ -327,6 +331,7 @@ try {
             await customerPage.getByRole("button", { name: "New customer", exact: true }).click();
             await customerPage.getByLabel("Record code", { exact: true }).fill("BROWSER-CUSTOMER");
             await customerPage.getByLabel("Company name", { exact: true }).fill("Browser qualification customer");
+            await customerPage.getByRole("combobox", { name: "Status", exact: true }).selectOption("active");
             await customerPage.getByRole("button", { name: "Save customer", exact: true }).click();
             await customerPage.getByRole("heading", { name: "Browser qualification customer", exact: true }).waitFor();
             await auditBrandControls(customerPage, customerPage.getByRole("main"));
