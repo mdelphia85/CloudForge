@@ -1773,3 +1773,35 @@ assignment after publication. All applicable reads and acknowledgement
 were denied, and no acknowledgement persisted. Restoring the assignment
 restored authorized read, download and acknowledgement. See
 `sop-viewer-integration.log`.
+
+### Hosted capacity comparison
+
+Run 47540390008 checked `9e791efab04a3183ea8f72b603f5f614fc1f2cee` on a
+four-CPU standard public GitHub runner with 15,982 MiB RAM, PostgreSQL 18.7
+and the same mixed CRM and maintenance workload across three windows.
+The 50-, 100- and 200-client P95 measurements were 197 ms, 396 ms and
+760 ms respectively. Throughput was 332.5, 329.1 and 330.5 requests per
+second. All windows passed reconciliation and recorded zero unexpected
+errors. At 200 clients the pool peaked at 226 waiters, with a sampled
+acquisition P95 of 402 ms and no sampled PostgreSQL lock waiters. The
+200-client result remained above the provisional 500 ms objective.
+[Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/47540390008)
+
+### CRM response projections and air-gap archive verification
+
+The CRM follow-up reduces connection hold time by fetching six bounded
+customer sections in the existing scoped projection query. The 25
+commercial regression tests passed against disposable PostgreSQL 18.7
+in the worktree based on `84c2e43ed5aa21db91cec10f373ea24b65033c20`. Tests
+checked the decimal string contract at the upper supported opportunity
+value, date serialization, unrelated customer sections and tenant denial.
+See `crm-projection-integration.log`. A matched run is needed to measure the
+effect on mixed-workload capacity.
+
+The air-gap installer preflight records the archive SHA-256 and byte
+length, exact SHA, package version, platform and loaded image identifiers.
+Five local tests checked reproducibility, archive and manifest corruption,
+missing images, incompatible commit or platform, and application image
+version labels. CI verifies the actual Docker archive before loading it
+and checks all three image identifiers. The smoke test now runs the
+fresh candidate and the legacy upgrade in separate disposable projects.

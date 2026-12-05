@@ -141,6 +141,13 @@ export async function createCustomer(user: AuthenticatedUser, body: Body) {
   });
 }
 
+function normalizeProjectedDates(rows: Record<string, unknown>[], ...fields: string[]) {
+  // Preserve the timestamp representation previously returned by pg's column parsers.
+  for (const row of rows) for (const field of fields) {
+    if (typeof row[field] === "string") row[field] = new Date(row[field]).toISOString();
+  }
+}
+
 export async function getCustomer(user: AuthenticatedUser, id: string, query: URLSearchParams) {
   requireOperationsRole(user);
   return inTransaction(async client => {
@@ -151,24 +158,38 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     }
     const scope = [user.organizationId, id];
     const modules = licensed() ? (await requireValidatedOrganizationLicense(client, user.organizationId)).claims.modules : null;
-    const facilities = (await client.query("SELECT * FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 200", scope)).rows;
-    const contacts = (await client.query("SELECT * FROM customer_contacts WHERE organization_id=$1 AND customer_id=$2 ORDER BY name,id LIMIT 200", scope)).rows;
-    const opportunities = (await client.query("SELECT * FROM customer_opportunities WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 200", scope)).rows;
     const fieldServiceAllowed = !modules || modules.includes("field_service");
     const quotes = await listCustomerQuotes(client,user.organizationId,id,fieldServiceAllowed);
     const portalAccounts = await listPortalAccounts(client,user,id);
-    const activities = (await client.query("SELECT * FROM customer_activities WHERE organization_id=$1 AND customer_id=$2 ORDER BY occurred_at DESC,id LIMIT 100", scope)).rows;
-    const history = (await client.query("SELECT action,actor_user_id,details,occurred_at FROM audit_events WHERE organization_id=$1 AND entity_type='customer' AND entity_id=$2 ORDER BY occurred_at DESC LIMIT 100", scope)).rows;
-    const members = (await client.query("SELECT u.id,u.display_name AS name FROM users u JOIN organization_memberships m ON m.user_id=u.id WHERE m.organization_id=$1 AND u.is_active ORDER BY u.display_name,u.id LIMIT 500", [user.organizationId])).rows;
     const projectsAllowed = !modules || modules.includes("projects");
     const equipmentAllowed = !modules || modules.includes("equipment");
     const canLinkProjects = user.role === "admin" && projectsAllowed;
     const canLinkEquipment = user.role === "admin" && equipmentAllowed;
     const canCreateQuoteService = record.status === "active" && canLinkEquipment && fieldServiceAllowed;
-    // Hold one tenant-scoped connection while fetching the bounded operational
-    // projections. Disabled sections are skipped by their SQL CASE expressions.
-    const { rows: [operational] } = await client.query(
+    // Each section keeps its own limit and sends a single bounded result.
+    // Opportunity values stay decimal strings when projected to JSON.
+    const { rows: [sections] } = await client.query(
       `SELECT
+         ARRAY(SELECT row_to_json(f) FROM (
+           SELECT * FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 200
+         ) f) AS facilities,
+         ARRAY(SELECT row_to_json(c) FROM (
+           SELECT * FROM customer_contacts WHERE organization_id=$1 AND customer_id=$2 ORDER BY name,id LIMIT 200
+         ) c) AS contacts,
+         ARRAY(SELECT to_jsonb(o) || jsonb_build_object('estimated_value',o.estimated_value::text) FROM (
+           SELECT * FROM customer_opportunities WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 200
+         ) o) AS opportunities,
+         ARRAY(SELECT row_to_json(a) FROM (
+           SELECT * FROM customer_activities WHERE organization_id=$1 AND customer_id=$2 ORDER BY occurred_at DESC,id LIMIT 100
+         ) a) AS activities,
+         ARRAY(SELECT row_to_json(h) FROM (
+           SELECT action,actor_user_id,details,occurred_at FROM audit_events
+           WHERE organization_id=$1 AND entity_type='customer' AND entity_id=$2 ORDER BY occurred_at DESC LIMIT 100
+         ) h) AS history,
+         ARRAY(SELECT row_to_json(m) FROM (
+           SELECT u.id,u.display_name AS name FROM users u JOIN organization_memberships m ON m.user_id=u.id
+           WHERE m.organization_id=$1 AND u.is_active ORDER BY u.display_name,u.id LIMIT 500
+         ) m) AS members,
          CASE WHEN $3 THEN ARRAY(SELECT row_to_json(p) FROM (
            SELECT id,code,name,status FROM projects WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 100
          ) p) ELSE '{}'::json[] END AS projects,
@@ -197,7 +218,12 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
          ) a) ELSE '{}'::json[] END AS "unlinkedEquipment"`,
       [...scope, projectsAllowed, equipmentAllowed, fieldServiceAllowed, canLinkProjects, canLinkEquipment],
     );
-    return { customer: record, facilities, contacts, opportunities, quotes, portalAccounts, activities, history, members, ...operational, canLinkProjects, canLinkEquipment, canCreateQuoteService, actorId: user.id };
+    normalizeProjectedDates(sections.facilities, "archived_at");
+    normalizeProjectedDates(sections.contacts, "archived_at");
+    normalizeProjectedDates(sections.opportunities, "created_at", "updated_at", "expected_close", "follow_up");
+    normalizeProjectedDates(sections.activities, "occurred_at");
+    normalizeProjectedDates(sections.history, "occurred_at");
+    return { customer: record, ...sections, quotes, portalAccounts, canLinkProjects, canLinkEquipment, canCreateQuoteService, actorId: user.id };
   });
 }
 

@@ -123,13 +123,53 @@ scanners.
 For the disconnected deployment configuration, also pass
 `-f deploy/onprem/compose.airgap.yaml` after the base Compose file. This
 configuration removes host port publication and puts the services on an
-internal-only Docker network. Load all three prepared images before running
+internal-only Docker network. Verify and load all three prepared images before running
 `up --no-build --pull never`. The air-gap override requires MFA, license enforcement, and malware scanning
 through the internal ClamAV service. Provide access through an
 approved internal proxy on the same isolated network. The automated smoke
 test uses Docker's network isolation and empty project volumes. Verify
 physical disconnection, image custody, and internal proxy access on the
 target installation.
+
+### Verify a preloaded image bundle
+
+Obtain the image archive, its JSON manifest, the approved full release
+commit and the manifest SHA-256 from the release distributor. Confirm the
+commit and checksum through the approved release channel. Run the check
+with Python 3 before loading any images:
+
+```sh
+python3 deploy/onprem/airgap-image-manifest.py verify \
+  cloudforge-images.tar cloudforge-image-manifest.json \
+  --commit "$CLOUDFORGE_RELEASE_COMMIT" \
+  --manifest-sha256 "$CLOUDFORGE_RELEASE_MANIFEST_SHA256"
+docker image load -i cloudforge-images.tar
+```
+
+The verifier checks the manifest, full archive checksum, image identifiers
+and Linux amd64 platform. Replace a bundle that fails verification before
+attempting installation. For an approved deployment on another architecture,
+use its matching bundle and specify the platform.
+
+To assemble a candidate bundle on a release build host, check out the
+exact candidate and pass its commit and package version when building the
+application image:
+
+```sh
+commit=$(git rev-parse HEAD)
+version=$(node -p 'require("./package.json").version')
+docker compose build --build-arg "CLOUDFORGE_SOURCE_COMMIT=$commit" \
+  --build-arg "CLOUDFORGE_PACKAGE_VERSION=$version" cloudforge-migrate
+docker image save -o cloudforge-images.tar cloudforge-onprem:local \
+  cloudforge-postgres:18.7-alpine3.24 cloudforge-clamav:1.5.5-alpine3.24
+python3 deploy/onprem/airgap-image-manifest.py create \
+  cloudforge-images.tar cloudforge-image-manifest.json \
+  --commit "$commit" --version "$version"
+```
+
+The manifest command prints the SHA-256 to include in the release record.
+Package the matching Compose override, installer and administrator
+documentation from the same commit.
 
 ## Encrypted customer backups and isolated restoration
 

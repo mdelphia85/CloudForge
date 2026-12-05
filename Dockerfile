@@ -15,6 +15,10 @@ RUN npm run build
 
 FROM alpine:3.24 AS runner
 WORKDIR /app
+ARG CLOUDFORGE_SOURCE_COMMIT=development
+ARG CLOUDFORGE_PACKAGE_VERSION=development
+LABEL org.opencontainers.image.revision=${CLOUDFORGE_SOURCE_COMMIT} \
+      org.opencontainers.image.version=${CLOUDFORGE_PACKAGE_VERSION}
 ENV NODE_ENV=production
 ENV PORT=3000
 RUN --mount=type=bind,source=deploy/onprem/install-pinned-openssl.sh,target=/tmp/install-pinned-openssl.sh \

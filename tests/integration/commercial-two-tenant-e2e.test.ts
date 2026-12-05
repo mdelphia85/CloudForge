@@ -1111,7 +1111,8 @@ it("persists the customer, facility, contact, opportunity and activity lifecycle
   const opportunity = await edit(id, a.operator.cookie, { action: "opportunity", title: "Fixture opportunity", currency: "USD", estimated_value: "123.45" });
   expect(opportunity.status, JSON.stringify(opportunity.body)).toBe(200);
   expect((await edit(id, a.operator.cookie, {
-    action: "opportunity", id: opportunity.body.id, version: 1, title: "Fixture opportunity", stage: "won", currency: "USD", estimated_value: "123.45",
+    action: "opportunity", id: opportunity.body.id, version: 1, title: "Fixture opportunity",
+    stage: "won", currency: "USD", estimated_value: "999999999999.99", expected_close: "2027-06-30",
   })).status).toBe(200);
 
   const detail = await read(id, a.admin.cookie);
@@ -1119,8 +1120,14 @@ it("persists the customer, facility, contact, opportunity and activity lifecycle
   expect(detail.body.customer).toMatchObject({ id, status: "active", version: 2 });
   expect(detail.body.facilities).toHaveLength(2);
   expect(detail.body.contacts).toHaveLength(1);
-  expect(detail.body.opportunities).toMatchObject([{ stage: "won", estimated_value: "123.45" }]);
+  expect(detail.body.opportunities).toMatchObject([
+    { stage: "won", estimated_value: "999999999999.99", expected_close: "2027-06-30T00:00:00.000Z" },
+  ]);
   expect(detail.body.activities).toMatchObject([{ kind: "meeting", contact_id: saved.body.id }]);
+  expect(detail.body.activities[0].occurred_at).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+  expect((await read(String(unrelated.body.id), a.admin.cookie)).body).toMatchObject({
+    facilities: [], contacts: [], opportunities: [], activities: [],
+  });
 
   const updated = await Promise.all([
     edit(id, a.operator.cookie, { action: "update", version: 2, company_name: "Updated account one", status: "active" }),

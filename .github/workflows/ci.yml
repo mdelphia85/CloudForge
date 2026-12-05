@@ -179,7 +179,10 @@ jobs:
           fi
           grep -Fx 'Existing data directory has no CloudForge Alpine storage marker. Use a logical restore into a fresh volume.' "$legacy.log"
           rm "$legacy.log"
-          docker compose build cloudforge-migrate
+          docker compose build \
+            --build-arg "CLOUDFORGE_SOURCE_COMMIT=$CANDIDATE_SHA" \
+            --build-arg "CLOUDFORGE_PACKAGE_VERSION=$(node -p 'require("./package.json").version')" \
+            cloudforge-migrate
           docker compose up -d --no-build --pull missing
           for attempt in $(seq 1 60); do
             if curl --fail --silent http://127.0.0.1:3000/api/health/ready >/dev/null; then
@@ -612,15 +615,26 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f deploy/onprem/clamav.Dockerfile -t cloudforge-clamav:1.5.5-alpine3.24 deploy/onprem
-          expected=$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")
-          archive=$(mktemp /tmp/cloudforge-images-XXXXXX.tar)
-          trap 'rm -f "$archive"' EXIT
-          docker image save -o "$archive" cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24
+          release_dir=$(mktemp -d /tmp/cloudforge-images-XXXXXX)
+          trap 'rm -rf "$release_dir"' EXIT
+          archive="$release_dir/cloudforge-images.tar"
+          manifest="$release_dir/cloudforge-image-manifest.json"
+          images=(cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24)
+          docker image save -o "$archive" "${images[@]}"
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/airgap-image-manifest.test.py
+          version=$(node -p 'require("./package.json").version')
+          digest=$(python3 deploy/onprem/airgap-image-manifest.py create "$archive" "$manifest" --commit "$CANDIDATE_SHA" --version "$version")
+          python3 deploy/onprem/airgap-image-manifest.py verify "$archive" "$manifest" --commit "$CANDIDATE_SHA" --manifest-sha256 "$digest"
+          cat "$manifest"
           docker tag "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-postgres:ci-retain
           docker image rm "$POSTGRES_IMAGE_UNDER_TEST"
           docker image load -i "$archive"
-          test "$(docker image inspect --format '{{.Id}}' "$POSTGRES_IMAGE_UNDER_TEST")" = "$expected"
+          for image in "${images[@]}"; do
+            expected=$(jq -er --arg tag "$image" '.images[$tag].id' "$manifest")
+            test "$(docker image inspect --format '{{.Id}}' "$image")" = "$expected"
+          done
           docker image rm cloudforge-postgres:ci-retain
+          node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
 
       - name: Verify encrypted backup retention selection
