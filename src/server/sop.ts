@@ -6,7 +6,7 @@ import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { audit, requireUuid, shortText } from "@/server/operations";
-import { optionalText, parseDate, requireAssetAccess } from "@/server/phase4/shared";
+import { assetViewerScope, optionalText, parseDate, requireAssetAccess } from "@/server/phase4/shared";
 import { sopDraftAssistanceAvailable } from "@/server/sop-drafting";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
@@ -39,6 +39,29 @@ const operationalRecords = {
 
 function editor(user: AuthenticatedUser) {
   return user.role === "admin" || user.role === "operator";
+}
+
+function published(alias: string) {
+  return `${alias}.status='published' AND NOT ${alias}.is_template
+    AND (${alias}.effective_date IS NULL OR ${alias}.effective_date<=current_date)`;
+}
+
+function viewerProcedureScope(revision: string, user: string) {
+  return `(EXISTS (SELECT 1 FROM maintenance_work_orders mw WHERE mw.organization_id=${revision}.organization_id
+      AND mw.id=${revision}.maintenance_order_id AND mw.assigned_to=${user})
+    OR EXISTS (SELECT 1 FROM field_service_jobs fs WHERE fs.organization_id=${revision}.organization_id
+      AND fs.id=${revision}.service_job_id AND fs.assigned_to=${user})
+    OR (${revision}.maintenance_order_id IS NULL AND ${revision}.service_job_id IS NULL
+      AND (${revision}.asset_id IS NULL OR EXISTS (
+        SELECT 1 FROM engineering_assets a WHERE a.organization_id=${revision}.organization_id
+        AND a.id=${revision}.asset_id AND ${assetViewerScope("a",user)}
+      ))))`;
+}
+
+function bindViewerScope(user: AuthenticatedUser, parameters: (string | boolean | null)[]) {
+  if (editor(user)) return "";
+  parameters.push(user.id);
+  return " AND " + viewerProcedureScope("r", `$${parameters.length}`);
 }
 
 function draftInput(body: Record<string, unknown>) {
@@ -116,8 +139,7 @@ function operationalPredicate(scope: NonNullable<Awaited<ReturnType<typeof opera
   const association = scope.kind === "equipment" || scope.kind === "project"
     ? `(${direct} AND ${general})`
     : scope.kind === "maintenance" ? `(${direct} OR (r.asset_id=${asset} AND ${general}))` : direct;
-  return `r.status='published' AND NOT r.is_template
-    AND (r.effective_date IS NULL OR r.effective_date<=current_date) AND ${association}`;
+  return `${published("r")} AND ${association}`;
 }
 
 async function validateLinks(client: PoolClient, user: AuthenticatedUser, { assetId, projectId, related }: ReturnType<typeof draftInput>) {
@@ -178,10 +200,11 @@ export async function listSops(user: AuthenticatedUser, search: URLSearchParams)
     if (scope) {
       const params: (string | null)[] = [user.organizationId, scope.id, query, category];
       if (scope.kind === "maintenance") params.push(scope.assetId);
+      const restrictViewer = bindViewerScope(user, params);
       const rows = await client.query(
         `SELECT p.id,p.identifier,r.id AS revision_id,r.revision,r.title,r.category,r.status,r.is_template
          FROM sop_revisions r JOIN sop_procedures p ON p.id=r.procedure_id AND p.organization_id=r.organization_id
-         WHERE r.organization_id=$1 AND ${operationalPredicate(scope, "$2", "$5")}
+         WHERE r.organization_id=$1 AND ${operationalPredicate(scope, "$2", "$5")}${restrictViewer}
          AND ($3='' OR strpos(lower(r.title || ' ' || p.identifier), lower($3))>0)
          AND ($4='' OR lower(r.category)=lower($4)) ORDER BY p.identifier LIMIT 200`, params,
       );
@@ -193,12 +216,12 @@ export async function listSops(user: AuthenticatedUser, search: URLSearchParams)
        FROM sop_procedures p
        JOIN LATERAL (
          SELECT s.* FROM sop_revisions s WHERE s.organization_id=p.organization_id AND s.procedure_id=p.id
-         AND ($2 OR (s.status='published' AND (s.effective_date IS NULL OR s.effective_date<=current_date)))
+         AND ($2 OR (${published("s")} AND ${viewerProcedureScope("s", "$6")}))
          AND ($3::uuid IS NULL OR s.asset_id=$3) ORDER BY s.revision DESC LIMIT 1
        ) r ON true WHERE p.organization_id=$1
        AND ($4='' OR strpos(lower(r.title || ' ' || p.identifier), lower($4))>0)
        AND ($5='' OR lower(r.category)=lower($5)) ORDER BY p.identifier LIMIT 200`,
-      [user.organizationId, editor(user), equipment ? requireUuid(equipment, "Equipment") : null, query, category],
+      [user.organizationId, editor(user), equipment ? requireUuid(equipment, "Equipment") : null, query, category, user.id],
     );
     const modules = editor(user) ? await entitledModules(client,user) : null;
     const equipmentOptions = editor(user) && (!modules || modules.includes("equipment")) ? await client.query(
@@ -258,12 +281,12 @@ export async function getSop(user: AuthenticatedUser, id: string, search: URLSea
     const params = scope
       ? [id, user.organizationId, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])]
       : [id, user.organizationId, canReview];
+    const restrictViewer = bindViewerScope(user, params);
     const revision = await client.query<Revision & { identifier: string }>(
       `SELECT r.*, to_char(r.effective_date,'YYYY-MM-DD') AS effective_date, p.identifier
        FROM sop_revisions r JOIN sop_procedures p ON p.id=r.procedure_id AND p.organization_id=r.organization_id
        WHERE r.id=$1 AND r.organization_id=$2
-       AND ${scope ? operationalPredicate(scope, "$3", "$4") :
-         "($3 OR (r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date)))"}`,
+       AND ${scope ? operationalPredicate(scope, "$3", "$4") : `($3 OR (${published("r")}))`}${restrictViewer}`,
       params,
     );
     const row = revision.rows[0];
@@ -302,12 +325,14 @@ export async function changeSop(user: AuthenticatedUser, id: string, body: Recor
     if (action !== "acknowledge") requireRole(user, "admin", "operator");
     const revision = await lockRevision(client, user, id);
     if (action === "acknowledge") {
-      if (scope && !(await client.query(
-        `SELECT 1 FROM sop_revisions r WHERE r.organization_id=$1 AND r.id=$2 AND ${operationalPredicate(scope, "$3", "$4")}`,
-        [user.organizationId, id, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])],
-      )).rowCount) {
-        throw new HttpError(404, "SOP_NOT_FOUND", "Published procedure not found.");
-      }
+      const params = [user.organizationId, id];
+      if (scope) params.push(scope.id);
+      const selection = scope ? operationalPredicate(scope, "$3", "$4") : published("r");
+      const authorization = scope?.kind === "maintenance" ? [...params, scope.assetId] : params;
+      const restrictViewer = bindViewerScope(user, authorization);
+      if (!(await client.query(
+        `SELECT 1 FROM sop_revisions r WHERE r.organization_id=$1 AND r.id=$2 AND ${selection}${restrictViewer}`, authorization,
+      )).rowCount) throw new HttpError(404, "SOP_NOT_FOUND", "Published procedure not found.");
       const inserted = await client.query(
         `INSERT INTO sop_acknowledgements (organization_id,revision_id,user_id)
          SELECT organization_id,id,$3 FROM sop_revisions WHERE organization_id=$1 AND id=$2
@@ -443,11 +468,12 @@ export async function downloadSopFile(user: AuthenticatedUser, id: string, searc
     const params = scope
       ? [user.organizationId, id, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])]
       : [user.organizationId, id, editor(user)];
+    const restrictViewer = bindViewerScope(user, params);
     const result = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number; procedure_id: string }>(
       `SELECT f.file_name,f.file_data,f.sha256,octet_length(f.file_data) AS bytes,r.procedure_id
        FROM sop_attachments f JOIN sop_revisions r ON f.revision_id=r.id AND f.organization_id=r.organization_id
-       WHERE f.organization_id=$1 AND f.id=$2 AND ${scope ? operationalPredicate(scope, "$3", "$4") :
-         "($3 OR (r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date)))"}`, params,
+       WHERE f.organization_id=$1 AND f.id=$2
+       AND ${scope ? operationalPredicate(scope, "$3", "$4") : `($3 OR (${published("r")}))`}${restrictViewer}`, params,
     );
     const row = result.rows[0];
     if (!row) throw new HttpError(404, "SOP_FILE_NOT_FOUND", "Procedure attachment not found.");

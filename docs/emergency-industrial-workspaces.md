@@ -22,6 +22,11 @@ Open **SOP Builder**. Operators and administrators create a procedure, save a dr
 
 Open **Published procedures** from a project, production job, engineering document, Field Service job or maintenance work order. In the equipment register, open **Equipment procedures**. These views show the effective published revision for the selected record. Work orders also include general procedures for their equipment. List, detail, attachment, export and acknowledgement requests recheck access to the originating record. If a linked revision has since been archived or superseded, reopen the current procedure list. Use SOP Builder for drafting and review.
 
+Viewers need a current assignment to open procedures linked to a
+maintenance or Field Service job. Procedures linked only to equipment
+use the same assignment rules as the equipment register. This rule also
+applies when a viewer opens a saved procedure or attachment link.
+
 Migration 026 adds `sop_procedures`, `sop_revisions`, `sop_attachments` and `sop_acknowledgements`. Tenant-scoped foreign keys protect linked records. Submitted content and stored attachments are immutable. Draft edits and workflow transitions require the current revision version. Files are scanned through the existing engineering file scanner, carry a digest, and are delivered as attachments. PostgreSQL holds revision and file bytes in one recovery boundary. Enable the commercial scanner configuration for controlled document handling.
 
 An operator may ask the configured drafting provider to select verbatim steps from an authorized, published SOP. The interface sends the selected source steps and draft goal only when the user requests assistance. The service returns `{ "stepNumbers": [1] }` for an eligible step. CloudForge verifies returned references, displays the source revision, and makes the operator explicitly add excerpts. The returned text never replaces the approved source. The normal human review and publication workflow remains mandatory. Customers must authorize the provider and the data eligible for transfer. Configure `CLOUDFORGE_SOP_DRAFT_PROVIDER_URL` as an approved HTTPS endpoint and inject `CLOUDFORGE_SOP_DRAFT_PROVIDER_KEY` through secret management. Manual authoring and review work in disconnected installations.

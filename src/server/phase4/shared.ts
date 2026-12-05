@@ -48,6 +48,17 @@ export function parsePriority(value: unknown): "low" | "normal" | "high" | "crit
   throw new HttpError(400, "INVALID_PRIORITY", "Choose low, normal, high, or critical.");
 }
 
+export function assetViewerScope(asset: string, user: string) {
+  return `(EXISTS (SELECT 1 FROM projects p
+      WHERE p.organization_id=${asset}.organization_id AND p.id=${asset}.project_id AND p.created_by=${user})
+    OR EXISTS (SELECT 1 FROM project_resources r
+      WHERE r.organization_id=${asset}.organization_id AND r.project_id=${asset}.project_id AND r.user_id=${user})
+    OR EXISTS (SELECT 1 FROM field_service_jobs s
+      WHERE s.organization_id=${asset}.organization_id AND s.asset_id=${asset}.id AND s.assigned_to=${user})
+    OR EXISTS (SELECT 1 FROM maintenance_work_orders m
+      WHERE m.organization_id=${asset}.organization_id AND m.asset_id=${asset}.id AND m.assigned_to=${user}))`;
+}
+
 export async function requireAssetAccess(
   client: PoolClient,
   assetId: string,
@@ -60,22 +71,16 @@ export async function requireAssetAccess(
     status: string;
     customer_site: string;
     created_at: Date;
+    allowed: boolean;
   }>(
-    `SELECT id,project_id,status,customer_site,created_at FROM engineering_assets WHERE id=$1 AND organization_id=$2${lock ? " FOR UPDATE" : ""}`,
-    [assetId,user.organizationId],
+    `SELECT a.id,a.project_id,a.status,a.customer_site,a.created_at,
+      CASE WHEN $3='viewer' THEN ${assetViewerScope("a", "$4")} ELSE true END AS allowed
+      FROM engineering_assets a WHERE a.id=$1 AND a.organization_id=$2${lock ? " FOR UPDATE OF a" : ""}`,
+    [assetId,user.organizationId,user.role,user.id],
   );
   if (!result.rowCount) throw new HttpError(404, "EQUIPMENT_NOT_FOUND", "Equipment not found.");
-  const asset = result.rows[0];
-  if (user.role !== "viewer") return asset;
-
-  const access = await client.query(
-    "SELECT (EXISTS(SELECT 1 FROM projects p WHERE p.id=$1 AND p.created_by=$2) " +
-      "OR EXISTS(SELECT 1 FROM project_resources r WHERE r.project_id=$1 AND r.user_id=$2) " +
-      "OR EXISTS(SELECT 1 FROM field_service_jobs s WHERE s.asset_id=$3 AND s.assigned_to=$2) " +
-      "OR EXISTS(SELECT 1 FROM maintenance_work_orders m WHERE m.asset_id=$3 AND m.assigned_to=$2)) AS exists",
-    [asset.project_id, user.id, assetId],
-  );
-  if (!access.rows[0].exists) {
+  const { allowed, ...asset } = result.rows[0];
+  if (!allowed) {
     throw new HttpError(403, "FORBIDDEN", "You are not assigned to this equipment or its project.");
   }
   return asset;

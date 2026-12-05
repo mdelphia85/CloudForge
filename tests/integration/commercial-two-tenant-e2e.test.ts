@@ -822,6 +822,22 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await patch(bCookie, "approve", 4)).status).toBe(404);
   expect((await patch(a.admin.cookie, "approve", 4, { note: "Independent fixture review." })).status).toBe(200);
   expect((await patch(a.admin.cookie, "publish", 5)).status).toBe(200);
+  await testPool().query("UPDATE maintenance_work_orders SET assigned_to=NULL WHERE id=$1",[owned.maintenanceOrderId]);
+  try {
+    expect((await list(a.viewer.cookie, "")).body.procedures).toEqual([]);
+    expect((await list(a.viewer.cookie, scoped("production",productionJobId))).body.procedures).toEqual([]);
+    for (const query of ["", "?export=true", scoped("production",productionJobId), scoped("engineering",engineeringDocumentId)]) {
+      expect((await read(a.viewer.cookie,query)).status).toBe(404);
+      expect((await download(a.viewer.cookie,query)).status).toBe(404);
+    }
+    expect((await patch(a.viewer.cookie, "acknowledge", 6)).status).toBe(404);
+    expect((await testPool().query("SELECT 1 FROM sop_acknowledgements WHERE revision_id=$1",[id])).rowCount).toBe(0);
+  } finally {
+    await testPool().query(
+      "UPDATE maintenance_work_orders SET assigned_to=(SELECT id FROM users WHERE email=$2) WHERE id=$1",
+      [owned.maintenanceOrderId,a.viewer.email],
+    );
+  }
   expect((await maintenanceDetail(a.viewer.cookie)).body.procedures).toMatchObject([{id,identifier:content.identifier,revision:1}]);
   expect(await list(a.viewer.cookie)).toMatchObject({status:200,body:{
     operationalContext:"Maintenance work order", procedures:[{revision_id:id,revision:1,status:"published"}],

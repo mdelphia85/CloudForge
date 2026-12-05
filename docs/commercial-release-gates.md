@@ -1761,3 +1761,15 @@ payload. The earlier successful export remains the only successful-export
 audit event. The regression runs with PostgreSQL 18.7 and restricted roles.
 See `plc-diagnostics-integration.log`. Issue #26 remains open for the
 remaining lifecycle and recovery criteria.
+
+### Viewer access to linked procedures
+
+Gates 6 through 8 now apply the equipment and assignment policy to the
+published SOP library, direct revision links, exports, scanned
+attachments and acknowledgement. In the follow-up worktree based on
+`9e791efab04a3183ea8f72b603f5f614fc1f2cee`, 31 PostgreSQL 18.7 integration
+tests passed. The new check removed a synthetic viewer's work-order
+assignment after publication. All applicable reads and acknowledgement
+were denied, and no acknowledgement persisted. Restoring the assignment
+restored authorized read, download and acknowledgement. See
+`sop-viewer-integration.log`.

@@ -5,6 +5,7 @@ import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { initializeSimulatedTelemetry } from "./default-tags";
 import {
+  assetViewerScope,
   audit,
   optionalText,
   parseDate,
@@ -135,10 +136,7 @@ export async function listEquipment(user: AuthenticatedUser) {
       "LEFT JOIN LATERAL (SELECT s.value,s.quality,s.observed_at FROM asset_telemetry_samples s " +
         "JOIN asset_telemetry_tags t ON t.id=s.tag_id WHERE t.asset_id=a.id AND s.source_id=src.id AND t.semantic_type='state' " +
         "ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 1) state ON true " +
-      "WHERE a.organization_id=$3 AND ($1 <> 'viewer' OR EXISTS(SELECT 1 FROM projects pr WHERE pr.id=a.project_id AND pr.created_by=$2) " +
-      "OR EXISTS(SELECT 1 FROM project_resources r WHERE r.project_id=a.project_id AND r.user_id=$2) " +
-      "OR EXISTS(SELECT 1 FROM field_service_jobs fs WHERE fs.asset_id=a.id AND fs.assigned_to=$2) " +
-      "OR EXISTS(SELECT 1 FROM maintenance_work_orders mw WHERE mw.asset_id=a.id AND mw.assigned_to=$2)) " +
+      `WHERE a.organization_id=$3 AND ($1 <> 'viewer' OR ${assetViewerScope("a", "$2")}) ` +
       "ORDER BY a.asset_tag LIMIT 500",
     [user.role, user.id,user.organizationId],
   );
