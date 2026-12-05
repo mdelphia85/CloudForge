@@ -65,8 +65,22 @@ jobs:
         run: |
           set -euo pipefail
           for clients in 50 100 200; do
+            DATABASE_POOL_SIZE=10 \
             CLOUDFORGE_ENDURANCE_PILOT_CLIENTS="$clients" \
               CLOUDFORGE_ENDURANCE_EVIDENCE="$CLOUDFORGE_ENDURANCE_EVIDENCE/capacity-$clients" \
+              npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts -t 'runs the dedicated production HTTP endurance workload'
+          done
+      - name: Isolate connection-pool effects at 200 clients
+        if: github.ref_name == 'qualification/cloudforge-capacity'
+        env:
+          CLOUDFORGE_ENDURANCE_PILOT: 'true'
+          CLOUDFORGE_ENDURANCE_SECONDS: '30'
+          CLOUDFORGE_ENDURANCE_PILOT_CLIENTS: '200'
+        run: |
+          set -euo pipefail
+          for sample in 16-a 16-b 10-repeat; do
+            DATABASE_POOL_SIZE="${sample%%-*}" \
+            CLOUDFORGE_ENDURANCE_EVIDENCE="$CLOUDFORGE_ENDURANCE_EVIDENCE/capacity-200-pool$sample" \
               npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts -t 'runs the dedicated production HTTP endurance workload'
           done
       - name: Execute 120 measured minutes
@@ -81,6 +95,7 @@ jobs:
           evidence="$RUNNER_TEMP/cloudforge-endurance"
           for file in runner.txt pilot/{run,summary,resources,pool,routes,reconciliation,recovery}.jsonl \
             capacity-{50,100,200}/{run,summary,resources,pool,routes,reconciliation,recovery}.jsonl \
+            capacity-200-pool{16-a,16-b,10-repeat}/{run,summary,resources,pool,routes,reconciliation,recovery}.jsonl \
             {run,summary,resources,pool,routes,reconciliation,recovery}.jsonl; do
             if test -f "$evidence/$file"; then
               echo "::group::Endurance evidence • $file"

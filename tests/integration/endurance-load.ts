@@ -51,6 +51,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   assert.ok(diskMiB() >= (short ? 64 : 6144), "Insufficient post-build free disk.");
   record("run", { sha: process.env.CANDIDATE_SHA ?? null, database: protocol.rows[0].version, clients, seconds,
     productionBuild: "Next.js standalone", postBuildDiskMiB: diskMiB(), pilot: short,
+    databasePoolSize: Number(process.env.DATABASE_POOL_SIZE ?? "10"),
     cpuQuota: linuxCounter("/sys/fs/cgroup/cpu.max"), memoryLimit: linuxCounter("/sys/fs/cgroup/memory.max"),
     readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true, controlledCrmActivityWrites: true });
 

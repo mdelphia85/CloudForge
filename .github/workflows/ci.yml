@@ -625,15 +625,32 @@ jobs:
           version=$(node -p 'require("./package.json").version')
           digest=$(python3 deploy/onprem/airgap-image-manifest.py create "$archive" "$manifest" --commit "$CANDIDATE_SHA" --version "$version")
           python3 deploy/onprem/airgap-image-manifest.py verify "$archive" "$manifest" --commit "$CANDIDATE_SHA" --manifest-sha256 "$digest"
+          printf 'CloudForge image manifest SHA-256 %s\n' "$digest"
           cat "$manifest"
-          docker tag "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-postgres:ci-retain
-          docker image rm "$POSTGRES_IMAGE_UNDER_TEST"
-          docker image load -i "$archive"
-          for image in "${images[@]}"; do
-            expected=$(jq -er --arg tag "$image" '.images[$tag].id' "$manifest")
-            test "$(docker image inspect --format '{{.Id}}' "$image")" = "$expected"
+          image_fingerprint() {
+            docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .Config}} {{json .RootFS.Layers}}' "$1" | sha256sum | cut -d' ' -f1
+          }
+          declare -a expected
+          for index in "${!images[@]}"; do
+            image="${images[$index]}"
+            expected[$index]=$(image_fingerprint "$image")
+            docker image tag "$image" "cloudforge-airgap-ci-retain:$index"
+            docker image rm "$image"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              echo "Test tag is still present: $image" >&2
+              exit 1
+            fi
           done
-          docker image rm cloudforge-postgres:ci-retain
+          docker image load -i "$archive"
+          for index in "${!images[@]}"; do
+            image="${images[$index]}"
+            if test "$(image_fingerprint "$image")" != "${expected[$index]}"; then
+              echo "Loaded image fingerprint did not match: $image" >&2
+              exit 1
+            fi
+            docker image rm "cloudforge-airgap-ci-retain:$index"
+          done
+          echo "Loaded image configuration, platform and filesystem layers match the pre-export images."
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
 

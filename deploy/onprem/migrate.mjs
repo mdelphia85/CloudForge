@@ -17,12 +17,22 @@ for (const [name, value] of [["database host",host],["database name",database],[
   if (!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(value)) throw new Error("Invalid "+name);
 }
 const adminPassword = secret(process.env.DB_ADMIN_PASSWORD_FILE, "Database administrator password");
-const appPassword = secret(process.env.DB_APP_PASSWORD_FILE, "Application password");
-if (adminPassword.length < 24 || appPassword.length < 24 || adminPassword === appPassword) {
-  throw new Error("Separate, strong database administrator and application credentials are required.");
-}
+if (adminPassword.length < 24) throw new Error("A strong database administrator credential is required.");
 const adminUrl = `postgresql://${encodeURIComponent(admin)}:${encodeURIComponent(adminPassword)}@${host}:5432/${database}`;
 const env = { ...process.env, DATABASE_URL: adminUrl, NODE_ENV: "production" };
+const [operation, userId] = process.argv.slice(2);
+if (operation === "--grant-platform-owner") {
+  if (process.argv.length !== 4) throw new Error("Provide exactly one active staff account UUID.");
+  const grant = spawnSync(process.execPath, ["scripts/grant-platform-owner.mjs", userId], { env, stdio: "inherit" });
+  if (grant.error) throw grant.error;
+  process.exit(grant.status ?? 1);
+}
+if (process.argv.length !== 2) throw new Error("Unknown database administration command.");
+
+const appPassword = secret(process.env.DB_APP_PASSWORD_FILE, "Application password");
+if (appPassword.length < 24 || adminPassword === appPassword) {
+  throw new Error("Separate, strong database administrator and application credentials are required.");
+}
 const migrated = spawnSync(process.execPath, ["scripts/migrate.mjs"], { env, stdio: "inherit" });
 if (migrated.error) throw migrated.error;
 if (migrated.status !== 0) throw new Error("Schema migrations failed; application startup remains blocked.");

@@ -38,10 +38,54 @@ it("restricts offline license installation to explicitly provisioned platform ow
       expect((await read(cookie)).status).toBe(status);
       expect((await install(claims, cookie)).status).toBe(status);
     }
-    const provision = spawnSync(process.execPath, ["scripts/grant-platform-owner.mjs", admin.id], {
+    const provision = (id: string) => spawnSync(process.execPath, ["scripts/grant-platform-owner.mjs", id], {
       cwd: process.cwd(), env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL, NODE_ENV: "test" }, encoding: "utf8",
     });
-    expect(provision.status, provision.stderr).toBe(0);
+    const first = provision(admin.id);
+    expect(first.status, first.stderr).toBe(0);
+    expect(provision(admin.id).status).toBe(0);
+    const external = (await testPool().query(
+      `INSERT INTO users(email,display_name,password_hash,role,account_kind)
+       VALUES('external-owner-fixture@example.test','External fixture','synthetic','viewer','customer') RETURNING id`,
+    )).rows[0].id;
+    expect(provision(external).status).toBe(1);
+    expect((await testPool().query("SELECT user_id FROM platform_owners")).rows).toEqual([{user_id:admin.id}]);
+    const { rows: [{ id: operatorId }] } = await testPool().query("SELECT id FROM users WHERE email=$1", [operator.email]);
+    await testPool().query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cloudforge_platform_role_test') THEN
+          CREATE ROLE cloudforge_platform_role_test NOLOGIN NOSUPERUSER NOBYPASSRLS;
+        END IF;
+      END $$;
+      GRANT USAGE ON SCHEMA public TO cloudforge_platform_role_test;
+      GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON platform_owners,platform_owner_events
+        TO cloudforge_platform_role_test;
+    `);
+    const restricted = await testPool().connect();
+    try {
+      await restricted.query("BEGIN");
+      await restricted.query("SET LOCAL ROLE cloudforge_platform_role_test");
+      expect((await restricted.query("SELECT 1 FROM platform_owners WHERE user_id=$1 FOR SHARE", [admin.id])).rowCount).toBe(1);
+      await restricted.query("ROLLBACK");
+      const denied = [
+        ["INSERT INTO platform_owners(user_id) VALUES ($1)", [operatorId]],
+        ["UPDATE platform_owners SET granted_at=clock_timestamp() WHERE user_id=$1", [admin.id]],
+        ["DELETE FROM platform_owners WHERE user_id=$1", [admin.id]],
+        ["TRUNCATE platform_owners", []],
+        ["INSERT INTO platform_owner_events(user_id,database_role,action) VALUES ($1,current_user,'granted')", [operatorId]],
+      ] as const;
+      for (const [statement, values] of denied) {
+        await restricted.query("BEGIN");
+        await restricted.query("SET LOCAL ROLE cloudforge_platform_role_test");
+        await expect(restricted.query(statement,[...values])).rejects.toMatchObject({code:"42501"});
+        await restricted.query("ROLLBACK");
+      }
+    } finally {
+      await restricted.query("ROLLBACK");
+      restricted.release();
+    }
+    expect((await testPool().query("SELECT user_id FROM platform_owners")).rows).toEqual([{user_id:admin.id}]);
     expect((await call(organizations.GET, { cookie: admin.cookie })).body.organizations)
       .toEqual([expect.objectContaining({ id: organizationId, identifier: "existing-installation" })]);
     expect(await read()).toMatchObject({ status: 200, cacheControl: "no-store", body: { license: null } });

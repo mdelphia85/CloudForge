@@ -63,7 +63,7 @@ def describe_images(path, commit, version):
                         or labels.get("org.opencontainers.image.version") != version:
                     raise ValueError("CloudForge image source or package version label mismatch.")
             platform = f"{config.get('os')}/{config.get('architecture')}"
-            images[tag] = {"id": f"sha256:{config_digest}", "platform": platform}
+            images[tag] = {"configDigest": f"sha256:{config_digest}", "platform": platform}
     if images.keys() != TAGS:
         raise ValueError("Expected the application, PostgreSQL and ClamAV images.")
     return images
@@ -115,7 +115,7 @@ def verify_manifest(archive, destination, expected_digest, commit, platform):
         raise ValueError("Image archive length or checksum mismatch.")
     images = describe_images(archive, commit, version)
     if manifest.get("images") != images or any(image["platform"] != platform for image in images.values()):
-        raise ValueError("Image identifiers or deployment platform did not match.")
+        raise ValueError("Image configuration digests or deployment platform did not match.")
 
 
 def main():

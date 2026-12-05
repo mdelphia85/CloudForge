@@ -5,12 +5,13 @@ import { hostname } from "node:os";
 
 const input = JSON.parse(process.argv[2]);
 const origin = process.env.APP_ORIGIN;
+const application = input.application ?? `http://${hostname()}:3000`;
 const email = "airgap-admin@example.test";
 const file = Buffer.from([0, 1, 254, 255]);
 
-async function request(path, status, body, cookie) {
-  const response = await fetch(`http://${hostname()}:3000${path}`, {
-    method: body === undefined ? "GET" : "POST",
+async function request(path, status, body, cookie, method = body === undefined ? "GET" : "POST") {
+  const response = await fetch(application + path, {
+    method,
     headers: { Origin: origin, ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...(cookie ? { Cookie: cookie } : {}) },
     body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
@@ -55,6 +56,7 @@ if (input.phase === "bootstrap") {
     assert.equal(data.user.mfaRecoveryAuthenticated, false);
   }
   let revisionId = input.revisionId;
+  let operational = input.operational;
   if (input.phase === "activate") {
     await request("/api/inventory", 402, undefined, cookie);
     await request("/api/platform/licenses", 201, input.license, cookie);
@@ -72,12 +74,78 @@ if (input.phase === "bootstrap") {
     upload.set("file", new File([file], "restore.acd"));
     const { data: revision } = await request("/api/engineering/uploads", 201, upload, cookie);
     revisionId = revision.revisionId;
-    console.log(JSON.stringify({ revisionId }));
+    if (input.currentCandidate) {
+      const { data: customer } = await request("/api/customers", 201, {
+        code: "AIRGAP-CUSTOMER", company_name: "Offline synthetic customer", status: "active",
+      }, cookie);
+      const customerPath = "/api/customers/" + customer.id;
+      const { data: facility } = await request(customerPath, 200, {
+        action: "facility", code: "PLANT-01", name: "Offline synthetic facility",
+      }, cookie, "PATCH");
+      await request(customerPath, 200, {
+        action: "contact", name: "Offline fixture contact", contact_role: "primary",
+        email: "offline-contact@example.test", facility_id: facility.id,
+      }, cookie, "PATCH");
+      await request(customerPath, 200, { action: "link", resource: "project", id: project.id }, cookie, "PATCH");
+      const { data: equipment } = await request("/api/operations/equipment", 201, {
+        assetTag: "AIRGAP-TEST-ASSET", name: "Offline fixture equipment", customerSite: "Offline synthetic facility",
+        projectId: project.id,
+      }, cookie);
+      await request(customerPath, 200, { action: "link", resource: "equipment", id: equipment.id }, cookie, "PATCH");
+      const { data: maintenance } = await request("/api/operations/maintenance/work-orders", 201, {
+        assetId: equipment.id, title: "Offline equipment inspection", controlledWorkflow: true,
+        idempotencyKey: "airgap-fixture-maintenance-intake",
+      }, cookie);
+      const { data: supplier } = await request("/api/operations/suppliers", 201, {
+        code: "AIRGAP-SUPPLIER", name: "Offline fixture supplier",
+      }, cookie);
+      const { data: requisition } = await request("/api/operations/purchasing", 201, {
+        sku: "AIRGAP-BOOT", quantity: "3", project_id: project.id,
+      }, cookie);
+      const orderPath = "/api/operations/purchase-orders";
+      const { data: order } = await request(orderPath, 201, {
+        poNumber: "AIRGAP-PO", supplierId: supplier.id, purchaseRequestId: requisition.id, unitPrice: "2.1250",
+      }, cookie);
+      await request(orderPath + "/" + order.id + "/status", 200, { status: "submitted" }, cookie);
+      await request(orderPath + "/" + order.id + "/status", 200, { status: "ordered" }, cookie);
+      const { data: orders } = await request(orderPath + "?number=AIRGAP-PO", 200, undefined, cookie);
+      const line = orders.purchaseOrders.find(record => record.id === order.id).lines[0];
+      const receiptPath = orderPath + "/" + order.id + "/receive";
+      const partial = { lineId: line.id, quantity: "1.250", location: "Warehouse", bin: "A01", idempotencyKey: "offline-receipt-partial" };
+      await request(receiptPath, 201, partial, cookie);
+      await request(receiptPath, 200, partial, cookie);
+      await request(receiptPath, 201, { ...partial, quantity: "1.750", idempotencyKey: "offline-receipt-final" }, cookie);
+      const { data: suppliers } = await request("/api/operations/suppliers", 200, undefined, cookie);
+      const savedSupplier = suppliers.suppliers.find(entry => entry.id === supplier.id);
+      await request("/api/operations/suppliers/" + supplier.id, 200, {
+        revision: savedSupplier.revision, name: savedSupplier.name, leadTimeDays: 4, isActive: false,
+      }, cookie, "PUT");
+      operational = { customerId: customer.id, projectId: project.id, equipmentId: equipment.id, workOrderId: maintenance.id,
+        orderId: order.id, supplierId: supplier.id };
+    }
+    console.log(JSON.stringify({ revisionId, operational }));
   }
   const { data: inventory } = await request("/api/inventory", 200, undefined, cookie);
   assert.ok(inventory.items.some(item => item.sku === "AIRGAP-BOOT"));
+  if (operational) {
+    const { data: stored } = await request("/api/customers/" + operational.customerId, 200, undefined, cookie);
+    assert.equal(stored.customer.code, "AIRGAP-CUSTOMER");
+    assert.deepEqual(stored.facilities.map(facility => facility.code), ["PLANT-01"]);
+    assert.deepEqual(stored.contacts.map(contact => contact.email), ["offline-contact@example.test"]);
+    assert.deepEqual(stored.projects.map(project => project.id), [operational.projectId]);
+    assert.deepEqual(stored.equipment.map(equipment => equipment.id), [operational.equipmentId]);
+    assert.deepEqual(stored.maintenance.map(order => order.id), [operational.workOrderId]);
+    const { data: orders } = await request("/api/operations/purchase-orders?number=AIRGAP-PO", 200, undefined, cookie);
+    assert.equal(orders.purchaseOrders[0].id, operational.orderId);
+    assert.equal(orders.purchaseOrders[0].status, "received");
+    assert.equal(orders.purchaseOrders[0].lines[0].receivedQty, "3.000");
+    const { data: suppliers } = await request("/api/operations/suppliers", 200, undefined, cookie);
+    const supplier = suppliers.suppliers.find(entry => entry.id === operational.supplierId);
+    assert.equal(supplier.isActive, false);
+    assert.equal(supplier.leadTimeDays, 4);
+  }
   assert.ok(revisionId);
-  const download = await fetch(`http://${hostname()}:3000/api/engineering/revisions/${revisionId}`, {
+  const download = await fetch(application + `/api/engineering/revisions/${revisionId}`, {
     headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000),
   });
   assert.equal(download.status, 200);

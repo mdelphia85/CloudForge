@@ -137,9 +137,11 @@ describe("Phase 3 cross-department workflows", () => {
     expect(afterFailure.rows).toEqual([{
       status: "ordered", received_qty: "0.000", on_hand: "10.000", receipts: 0, movements: 0, costs: 0,
     }]);
-    expect((await dynamicCall(receive.POST, { id: orderId }, {
+    const concurrent = await Promise.all(Array.from({ length: 2 }, () => dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
-    })).status).toBe(201);
+    })));
+    expect(concurrent.map(result => result.status).sort()).toEqual([200,201]);
+    expect(concurrent[0].body.id).toBe(concurrent[1].body.id);
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
     })).status).toBe(200);

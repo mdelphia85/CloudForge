@@ -29,7 +29,15 @@ The candidate includes organization memberships and tenant switching, restricted
 
 Migration `012` is a compatibility stage, **not multi-tenant isolation**. It creates one explicitly identified existing-installation organization, associates existing users and operational rows with it, and deliberately rejects a second organization. Legacy writes continue to use that organization's database default. User memberships are recorded but are not yet the authorization boundary; queries, joins, foreign keys, gateway authentication, background work, and downloads still require conversion and isolation testing. Do not remove the singleton constraint or share a database between customers. The migration must not be applied to the live installation without explicit approval, a verified backup, a rehearsal on a restored copy, and a maintenance plan.
 
-Platform owners are separate from organization administrators and are never assigned automatically. After approval in a non-production installation, an operator with authorized database access may explicitly grant an existing active user with `node scripts/grant-platform-owner.mjs <user-uuid>`; the database role and target are recorded in an append-only event. A platform owner can access `/platform` to install a signed license for the existing organization. License installation and inspection use the server-only `LICENSE_PUBLIC_KEY` environment variable containing the trusted Ed25519 public key in PEM SubjectPublicKeyInfo format. Never put the private signing key in a customer installation.
+Platform owners are separate from organization administrators. A database
+owner grants an active staff account using
+`node scripts/grant-platform-owner.mjs <user-uuid>` or the on-premises
+installer command. The role and target are recorded in an append-only
+event. Migration 037 protects the grants and audit events at the database
+boundary. CloudForge reads and locks existing grants while authorizing
+control-plane requests. A platform owner can use `/platform` to install a
+signed license using the configured Ed25519 public verification key.
+[On-premises enrollment](on-premises.md#enroll-the-offline-license-administrator)
 
 The imported JSON file contains `payload` and `signature`, both unpadded base64url. The signature is Ed25519 over the exact UTF-8 bytes decoded from `payload`; the payload is a JSON object with `version` (1), `licenseId`, `organizationId` (canonical lowercase UUIDs), `licenseType` (`saas`, `dedicated`, `on_premises`, or `air_gapped`), `tier`, `seatLimit`, `modules`, `issuedAt`, `activatedAt`, and `expiresAt`. Timestamps use canonical UTC ISO format with milliseconds. Supported module identifiers are `inventory`, `projects`, `engineering`, `production`, `purchasing`, `field_service`, `equipment`, and `telemetry`. The installer verifies signatures and organization binding locally without an internet connection and records installations in append-only history; older licenses cannot replace newer ones. Public-key rotation requires a planned reissuance or a future key-ring mechanism, since stored licenses are reverified with the current key.
 

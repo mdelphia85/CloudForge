@@ -87,16 +87,27 @@ try {
   console.log("Fresh air-gap project applied all migrations with an internal-only network and a ready scanner.");
 
   const { userId, recoveryCodes, secret } = JSON.parse(app("bootstrap"));
-  sql(`
-    INSERT INTO platform_owners(user_id) VALUES (:'owner');
-    INSERT INTO platform_owner_events(user_id,database_role,action) VALUES (:'owner',current_user,'granted');
-  `, "cloudforge", ["-v", "owner=" + userId]);
+  if (baselineImage) {
+    sql(`
+      INSERT INTO platform_owners(user_id) VALUES (:'owner');
+      INSERT INTO platform_owner_events(user_id,database_role,action) VALUES (:'owner',current_user,'granted');
+    `, "cloudforge", ["-v", "owner=" + userId]);
+  } else {
+    const grant = ["run", "--rm", "--no-deps", "--pull", "never", "cloudforge-migrate",
+      "node", "deploy/onprem/migrate.mjs", "--grant-platform-owner", userId];
+    assert.match(compose(grant).toString(), /Platform owner granted/);
+    assert.match(compose(grant).toString(), /already has platform-owner access/);
+    assert.equal(sql("SELECT count(*) FROM platform_owner_events WHERE action='granted';"), "1");
+    console.log("Offline platform-owner enrollment and safe retry verified through the installer.");
+  }
   const organizationId = sql("SELECT id FROM organizations WHERE identifier='existing-installation';");
   const now = Date.now();
   const issuedAt = new Date(now - 60_000).toISOString();
+  const modules = baselineImage ? ["inventory", "projects", "engineering"] :
+    ["inventory", "projects", "engineering", "purchasing", "equipment", "crm"];
   const claims = {
     version: 1, licenseId: randomUUID(), organizationId, licenseType: "air_gapped", tier: "test",
-    seatLimit: 2, modules: ["inventory", "projects", "engineering"], issuedAt, activatedAt: issuedAt,
+    seatLimit: 2, modules, issuedAt, activatedAt: issuedAt,
     expiresAt: new Date(now + 86_400_000).toISOString(),
   };
   const bytes = Buffer.from(JSON.stringify(claims));
@@ -104,10 +115,12 @@ try {
     organizationId, payload: bytes.toString("base64url"),
     signature: sign(null, bytes, readFileSync(keyPath)).toString("base64url"),
   };
-  const { revisionId } = JSON.parse(app("activate", { recoveryCode: recoveryCodes[0], license }));
+  const { revisionId, operational } = JSON.parse(app("activate", {
+    recoveryCode: recoveryCodes[0], license, currentCandidate: !baselineImage,
+  }));
   compose(["restart", "cloudforge"]);
   await health(200);
-  app("verify", { recoveryCode: recoveryCodes[1], revisionId });
+  app("verify", { recoveryCode: recoveryCodes[1], revisionId, operational });
   console.log("Administrator enrollment, MFA login, offline license activation, and licensed inventory persistence verified.");
 
   compose(["stop", "clamav"]);
@@ -148,16 +161,25 @@ try {
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
   assert.equal(sql("SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),'hex');", restored), "1");
   assert.equal(sql("SELECT count(*) FROM projects WHERE code='AIRGAP';", restored), "1");
+  if (operational) {
+    assert.equal(sql(`
+      SELECT s.on_hand::text FROM inventory_stock s JOIN inventory_items i ON i.id=s.item_id
+       WHERE i.sku='AIRGAP-BOOT' AND s.location='Warehouse' AND s.bin='A01';`, restored), "5.000");
+    assert.equal(sql(`
+      SELECT count(*) FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id
+        JOIN purchase_orders p ON p.id=l.purchase_order_id WHERE p.po_number='AIRGAP-PO';`, restored), "2");
+  }
   assert.ok(Number(sql("SELECT count(*) FROM audit_events;", restored)) > 0);
   const restoredAt = Number(sql("SELECT (extract(epoch FROM created_at)*1000)::bigint FROM inventory_items WHERE sku='AIRGAP-BOOT';", restored));
   const restoreApp = baseline(["run", "-d", "--no-deps", "-e", "DB_NAME=" + restored, "cloudforge"]).toString().trim();
   try {
     await health(200, args => docker(["exec", "-i", restoreApp, ...args]));
-    docker(["exec", "-i", restoreApp, ...clientArgs("restore", { secret, organizationId, revisionId })], clientScript);
+    docker(["exec", "-i", restoreApp, ...clientArgs("restore", { secret, organizationId, revisionId, operational })], clientScript);
     if (baselineImage) {
       assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", restoreApp]).toString().trim(), baselineImage);
       console.log("Development baseline binary verified on a restored pre-upgrade database.");
     }
+    if (operational) console.log("Fresh candidate reconciled customer, facilities, contacts, equipment, maintenance, purchasing, and inventory after restart and restoration.");
     console.log("Restored app verified authenticator login, organization membership, active license, and retained inventory.");
     console.log(JSON.stringify({ recoveryTimeMs: Date.now() - restoreStarted, newestFixtureAgeAtBackupMs: backupStarted - restoredAt }));
   } finally {

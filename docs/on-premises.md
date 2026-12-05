@@ -70,6 +70,22 @@ remove the bootstrap token after setup. Confirm login, read/write stock
 transactions, project creation, and safe PLC/HMI file download/upload against
 non-customer sample files. Do not connect production machinery during tests.
 
+### Enroll the offline license administrator
+
+After the designated staff administrator signs in and enrolls their
+authenticator, locate their account UUID in the signed-in
+`/api/auth/status` response. On the application host, use the same
+Compose files and project name as the installed stack:
+
+```sh
+docker compose run --rm --no-deps --pull never cloudforge-migrate \
+  node deploy/onprem/migrate.mjs --grant-platform-owner "$STAFF_ACCOUNT_UUID"
+```
+
+The command uses the database administrator credential provided to the
+migration service and records one grant. The administrator can then open
+`/platform` to install the signed offline license. The same command can
+be retried safely if its result was interrupted.
 
 ### Database role boundary
 
@@ -146,7 +162,7 @@ python3 deploy/onprem/airgap-image-manifest.py verify \
 docker image load -i cloudforge-images.tar
 ```
 
-The verifier checks the manifest, full archive checksum, image identifiers
+The verifier checks the manifest, full archive checksum, image configuration digests
 and Linux amd64 platform. Replace a bundle that fails verification before
 attempting installation. For an approved deployment on another architecture,
 use its matching bundle and specify the platform.

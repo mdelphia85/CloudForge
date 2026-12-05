@@ -1799,9 +1799,44 @@ See `crm-projection-integration.log`. A matched run is needed to measure the
 effect on mixed-workload capacity.
 
 The air-gap installer preflight records the archive SHA-256 and byte
-length, exact SHA, package version, platform and loaded image identifiers.
+length, exact SHA, package version, platform and image configuration digests.
 Five local tests checked reproducibility, archive and manifest corruption,
 missing images, incompatible commit or platform, and application image
 version labels. CI verifies the actual Docker archive before loading it
-and checks all three image identifiers. The smoke test now runs the
+and checks the configuration and layers of all three images. The smoke test runs the
 fresh candidate and the legacy upgrade in separate disposable projects.
+
+Run 47582035554 verified the exact archive and loaded all three images.
+Its post-load step failed when it compared Docker image IDs with archive
+configuration digests. The follow-up verifies the archive configuration
+digests and separately compares the Docker platform, configuration and
+filesystem layers before and after loading.
+[Hosted installation job](https://github.com/mdelphia85/CloudForge/actions/runs/47582035554)
+
+Run 47582031359 exercised `1f09dae1017b2586be6879d9bb2e9d44c4b2abaf`
+with the same hosted workload and runner class. P95 at 50, 100 and 200
+clients was 187 ms, 367 ms and 735 ms. At 200 clients throughput was
+342.5 requests per second and customer detail P95 was 754 ms. All three
+windows reconciled with zero unexpected errors. This is a single set of
+matched measurements. The 200-client requirement remains open.
+[Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/47582031359)
+
+### Offline owner enrollment and linked customer workflows
+
+Migration 037 protects platform-owner grants and grant audit records at
+the PostgreSQL boundary. The installer can explicitly enroll an active
+staff account as platform owner. Repeating the operation records one
+grant. The PostgreSQL role checks also verify that the runtime role
+retains the row locks needed for authorization checks.
+
+Eleven focused PostgreSQL 18.7 tests passed in the follow-up worktree
+based on `1f09dae1017b2586be6879d9bb2e9d44c4b2abaf`. They covered grant
+retry, role denial, upgrade and rollback, and concurrent receipt replay.
+An isolated standalone HTTP run enrolled MFA, installed a signed
+license, linked a customer, facility, contact, project, equipment and
+maintenance request, and received a purchase order in two parts. The
+fixture verified that replay left two receipt rows, 5.000 units on hand,
+and one owner grant. It rechecked linked records after restart and a
+database clone. This used a scanner fixture. See
+`platform-owner-and-procurement-integration.log` and
+`fresh-offline-client-local.log`.
