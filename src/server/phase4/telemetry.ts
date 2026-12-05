@@ -1,10 +1,12 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import type { AuthenticatedUser } from "@/server/auth";
+import { connectionStatus, DISCONNECTED_AFTER_SECONDS, STALE_AFTER_SECONDS, telemetryFreshness } from "@/lib/telemetry-display";
+import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
+import { requireLicensedModule } from "@/server/license-entitlements";
 import { evaluateAlarms, type AlarmActor } from "@/server/phase5/alarms";
-import { audit, requireAssetAccess, requireOperationsRole, requireUuid } from "./shared";
+import { audit, optionalText, requireAssetAccess, requireOperationsRole, requireUuid, shortText } from "./shared";
 
 export type Quality = "good" | "uncertain" | "bad";
 type SimulationMode = "normal" | "stopped" | "fault" | "stale" | "offline" | "out_of_order" | "invalid";
@@ -24,8 +26,7 @@ export type ProviderReading = {
   idempotencyKey: string;
 };
 
-const STALE_AFTER_SECONDS = 90;
-const DISCONNECTED_AFTER_SECONDS = 180;
+export { connectionStatus, telemetryFreshness };
 const RETENTION_DAYS = 30;
 const MAX_HISTORY_DAYS = 365;
 const MAX_INGEST_AGE_DAYS = RETENTION_DAYS;
@@ -61,9 +62,9 @@ class SimulatedTelemetryProvider implements ReadOnlyTelemetryProvider {
     return {
       connected: true,
       error: "",
-      readings: tags.map((tag) => ({
+      readings: tags.filter(tag => Object.hasOwn(values, tag.tag_name)).map((tag) => ({
         tagName: tag.tag_name,
-        value: values[tag.tag_name] ?? (tag.data_type === "number" ? 0 : ""),
+        value: values[tag.tag_name],
         observedAt,
         quality: "good" as Quality,
         idempotencyKey: `sim:${assetId}:${tag.tag_name}:${mode}:${observedAt.toISOString()}`,
@@ -74,14 +75,60 @@ class SimulatedTelemetryProvider implements ReadOnlyTelemetryProvider {
 
 const simulator: ReadOnlyTelemetryProvider = new SimulatedTelemetryProvider();
 
-export function telemetryFreshness(
-  observedAt: Date | string | null,
-  now: Date,
-): "fresh" | "stale" | "missing" {
-  if (!observedAt) return "missing";
-  const timestamp = observedAt instanceof Date ? observedAt : new Date(observedAt);
-  if (Number.isNaN(timestamp.getTime())) return "missing";
-  return now.getTime() - timestamp.getTime() <= STALE_AFTER_SECONDS * 1000 ? "fresh" : "stale";
+export async function configureTelemetryTag(assetId: string, user: AuthenticatedUser, body: Record<string, unknown>) {
+  requireRole(user, "admin");
+  const tagName = shortText(body.tagName, "Tag name", 120);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(tagName)) {
+    throw new HttpError(400, "INVALID_TAG_NAME", "Use letters, digits, dots, underscores, colons or hyphens for a tag name.");
+  }
+  const label = shortText(body.label, "Display label", 160);
+  const dataType = body.dataType;
+  if (dataType !== "number" && dataType !== "boolean" && dataType !== "string") {
+    throw new HttpError(400, "INVALID_DATA_TYPE", "Choose number, boolean or text for a telemetry tag.");
+  }
+  const unit = optionalText(body.unit, "Unit", 24);
+  if (dataType !== "number" && unit) throw new HttpError(400, "INVALID_UNIT", "Only a numeric tag can have a unit.");
+  if (body.allowCurrentGateway !== undefined && typeof body.allowCurrentGateway !== "boolean") {
+    throw new HttpError(400, "INVALID_GATEWAY_PERMISSION", "Gateway permission must be true or false.");
+  }
+  return inTransaction(async client => {
+    if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
+      await requireLicensedModule(client, user.organizationId, "telemetry");
+    }
+    const asset = await requireAssetAccess(client, assetId, user, true);
+    if (asset.status === "retired") throw new HttpError(409, "EQUIPMENT_RETIRED", "Retired equipment cannot accept new tags.");
+    const count = await client.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM asset_telemetry_tags WHERE asset_id=$1 AND organization_id=$2", [assetId, user.organizationId],
+    );
+    if (count.rows[0].count >= 100) throw new HttpError(409, "TAG_LIMIT", "An equipment record can have up to 100 tags.");
+    const result = await client.query<{ id: string }>(
+      `INSERT INTO asset_telemetry_tags (organization_id,asset_id,tag_name,label,data_type,semantic_type,unit)
+       VALUES ($1,$2,$3,$4,$5,'metric',$6) ON CONFLICT (asset_id,tag_name) DO NOTHING RETURNING id`,
+      [user.organizationId, assetId, tagName, label, dataType, unit],
+    );
+    if (!result.rowCount) throw new HttpError(409, "TAG_EXISTS", "This equipment already has a tag with that name.");
+    const id = result.rows[0].id;
+    let gatewayId: string | null = null;
+    if (body.allowCurrentGateway) {
+      const gateway = await client.query<{ id: string }>(
+        `SELECT g.id FROM industrial_gateways g
+         JOIN asset_telemetry_sources s ON s.gateway_id=g.id AND s.organization_id=g.organization_id
+         WHERE g.organization_id=$1 AND s.asset_id=$2 AND s.provider='gateway' AND g.revoked_at IS NULL
+         AND g.expires_at>now() FOR UPDATE OF g`, [user.organizationId, assetId],
+      );
+      gatewayId = gateway.rows[0]?.id ?? null;
+      if (!gatewayId) throw new HttpError(409, "GATEWAY_NOT_AVAILABLE", "Register or renew the equipment's gateway first.");
+      const tags = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM gateway_allowed_tags WHERE organization_id=$1 AND gateway_id=$2",
+        [user.organizationId, gatewayId],
+      );
+      if (tags.rows[0].count >= 100) throw new HttpError(409, "GATEWAY_TAG_LIMIT", "A gateway can accept up to 100 tags.");
+      await client.query("INSERT INTO gateway_allowed_tags(organization_id,gateway_id,tag_id) VALUES ($1,$2,$3)",
+        [user.organizationId, gatewayId, id]);
+    }
+    await audit(client, user, "telemetry.tag_configured", "engineering_asset", assetId, { tagId: id, tagName, gatewayId });
+    return { id, tagName, gatewayId };
+  });
 }
 
 export function validateTelemetryReading(tag: Tag, reading: ProviderReading, now: Date) {
@@ -306,21 +353,6 @@ export async function simulateTelemetry(
   });
 }
 
-function connectionStatus(
-  state: string | null,
-  lastSeenAt: Date | string | null,
-  now: Date,
-  lastStatusAt: Date | string | null,
-): "connected" | "disconnected" | "faulted" {
-  if (state === "faulted") {
-    const statusTime = lastStatusAt ? new Date(lastStatusAt).getTime() : NaN;
-    return now.getTime() - statusTime <= DISCONNECTED_AFTER_SECONDS * 1000 ? "faulted" : "disconnected";
-  }
-  if (state !== "connected" || !lastSeenAt) return "disconnected";
-  const seen = lastSeenAt instanceof Date ? lastSeenAt : new Date(lastSeenAt);
-  return now.getTime() - seen.getTime() <= DISCONNECTED_AFTER_SECONDS * 1000 ? "connected" : "disconnected";
-}
-
 export async function getTelemetryStatus(assetId: string, user: AuthenticatedUser, provider: string | null = null) {
   if (provider !== null && provider !== "simulated" && provider !== "gateway") {
     throw new HttpError(400, "INVALID_PROVIDER", "Choose simulated or gateway telemetry.");
@@ -328,16 +360,16 @@ export async function getTelemetryStatus(assetId: string, user: AuthenticatedUse
   return inTransaction(async (client) => {
     await requireAssetAccess(client,assetId,user);
     const sources = await client.query<{ id: string; provider: string; connection_state: string; last_seen_at: Date | null; last_status_at: Date | null; last_error: string }>(
-      "SELECT s.id,s.provider,CASE WHEN s.provider='gateway' AND " +
-      "(NOT g.enabled OR g.revoked_at IS NOT NULL OR g.expires_at<=now()) THEN 'disconnected' ELSE s.connection_state END AS connection_state, " +
-      "s.last_seen_at,s.last_status_at,s.last_error FROM asset_telemetry_sources s LEFT JOIN industrial_gateways g ON g.id=s.gateway_id " +
-      "WHERE s.asset_id=$1 ORDER BY (s.provider='gateway') DESC",
-      [assetId],
+      `SELECT s.id,s.provider,CASE WHEN NOT s.enabled OR (s.provider='gateway' AND
+        (g.id IS NULL OR NOT g.enabled OR g.revoked_at IS NOT NULL OR g.expires_at<=now())) THEN 'disconnected'
+        ELSE s.connection_state END AS connection_state,s.last_seen_at,s.last_status_at,s.last_error
+        FROM asset_telemetry_sources s LEFT JOIN industrial_gateways g ON g.id=s.gateway_id AND g.organization_id=s.organization_id
+        WHERE s.asset_id=$1 AND s.organization_id=$2 ORDER BY (s.provider='gateway') DESC`,
+      [assetId,user.organizationId],
     );
     const sourceRow = provider ? sources.rows.find((row) => row.provider === provider) : sources.rows[0];
     if (provider && !sourceRow) throw new HttpError(404, "TELEMETRY_SOURCE_NOT_FOUND", "Telemetry source not found.");
-    const [tags,events] = await Promise.all([
-      client.query(
+    const tags = await client.query(
         "SELECT t.id,t.tag_name AS \"tagName\",t.label,t.data_type AS \"dataType\",t.semantic_type AS \"semanticType\",t.unit, " +
           "latest.value,latest.numeric_value::text AS \"numericValue\",latest.quality,latest.ordering_state AS \"orderingState\", " +
           "latest.observed_at AS \"observedAt\",latest.received_at AS \"receivedAt\" " +
@@ -345,16 +377,15 @@ export async function getTelemetryStatus(assetId: string, user: AuthenticatedUse
           "FROM asset_telemetry_samples s WHERE s.tag_id=t.id AND s.source_id=$2 ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 1) latest ON true " +
           "WHERE t.asset_id=$1 AND t.enabled ORDER BY t.tag_name",
         [assetId,sourceRow?.id ?? null],
-      ),
-      client.query(
+    );
+    const events = await client.query(
         "SELECT s.id,t.tag_name AS \"tagName\",t.label,t.semantic_type AS \"semanticType\",s.value,s.quality, " +
           "s.ordering_state AS \"orderingState\",s.observed_at AS \"observedAt\",s.received_at AS \"receivedAt\" " +
           "FROM asset_telemetry_samples s JOIN asset_telemetry_tags t ON t.id=s.tag_id " +
           "WHERE t.asset_id=$1 AND s.source_id=$2 AND t.semantic_type IN ('state','alarm') " +
           "ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 200",
         [assetId,sourceRow?.id ?? null],
-      ),
-    ]);
+    );
     const now = new Date();
     const connection = connectionStatus(sourceRow?.connection_state ?? null,sourceRow?.last_seen_at ?? null,now,sourceRow?.last_status_at ?? null);
     const currentTags = tags.rows.map((tag) => ({
@@ -367,6 +398,7 @@ export async function getTelemetryStatus(assetId: string, user: AuthenticatedUse
       availableSources: sources.rows.map((row) => row.provider),
       connection,
       lastSeenAt: sourceRow?.last_seen_at ?? null,
+      lastStatusAt: sourceRow?.last_status_at ?? null,
       lastError: sourceRow?.last_error ?? "",
       tags: currentTags,
       events: events.rows,

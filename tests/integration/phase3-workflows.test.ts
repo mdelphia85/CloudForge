@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, closeDatabases, itemBody, loadHandlers, movementKey, ORIGIN, resetDatabase, seedActors, testPool, type Actors, type Handlers } from "./harness";
 import * as resources from "@/app/api/operations/[resource]/route";
 import * as suppliersRoute from "@/app/api/operations/suppliers/route";
+import * as supplierRoute from "@/app/api/operations/suppliers/[id]/route";
 import * as purchaseOrders from "@/app/api/operations/purchase-orders/route";
 import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/status/route";
 import * as receive from "@/app/api/operations/purchase-orders/[id]/receive/route";
@@ -72,6 +74,20 @@ describe("Phase 3 cross-department workflows", () => {
       body: { code: "CTRL-SUP", name: "Controls Supply", email: "orders@example.test", leadTimeDays: 14 },
     });
     expect(supplier.status).toBe(201);
+    const supplierWrite = (cookie: string, data: object) => call(suppliersRoute.POST, {
+      method: "POST", cookie, body: data,
+    });
+    expect((await supplierWrite(actors.viewer.cookie, { code: "DENIED-SUP", name: "Denied Supplier" })).status).toBe(403);
+    expect(await supplierWrite(actors.operator.cookie, { code: "CTRL-SUP", name: "Duplicate" })).toMatchObject({
+      status: 409, body: { code: "DUPLICATE" },
+    });
+    expect(await supplierWrite(actors.operator.cookie, { code: "INVALID-SUP", name: "Invalid", leadTimeDays: -1 })).toMatchObject({
+      status: 400, body: { code: "INVALID_SUPPLIER" },
+    });
+    const suppliers = await call(suppliersRoute.GET, { cookie: actors.viewer.cookie });
+    expect(suppliers.body.suppliers).toEqual([expect.objectContaining({
+      id: supplier.body.id, code: "CTRL-SUP", name: "Controls Supply", leadTimeDays: 14,
+    })]);
     const po = await call(purchaseOrders.POST, {
       method: "POST", cookie: actors.operator.cookie,
       body: {
@@ -90,12 +106,48 @@ describe("Phase 3 cross-department workflows", () => {
     const lineId = (await testPool().query("SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1", [orderId])).rows[0].id as string;
     const firstKey = movementKey() + "-receipt-a";
     const firstReceipt = { lineId, quantity: "4", location: "Main warehouse", bin: "A-01", idempotencyKey: firstKey };
-    expect((await dynamicCall(receive.POST, { id: orderId }, {
+    const warehouseBin = "WHERE item_id=$1 AND location='Main warehouse' AND bin='A-01'";
+    await testPool().query(`UPDATE inventory_stock SET on_hand=999999999999.999 ${warehouseBin}`, [itemId]);
+    try {
+      expect(await dynamicCall(receive.POST, { id: orderId }, {
+        method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
+      })).toMatchObject({ status: 409, body: { code: "STOCK_LIMIT_EXCEEDED" } });
+      expect((await testPool().query(`SELECT on_hand::text FROM inventory_stock ${warehouseBin}`, [itemId])).rows)
+        .toEqual([{on_hand:"999999999999.999"}]);
+    } finally { await testPool().query(`UPDATE inventory_stock SET on_hand=10 ${warehouseBin}`, [itemId]); }
+    await testPool().query(
+      "ALTER TABLE audit_events ADD CONSTRAINT test_reject_purchase_audit CHECK (action <> 'purchase_order.received') NOT VALID",
+    );
+    try {
+      expect(await dynamicCall(receive.POST, { id: orderId }, {
+        method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
+      })).toMatchObject({ status: 400, body: { code: "INVALID_REFERENCE" } });
+    } finally {
+      await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT test_reject_purchase_audit");
+    }
+    const afterFailure = await testPool().query(
+      `SELECT p.status, l.received_qty::text, s.on_hand::text,
+        (SELECT count(*)::int FROM purchase_receipts WHERE idempotency_key=$2) AS receipts,
+        (SELECT count(*)::int FROM inventory_movements WHERE idempotency_key=$3) AS movements,
+        (SELECT count(*)::int FROM project_cost_entries WHERE source_reference='PO P3-PO-001') AS costs
+        FROM purchase_orders p JOIN purchase_order_lines l ON l.purchase_order_id=p.id
+        JOIN inventory_stock s ON s.item_id=l.item_id WHERE p.id=$1`,
+      [orderId, firstKey, "po-receipt:" + firstKey],
+    );
+    expect(afterFailure.rows).toEqual([{
+      status: "ordered", received_qty: "0.000", on_hand: "10.000", receipts: 0, movements: 0, costs: 0,
+    }]);
+    const concurrent = await Promise.all(Array.from({ length: 2 }, () => dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
-    })).status).toBe(201);
+    })));
+    expect(concurrent.map(result => result.status).sort()).toEqual([200,201]);
+    expect(concurrent[0].body.id).toBe(concurrent[1].body.id);
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
     })).status).toBe(200);
+    expect(await dynamicCall(receive.POST, { id: randomUUID() }, {
+      method: "POST", cookie: actors.operator.cookie, body: firstReceipt,
+    })).toMatchObject({ status: 409, body: { code: "KEY_REUSED" } });
     const overage = { ...firstReceipt, quantity: "2", idempotencyKey: movementKey() + "-receipt-b" };
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: overage,
@@ -121,6 +173,114 @@ describe("Phase 3 cross-department workflows", () => {
     expect(projectPlan.body.purchaseOrders).toEqual(expect.arrayContaining([
       expect.objectContaining({ poNumber: "P3-PO-001", status: "received" }),
     ]));
+
+    const cancel = (id: string, cookie: string) => dynamicCall(purchaseStatus.POST, { id }, {
+      method: "POST", cookie, body: { status: "cancelled" },
+    });
+    expect(await cancel(orderId, actors.operator.cookie)).toMatchObject({
+      status: 409, body: { code: "INVALID_TRANSITION" },
+    });
+    const draft = await call(purchaseOrders.POST, {
+      method: "POST", cookie: actors.operator.cookie,
+      body: { poNumber: "P3-PO-CANCEL", supplierId: supplier.body.id,
+        lines: [{ sku: stockSku, quantity: "2", unitPrice: "12.5" }] },
+    });
+    expect(draft.status).toBe(201);
+    expect((await cancel(draft.body.id, actors.viewer.cookie)).status).toBe(403);
+    expect(await cancel(draft.body.id, actors.operator.cookie)).toMatchObject({
+      status: 200, body: { status: "cancelled" },
+    });
+    const listings = await call(purchaseOrders.GET, { cookie: actors.viewer.cookie });
+    expect(listings.body.purchaseOrders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ poNumber: "P3-PO-CANCEL", status: "cancelled" }),
+    ]));
+    const cancellationAudit = await testPool().query(
+      "SELECT details FROM audit_events WHERE entity_id=$1 AND action='purchase_order.status_changed'", [draft.body.id],
+    );
+    expect(cancellationAudit.rows).toEqual([{ details: { from: "draft", to: "cancelled" } }]);
+  });
+
+  it("finds older purchase orders and traverses timestamp ties without duplicate or missing rows", async () => {
+    const { rows: [{ id: supplierId, organization_id: organizationId }] } = await testPool().query(
+      "SELECT id,organization_id FROM suppliers WHERE code='CTRL-SUP'",
+    );
+    await testPool().query(
+      `INSERT INTO purchase_orders (organization_id,po_number,supplier_id,created_by,created_at)
+       SELECT $1,'PAGE-FILLER-'||n,$2,$3,'2030-01-01T00:00:00Z'::timestamptz
+       FROM generate_series(1,202) n`,
+      [organizationId,supplierId,actors.admin.id],
+    );
+    try {
+      const list = (query = "") => call(purchaseOrders.GET, {
+        path: "/api/operations/purchase-orders" + query, cookie: actors.viewer.cookie,
+      });
+      const first = await list();
+      expect(first.status).toBe(200);
+      expect(first.body.purchaseOrders).toHaveLength(200);
+      const second = await list("?before=" + first.body.nextCursor);
+      const ids = [...first.body.purchaseOrders, ...second.body.purchaseOrders].map(row => row.id);
+      expect(new Set(ids).size).toBe(204);
+      expect(ids).toHaveLength(204);
+      expect(second.body.nextCursor).toBeNull();
+      expect((await list("?number=p3-po-001&status=received&limit=1")).body).toMatchObject({
+        purchaseOrders: [{ poNumber: "P3-PO-001", lines: [{ sku: stockSku, orderedQty: "5.000", receivedQty: "6.000" }] }],
+        nextCursor: null,
+      });
+      for (const query of ["?limit=201", "?before=invalid", "?status=unknown"]) {
+        expect((await list(query)).status).toBe(400);
+      }
+    } finally {
+      await testPool().query("DELETE FROM purchase_orders WHERE organization_id=$1 AND po_number LIKE 'PAGE-FILLER-%'", [organizationId]);
+    }
+  });
+
+  it("updates suppliers with conflict detection and keeps existing orders after deactivation", async () => {
+    const created = await call(suppliersRoute.POST, {
+      method: "POST", cookie: actors.operator.cookie, body: { code: "SERVICE-SUP", name: "Service parts supplier" },
+    });
+    expect(created.status).toBe(201);
+    const id = String(created.body.id);
+    const createOrder = (poNumber: string) => call(purchaseOrders.POST, {
+      method: "POST", cookie: actors.operator.cookie,
+      body: { poNumber, supplierId: id, lines: [{ sku: stockSku, quantity: "1" }] },
+    });
+    const prior = await createOrder("SUPPLIER-EXISTING-PO");
+    expect(prior.status).toBe(201);
+    const list = async () => {
+      const response = await call(suppliersRoute.GET, { cookie: actors.viewer.cookie });
+      return response.body.suppliers.find((row: Row) => row.id === id);
+    };
+    const { revision } = await list();
+    const details = { revision, name: "Updated service supplier", contactName: "Synthetic contact",
+      email: "service@example.test", phone: "5550100", leadTimeDays: 6, isActive: false };
+    const update = (body: object, cookie = actors.operator.cookie) => dynamicCall(supplierRoute.PUT, { id }, {
+      path: "/api/operations/suppliers/" + id, method: "PUT", cookie, body,
+    });
+    expect((await update(details, actors.viewer.cookie)).status).toBe(403);
+    expect((await update({...details, isActive: "false"})).status).toBe(400);
+    expect((await update({...details, email: "invalid"})).status).toBe(400);
+    const competing = await Promise.all([update(details), update(details)]);
+    expect(competing.map(result => result.status).sort()).toEqual([200,409]);
+    expect(await list()).toMatchObject({ name: details.name, email: details.email, isActive: false, leadTimeDays: 6 });
+    expect((await createOrder("SUPPLIER-INACTIVE-PO")).body.code).toBe("SUPPLIER_NOT_FOUND");
+    expect((await call(purchaseOrders.GET, { cookie: actors.viewer.cookie })).body.purchaseOrders).toContainEqual(
+      expect.objectContaining({ id: prior.body.id, supplierName: details.name }),
+    );
+    const latest = (await list()).revision;
+    await testPool().query("ALTER TABLE audit_events ADD CONSTRAINT test_supplier_audit_failure CHECK (action<>'supplier.updated') NOT VALID");
+    try {
+      expect((await update({...details, revision: latest, isActive: true})).status).toBe(400);
+      expect(await list()).toMatchObject({ isActive: false, revision: latest });
+    } finally {
+      await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT test_supplier_audit_failure");
+    }
+    expect((await update({...details, revision: latest, isActive: true})).status).toBe(200);
+    expect((await createOrder("SUPPLIER-REACTIVATED-PO")).status).toBe(201);
+    const state = await testPool().query("SELECT details FROM audit_events WHERE action='supplier.updated' AND entity_id=$1 ORDER BY occurred_at", [id]);
+    expect(state.rows).toEqual([
+      { details: { code: "SERVICE-SUP", isActive: false } },
+      { details: { code: "SERVICE-SUP", isActive: true } },
+    ]);
   });
 
   it("reserves stock atomically, consumes reservations with production issues, and reports shortages", async () => {

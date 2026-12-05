@@ -70,7 +70,7 @@ describe("audit trail coverage", () => {
     expect(orphans.rows[0]).toEqual({ audit: 0, moves: 0 });
   });
 
-  it("restricts anonymous audit events to authentication failures", async () => {
+  it("rejects anonymous inventory audit events", async () => {
     const invalid = await rejects(
       "INSERT INTO audit_events (actor_user_id, action, entity_type, entity_id) VALUES (NULL,'inventory.issue','inventory',NULL)",
     );
@@ -173,6 +173,31 @@ describe("migrations", () => {
       "009_phase5_failed_login_audit.sql",
       "010_phase5_industrial_gateways.sql",
       "011_phase5_alarm_source_state.sql",
+      "012_organization_foundation.sql",
+      "013_engineering_direct_uploads.sql",
+      "014_session_organization_binding.sql",
+      "015_cross_organization_references.sql",
+      "016_tenant_row_security.sql",
+      "017_organization_business_keys.sql",
+      "018_explicit_memberships_and_invitations.sql",
+      "019_inventory_auto_reorder.sql",
+      "020_totp_mfa_recovery.sql",
+      "021_mfa_device_recovery.sql",
+      "022_tenant_audit_visibility.sql",
+      "023_inventory_movement_tenant_keys.sql",
+      "024_operational_tenant_idempotency.sql",
+      "025_password_recovery.sql",
+      "026_sop_builder.sql",
+      "027_remote_diagnostics.sql",
+      "028_customer_relationship_management.sql",
+      "029_maintenance_workflow.sql",
+      "030_customer_quotes.sql",
+      "031_customer_portal_access.sql",
+      "032_customer_quote_service.sql",
+      "033_maintenance_attachments.sql",
+      "034_customer_agreements.sql",
+      "035_maintenance_material_reservations.sql",
+      "036_customer_agreement_publication.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -184,6 +209,11 @@ describe("migrations", () => {
     expect(tables.rows.map((r) => r.table_name)).toEqual([
       "asset_downtime_events", "asset_telemetry_hourly_rollups", "asset_telemetry_samples",
       "asset_telemetry_sources", "asset_telemetry_tags", "audit_events", "auth_login_attempts",
+      "auth_password_recovery", "auth_recovery_budget", "auth_recovery_recipients",
+      "customer_activities", "customer_agreement_coverage", "customer_agreement_publications", "customer_agreement_revisions", "customer_agreements",
+      "customer_contacts", "customer_facilities", "customer_opportunities", "customer_portal_accounts",
+      "customer_quote_lines", "customer_quote_revisions", "customer_quotes", "customers",
+      "diagnostic_notes", "diagnostic_requests", "diagnostic_settings",
       "engineering_assets", "engineering_bom_lines",
       "engineering_bom_revision_lines", "engineering_bom_revisions", "engineering_change_approvals",
       "engineering_change_implementation_evidence", "engineering_change_links", "engineering_change_orders",
@@ -192,14 +222,17 @@ describe("migrations", () => {
       "field_program_installs", "field_service_jobs", "field_service_parts", "field_service_updates",
       "gateway_allowed_tags", "gateway_telemetry_batches", "industrial_gateways",
       "inventory_items", "inventory_movements", "inventory_reservations", "inventory_stock",
-      "maintenance_plan_checklist", "maintenance_plans", "maintenance_work_order_checklist",
+      "maintenance_plan_checklist", "maintenance_plans", "maintenance_work_order_attachments", "maintenance_work_order_checklist",
       "maintenance_work_order_cost_events", "maintenance_work_order_events", "maintenance_work_order_parts",
       "maintenance_work_orders",
+      "organization_invitations",
+      "organization_license_events", "organization_licenses", "organization_memberships", "organizations", "platform_owner_events", "platform_owners",
       "production_downtime", "production_events", "production_job_assignments", "production_jobs",
       "production_shifts", "production_work_centers", "project_cost_entries", "project_milestone_dependencies",
       "project_milestones", "project_resources", "project_task_dependencies", "project_tasks",
       "projects", "purchase_order_lines", "purchase_orders", "purchase_receipts", "purchase_requests",
-      "schema_migrations", "sessions", "suppliers", "users",
+      "schema_migrations", "sessions", "sop_acknowledgements", "sop_attachments", "sop_procedures", "sop_revisions",
+      "suppliers", "user_mfa_recovery_codes", "users",
     ]);
     const indexes = await testPool().query("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'");
     const names = indexes.rows.map((r) => r.indexname);
@@ -209,6 +242,7 @@ describe("migrations", () => {
       "engineering_assets_parent_idx", "engineering_assets_status_idx",
       "asset_telemetry_samples_tag_time_idx", "asset_downtime_events_asset_time_idx",
       "maintenance_plans_due_idx", "maintenance_work_orders_asset_idx",
+      "diagnostic_requests_asset", "diagnostic_requests_actor", "sop_asset_retrieval",
     ]) {
       expect(names).toContain(expected);
     }
