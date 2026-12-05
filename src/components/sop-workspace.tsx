@@ -33,6 +33,7 @@ const relatedFields = [
 ] as const;
 type Listing = {
   procedures: Procedure[]; equipment: Option[]; projects: Option[]; role: string; aiAvailable: boolean;
+  operationalContext?: string;
   relatedOptions: Partial<Record<typeof relatedFields[number][0], Option[]>>;
   assistanceSources: { id: string; identifier: string; title: string; revision: number }[];
 };
@@ -49,6 +50,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 function json(method: string, body: object): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
+function withQuery(path: string, scope: string, extra?: Record<string, string>) {
+  const query = new URLSearchParams(scope);
+  if (extra) for (const [key, value] of Object.entries(extra)) query.set(key, value);
+  return query.size ? path + "?" + query : path;
+}
 
 export default function SopWorkspace() {
   const [listing, setListing] = useState<Listing>();
@@ -60,26 +66,34 @@ export default function SopWorkspace() {
   const [steps, setSteps] = useState<Step[]>([]);
   const [filters, setFilters] = useState("");
   const [assetFilter, setAssetFilter] = useState("");
+  const [scope, setScope] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [reviewNote, setReviewNote] = useState("");
-  const editor = listing?.role === "admin" || listing?.role === "operator";
+  const operational = Boolean(listing?.operationalContext);
+  const editor = !operational && (listing?.role === "admin" || listing?.role === "operator");
 
   useEffect(() => {
     const route = new URLSearchParams(location.search);
     const equipment = route.get("equipment") ?? "";
     const revision = route.get("revision");
     const query = new URLSearchParams();
+    for (const key of ["recordKind", "recordId"]) {
+      const value = route.get(key);
+      if (value !== null) query.set(key, value);
+    }
+    const context = query.toString();
     if (equipment) query.set("equipment", equipment);
     let active = true;
     void request<NonNullable<typeof listing>>("/api/sop?" + query).then(async result => {
-      const detail = revision ? await request<Detail>("/api/sop/" + encodeURIComponent(revision)).catch(error => {
+      const detail = revision ? await request<Detail>(withQuery("/api/sop/" + encodeURIComponent(revision), context)).catch(error => {
         if (active) setError(error instanceof Error ? error.message : "Unable to open the procedure.");
         return undefined;
       }) : undefined;
       if (!active) return;
       setListing(result);
+      setScope(context);
       setAssetFilter(equipment);
       if (detail) {
         setSelected(detail.revision.id);
@@ -92,7 +106,7 @@ export default function SopWorkspace() {
   async function loadList(query = filters, equipment = assetFilter) {
     const parameters = new URLSearchParams(query);
     if (equipment) parameters.set("equipment", equipment);
-    setListing(await request<NonNullable<typeof listing>>("/api/sop?" + parameters));
+    setListing(await request<Listing>(withQuery("/api/sop", scope, Object.fromEntries(parameters))));
   }
   async function open(id: string) {
     setSelected(id);
@@ -100,7 +114,7 @@ export default function SopWorkspace() {
     setComparison(undefined);
     setForm(undefined);
     setReviewNote("");
-    setDetail(await request<Detail>("/api/sop/" + id));
+    setDetail(await request<Detail>(withQuery("/api/sop/" + id, scope)));
   }
   async function run(work: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
@@ -137,7 +151,7 @@ export default function SopWorkspace() {
     const revision = detail?.revision;
     if (!revision) return;
     void run(async () => {
-      const result = await request<{ revisionId: string }>("/api/sop/" + revision.id,
+      const result = await request<{ revisionId: string }>(withQuery("/api/sop/" + revision.id, scope),
         json("PATCH", { action: name, editVersion: revision.edit_version, note: reviewNote }));
       await loadList(); await open(result.revisionId); setNotice("Procedure updated.");
     });
@@ -165,7 +179,8 @@ export default function SopWorkspace() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <CloudForgeBrand />
-          <h1 className="mt-1 text-2xl font-bold">SOP Builder</h1>
+          <h1 className="mt-1 text-2xl font-bold">{operational ? "Published procedures" : "SOP Builder"}</h1>
+          {listing?.operationalContext && <p className="text-sm">{listing.operationalContext}</p>}
         </div>
         <nav aria-label="Operations" className="flex flex-wrap gap-4 text-sm underline">
           <Link href="/">Inventory</Link><Link href="/operations/plc-monitoring">PLC Live Monitoring</Link><Link href="/operations/diagnostics">Remote Diagnostics</Link>
@@ -273,11 +288,11 @@ export default function SopWorkspace() {
         <ol className="my-4 list-decimal space-y-2 pl-6">{revision.content.steps.map((step, i)=>
           <li key={i} className="whitespace-pre-wrap break-words">{step.instruction}{step.check && <p className="text-sm font-semibold">Check: {step.check}</p>}</li>)}</ol>
         <h3 className="font-semibold">Supporting files</h3>
-        <ul>{detail.files.map(file => <li className="break-all" key={file.id}><a className="text-teal-900 underline" href={"/api/sop/files/" + file.id}>{file.file_name}</a></li>)}</ul>
+        <ul>{detail.files.map(file => <li className="break-all" key={file.id}><a className="text-teal-900 underline" href={withQuery("/api/sop/files/" + file.id, scope)}>{file.file_name}</a></li>)}</ul>
         {detail.canEdit && <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={attach}>
           <label>Supporting file <input type="file" name="file" required className={control}/></label><button className={button} disabled={busy}>Upload attachment</button></form>}
         <div className="mt-4 flex flex-wrap gap-3">
-          <a className={button} href={"/api/sop/" + revision.id + "?export=true"}>Export procedure</a>
+          <a className={button} href={withQuery("/api/sop/" + revision.id, scope, { export: "true" })}>Export procedure</a>
           {detail.canEdit && <button className={button} onClick={() => edit(revision)} disabled={busy}>Edit draft</button>}
           {detail.canEdit && revision.content.steps.length > 0 && <button className={button} onClick={() => action("submit")} disabled={busy}>Submit for review</button>}
           {detail.canApprove && <button className={button} onClick={() => action("approve")} disabled={busy}>Approve revision</button>}

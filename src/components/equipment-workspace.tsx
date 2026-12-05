@@ -2,6 +2,7 @@
 
 import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
+import { operationalSopHref } from "@/lib/sop-links";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
 import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
@@ -431,7 +432,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
         <Panel title="Equipment register">
-          {selectedAsset && <Link className="mb-3 inline-block text-sm text-teal-900 underline" href={"/operations/sop?equipment=" + selectedAsset.id}>Equipment procedures</Link>}
+          {selectedAsset && <Link className="mb-3 inline-block text-sm text-teal-900 underline" href={operationalSopHref("equipment", selectedAsset.id)}>Equipment procedures</Link>}
 
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <label className="min-w-[220px] flex-1 text-xs font-semibold">
@@ -996,7 +997,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
           <h3 id="maintenance-procedures-title" className="text-sm font-bold">Published procedures</h3>
           {detail.procedures?.length ? <ul className="space-y-1 text-sm">
             {detail.procedures.map(procedure => <li key={procedure.id} className="break-words">
-              <Link className="text-teal-900 underline" href={`/operations/sop?revision=${procedure.id}`}>
+              <Link className="text-teal-900 underline" href={operationalSopHref("maintenance", selectedWorkOrderId, procedure.id)}>
                 {procedure.identifier} · {procedure.title} · Revision {procedure.revision}
               </Link>
             </li>)}

@@ -1,11 +1,12 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
+import { sopContextLabels, type SopContextKind } from "@/lib/sop-links";
 import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { audit, requireUuid, shortText } from "@/server/operations";
-import { optionalText, parseDate } from "@/server/phase4/shared";
+import { optionalText, parseDate, requireAssetAccess } from "@/server/phase4/shared";
 import { sopDraftAssistanceAvailable } from "@/server/sop-drafting";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
@@ -27,6 +28,14 @@ const relatedRecords = {
 } as const;
 type RelatedField = keyof typeof relatedRecords;
 const relatedFields = Object.keys(relatedRecords) as RelatedField[];
+const operationalRecords = {
+  equipment: { table: "engineering_assets", license: "equipment", column: "asset_id" },
+  project: { table: "projects", license: "projects", column: "project_id" },
+  maintenance: { ...relatedRecords.maintenanceOrderId, column: "maintenance_order_id" },
+  production: { ...relatedRecords.productionJobId, column: "production_job_id" },
+  engineering: { ...relatedRecords.engineeringDocumentId, column: "engineering_document_id" },
+  service: { ...relatedRecords.serviceJobId, column: "service_job_id" },
+} as const;
 
 function editor(user: AuthenticatedUser) {
   return user.role === "admin" || user.role === "operator";
@@ -69,6 +78,46 @@ function draftInput(body: Record<string, unknown>) {
 async function entitledModules(client: PoolClient, user: AuthenticatedUser) {
   return process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true"
     ? (await requireValidatedOrganizationLicense(client, user.organizationId)).claims.modules : null;
+}
+
+async function operationalScope(client: PoolClient, user: AuthenticatedUser, search: URLSearchParams) {
+  const kind = search.get("recordKind") as SopContextKind | null;
+  const recordId = search.get("recordId");
+  if (kind === null && recordId === null) return null;
+  if (!kind || !Object.hasOwn(operationalRecords, kind)) {
+    throw new HttpError(400, "INVALID_SOP_SCOPE", "Select a supported procedure record type.");
+  }
+  const record = operationalRecords[kind];
+  const id = requireUuid(recordId, sopContextLabels[kind]);
+  const modules = await entitledModules(client, user);
+  if (modules && !modules.includes(record.license)) {
+    throw new HttpError(403, "MODULE_NOT_LICENSED", "The linked record is unavailable under the current license.");
+  }
+
+  let assetId: string | null = null;
+  if (kind === "equipment") {
+    await requireAssetAccess(client, id, user);
+  } else {
+    const assigneeScoped = user.role === "viewer" && (kind === "maintenance" || kind === "service");
+    const scope = await client.query<{ asset_id: string | null }>(
+      `SELECT ${kind === "maintenance" ? "asset_id" : "NULL AS asset_id"}
+       FROM ${record.table} WHERE organization_id=$1 AND id=$2${assigneeScoped ? " AND assigned_to=$3" : ""}`,
+      assigneeScoped ? [user.organizationId, id, user.id] : [user.organizationId, id],
+    );
+    if (!scope.rowCount) throw new HttpError(404, "SOP_RECORD_NOT_FOUND", "The linked record was not found.");
+    assetId = scope.rows[0].asset_id;
+  }
+  return { id, kind, column: record.column, assetId };
+}
+
+function operationalPredicate(scope: NonNullable<Awaited<ReturnType<typeof operationalScope>>>, record: string, asset: string) {
+  const general = "r.maintenance_order_id IS NULL AND r.production_job_id IS NULL AND r.service_job_id IS NULL AND r.engineering_document_id IS NULL";
+  const direct = `r.${scope.column}=${record}`;
+  const association = scope.kind === "equipment" || scope.kind === "project"
+    ? `(${direct} AND ${general})`
+    : scope.kind === "maintenance" ? `(${direct} OR (r.asset_id=${asset} AND ${general}))` : direct;
+  return `r.status='published' AND NOT r.is_template
+    AND (r.effective_date IS NULL OR r.effective_date<=current_date) AND ${association}`;
 }
 
 async function validateLinks(client: PoolClient, user: AuthenticatedUser, { assetId, projectId, related }: ReturnType<typeof draftInput>) {
@@ -125,6 +174,20 @@ export async function listSops(user: AuthenticatedUser, search: URLSearchParams)
   const category = search.get("category")?.trim() ?? "";
   if (query.length > 160 || category.length > 80) throw new HttpError(400, "INVALID_FILTER", "Filter is too long.");
   return inTransaction(async client => {
+    const scope = await operationalScope(client, user, search);
+    if (scope) {
+      const params: (string | null)[] = [user.organizationId, scope.id, query, category];
+      if (scope.kind === "maintenance") params.push(scope.assetId);
+      const rows = await client.query(
+        `SELECT p.id,p.identifier,r.id AS revision_id,r.revision,r.title,r.category,r.status,r.is_template
+         FROM sop_revisions r JOIN sop_procedures p ON p.id=r.procedure_id AND p.organization_id=r.organization_id
+         WHERE r.organization_id=$1 AND ${operationalPredicate(scope, "$2", "$5")}
+         AND ($3='' OR strpos(lower(r.title || ' ' || p.identifier), lower($3))>0)
+         AND ($4='' OR lower(r.category)=lower($4)) ORDER BY p.identifier LIMIT 200`, params,
+      );
+      return { procedures: rows.rows, equipment: [], projects: [], relatedOptions: {}, role: user.role,
+        assistanceSources: [], aiAvailable: false, operationalContext: sopContextLabels[scope.kind] };
+    }
     const rows = await client.query(
       `SELECT p.id, p.identifier, r.id AS revision_id, r.revision, r.title, r.category, r.status, r.is_template
        FROM sop_procedures p
@@ -188,24 +251,30 @@ export async function createSop(user: AuthenticatedUser, body: Record<string, un
   });
 }
 
-export async function getSop(user: AuthenticatedUser, id: string) {
+export async function getSop(user: AuthenticatedUser, id: string, search: URLSearchParams) {
   return inTransaction(async client => {
+    const scope = await operationalScope(client, user, search);
+    const canReview = !scope && editor(user);
+    const params = scope
+      ? [id, user.organizationId, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])]
+      : [id, user.organizationId, canReview];
     const revision = await client.query<Revision & { identifier: string }>(
       `SELECT r.*, to_char(r.effective_date,'YYYY-MM-DD') AS effective_date, p.identifier
        FROM sop_revisions r JOIN sop_procedures p ON p.id=r.procedure_id AND p.organization_id=r.organization_id
        WHERE r.id=$1 AND r.organization_id=$2
-       AND ($3 OR (r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date)))`,
-      [id, user.organizationId, editor(user)],
+       AND ${scope ? operationalPredicate(scope, "$3", "$4") :
+         "($3 OR (r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date)))"}`,
+      params,
     );
     const row = revision.rows[0];
     if (!row) throw new HttpError(404, "SOP_NOT_FOUND", "Procedure revision not found.");
     const files = await client.query("SELECT id,file_name,sha256,octet_length(file_data) AS bytes FROM sop_attachments WHERE organization_id=$1 AND revision_id=$2 ORDER BY file_name",
       [user.organizationId, id]);
-    const history = editor(user) ? await client.query(
+    const history = canReview ? await client.query(
       "SELECT id,revision,title,status,change_summary,updated_at FROM sop_revisions WHERE organization_id=$1 AND procedure_id=$2 ORDER BY revision DESC LIMIT 100",
       [user.organizationId, row.procedure_id],
     ) : null;
-    const approvals = editor(user) ? await client.query(
+    const approvals = canReview ? await client.query(
       `SELECT a.action,a.actor_user_id,u.display_name AS actor_name,a.occurred_at AS created_at,a.details FROM audit_events a
        LEFT JOIN users u ON u.id=a.actor_user_id
        WHERE a.organization_id=$1 AND a.entity_id=$2 AND a.entity_type='sop_procedure' ORDER BY a.occurred_at DESC LIMIT 100`,
@@ -217,18 +286,28 @@ export async function getSop(user: AuthenticatedUser, id: string) {
     return {
       revision: row, files: files.rows, history: history?.rows ?? [], approvals: approvals?.rows ?? [],
       acknowledged: !!acknowledged.rowCount,
-      canEdit: row.status === "draft" && (user.role === "admin" || (editor(user) && row.author_id === user.id)),
-      canApprove: row.status === "review" && user.role === "admin" && row.author_id !== user.id && row.submitted_by !== user.id,
+      canEdit: canReview && row.status === "draft" && (user.role === "admin" || row.author_id === user.id),
+      canApprove: canReview && row.status === "review" && user.role === "admin" && row.author_id !== user.id && row.submitted_by !== user.id,
     };
   });
 }
 
-export async function changeSop(user: AuthenticatedUser, id: string, body: Record<string, unknown>) {
+export async function changeSop(user: AuthenticatedUser, id: string, body: Record<string, unknown>, search: URLSearchParams) {
   return inTransaction(async client => {
     const { action } = body;
+    const scope = await operationalScope(client, user, search);
+    if (scope && action !== "acknowledge") {
+      throw new HttpError(403, "SOP_OPERATIONAL_READ_ONLY", "Use SOP Builder to change a procedure.");
+    }
     if (action !== "acknowledge") requireRole(user, "admin", "operator");
     const revision = await lockRevision(client, user, id);
     if (action === "acknowledge") {
+      if (scope && !(await client.query(
+        `SELECT 1 FROM sop_revisions r WHERE r.organization_id=$1 AND r.id=$2 AND ${operationalPredicate(scope, "$3", "$4")}`,
+        [user.organizationId, id, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])],
+      )).rowCount) {
+        throw new HttpError(404, "SOP_NOT_FOUND", "Published procedure not found.");
+      }
       const inserted = await client.query(
         `INSERT INTO sop_acknowledgements (organization_id,revision_id,user_id)
          SELECT organization_id,id,$3 FROM sop_revisions WHERE organization_id=$1 AND id=$2
@@ -358,13 +437,17 @@ export async function uploadSopFile(user: AuthenticatedUser, id: string, request
   });
 }
 
-export async function downloadSopFile(user: AuthenticatedUser, id: string) {
+export async function downloadSopFile(user: AuthenticatedUser, id: string, search: URLSearchParams) {
   return inTransaction(async client => {
+    const scope = await operationalScope(client, user, search);
+    const params = scope
+      ? [user.organizationId, id, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])]
+      : [user.organizationId, id, editor(user)];
     const result = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number; procedure_id: string }>(
       `SELECT f.file_name,f.file_data,f.sha256,octet_length(f.file_data) AS bytes,r.procedure_id
        FROM sop_attachments f JOIN sop_revisions r ON f.revision_id=r.id AND f.organization_id=r.organization_id
-       WHERE f.organization_id=$1 AND f.id=$2 AND ($3 OR
-        (r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date)))`, [user.organizationId, id, editor(user)],
+       WHERE f.organization_id=$1 AND f.id=$2 AND ${scope ? operationalPredicate(scope, "$3", "$4") :
+         "($3 OR (r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date)))"}`, params,
     );
     const row = result.rows[0];
     if (!row) throw new HttpError(404, "SOP_FILE_NOT_FOUND", "Procedure attachment not found.");

@@ -8,8 +8,9 @@ type Context = { params: Promise<{ id: string }> };
 
 export const GET = withOrganizationRoute(async (request, context: Context) => {
   const id = requireUuid((await context.params).id, "Revision");
-  const result = await getSop(await requireUser(request), id);
-  if (new URL(request.url).searchParams.get("export") !== "true") return Response.json(result);
+  const search = new URL(request.url).searchParams;
+  const result = await getSop(await requireUser(request), id, search);
+  if (search.get("export") !== "true") return Response.json(result);
   const { revision, files } = result;
   return Response.json({ revision, files }, {
     headers: { "Content-Disposition": `attachment; filename="procedure-${id}.json"`, "X-Content-Type-Options": "nosniff" },
@@ -19,7 +20,9 @@ export const GET = withOrganizationRoute(async (request, context: Context) => {
 export const PATCH = withOrganizationRoute(async (request, context: Context) => {
   requireSameOrigin(request);
   try {
-    return Response.json(await changeSop(await requireUser(request), requireUuid((await context.params).id), await readJson(request)));
+    return Response.json(await changeSop(
+      await requireUser(request), requireUuid((await context.params).id), await readJson(request), new URL(request.url).searchParams,
+    ));
   } catch (error) {
     throw operationsError(error);
   }

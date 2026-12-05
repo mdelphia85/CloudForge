@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { verifyPurchaseReceiptRetry } from "./purchasing-retry.mjs";
+import { verifyEffectiveProjectProcedure } from "./sop-effective.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -26,7 +27,7 @@ const records = new Map([
   ["Equipment & engineering", { text: "Browser workcell", values: { asset_tag: "BROWSER-ASSET", name: "Browser workcell", customer_site: "Synthetic plant" }, selects: { project_id: projectLabel } }],
   ["Engineering BOM", { text: "BROWSER-STOCK", values: { required_qty: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
   ["Production floor", { text: "Browser production job", values: { job_code: "BROWSER-JOB", title: "Browser production job", planned_qty: "5" }, selects: { project_id: projectLabel, asset_id: assetLabel } }],
-  ["Purchasing", { text: "Browser test stock", values: { quantity: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
+  ["Purchasing", { text: "Browser test stock", projectCode: "BROWSER", values: { quantity: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
   ["Field service", { text: "Browser field service job", values: { title: "Browser field service job" }, selects: { project_id: projectLabel, asset_id: assetLabel } }],
 ]);
 function authenticatorCode(uri) {
@@ -458,6 +459,10 @@ try {
         const control = name === "Drawing & PLC/HMI Library" ? "Other Document Record" : "New record";
         assert.equal(await page.getByRole("button", { name: control, exact: true }).count(), role === "viewer" ? 0 : 1, role + " " + name);
         const fixture = records.get(name);
+        const fixtureRow = fixture && page.getByRole("row").filter({
+          hasText: fixture.text,
+          ...(fixture.projectCode ? { has: page.getByRole("cell", { name: fixture.projectCode, exact: true }) } : {}),
+        });
         if (role === "operator" && fixture) {
           await page.getByRole("button", { name: control, exact: true }).click();
           const save = page.getByRole("button", { name: "Save record", exact: true });
@@ -469,7 +474,7 @@ try {
             await form.locator(`select[name="${field}"]`).selectOption({ label });
           }
           await save.click();
-          const row = page.getByRole("row").filter({ hasText: fixture.text });
+          const row = fixtureRow;
           await row.waitFor();
           if (name === "Projects") {
             await row.getByRole("button", { name: "Active", exact: true }).click();
@@ -513,8 +518,8 @@ try {
           if (name === "Field service") {
             await page.getByRole("row").filter({ hasText: "Browser assigned field service job" }).waitFor();
             assert.equal(await page.getByRole("row").filter({ hasText: "Browser field service job" }).count(), 0);
-          } else if (fixture) {
-            await page.getByRole("row").filter({ hasText: fixture.text }).waitFor();
+          } else if (fixtureRow) {
+            await fixtureRow.waitFor();
           }
           if (name === "Drawing & PLC/HMI Library") {
             await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
@@ -553,6 +558,19 @@ try {
         await verifyWorkspaceWidth(page, "Phase 3 operations");
       }
       if (role === "operator") {
+        const reviewer = await browser.newContext();
+        try {
+          await signIn(await reviewer.newPage(), adminEmail, adminPassword);
+          await verifyEffectiveProjectProcedure(page, origin, reviewer.request, "Browser integration project", async control => {
+            await verifyWorkspaceWidth(page, "Published procedures");
+            if (screenshots) {
+              await captureCompactBrand(page, "published-procedures", "Published procedures", control);
+              await auditBrandControls(page, page.locator("main"));
+            }
+          });
+        } finally {
+          await reviewer.close();
+        }
         await page.goto(origin);
         await page.getByRole("link", { name: "SOP Builder", exact: true }).click();
         await page.getByRole("button", { name: "New procedure", exact: true }).click();

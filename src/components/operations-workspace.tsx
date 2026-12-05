@@ -7,6 +7,7 @@ import EngineeringUploadPanel from "@/components/engineering-upload-panel";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { operationalSopHref, type SopContextKind } from "@/lib/sop-links";
 import { fetchOperationsOverview, OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
 import { LayoutDashboard, FolderKanban, Wrench, Factory, Package,
   ClipboardList, Truck, FileCode2, RefreshCcw, Plus, CheckCircle2, ChevronRight,
@@ -68,6 +69,9 @@ const MODULES:Record<Resource,Module>={
       field("notes","Instructions",false,"textarea")]},
 };
 const ORDER:Resource[]=["projects","tasks","assets","bom","documents","production","purchasing","service"];
+const procedureContexts: Partial<Record<Resource, SopContextKind>> = {
+  projects: "project", documents: "engineering", production: "production", service: "service",
+};
 const transitions:Partial<Record<Resource,Record<string,string[]>>>={
   projects:{planned:["active","on_hold"],active:["on_hold","completed"],on_hold:["active","completed"]},
   tasks:{todo:["in_progress","blocked","done"],in_progress:["blocked","done"],blocked:["in_progress","done"]},
@@ -154,6 +158,7 @@ export default function OperationsWorkspace(){
   },[refresh]);
 
   const active=availableResources.includes(selectedResource)?selectedResource:(availableResources[0]??"projects");
+  const procedureContext = procedureContexts[active];
   const rows=overview?.[active]??[];
   const editable=user?.role==="admin"||user?.role==="operator";
   const canCreate=editable && availableResources.length>0 &&
@@ -355,6 +360,8 @@ export default function OperationsWorkspace(){
                 {rows.map(row=><tr key={String(row.id)} className="border-t border-slate-100 hover:bg-slate-50">
                   {MODULES[active].columns.map(x=><td key={x} className="px-4 py-3 whitespace-nowrap max-w-[220px] truncate">{active==="documents"&&x==="kind"?engineeringKindLabel(row[x]):display(row[x])}</td>)}
                   <td className="px-4 py-3 whitespace-nowrap">
+                    {engineeringLicensed && procedureContext && <Link className="mr-3 inline-block font-semibold text-teal-800 underline"
+                      href={operationalSopHref(procedureContext, String(row.id))}>Published procedures</Link>}
                     {active==="documents"?<button onClick={()=>void inspectDocument(String(row.id))} className="text-teal-700 font-semibold hover:underline">Revisions <ChevronRight className="inline" size={13}/></button>:
                     active==="production"?<button onClick={()=>void inspectProduction(String(row.id))} className="text-teal-700 font-semibold hover:underline">Track job <ChevronRight className="inline" size={13}/></button>:
                     active==="service"?<button onClick={()=>void inspectService(String(row.id))} className="text-teal-700 font-semibold hover:underline">Service log <ChevronRight className="inline" size={13}/></button>:

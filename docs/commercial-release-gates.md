@@ -1624,3 +1624,29 @@ stock or line quantity would exceed its database range. Local isolated browser
 and PostgreSQL 18.7 tests verified recovery from a lost committed response
 and an aborted database transaction. See the [functionality audit](commercial-functionality-audit.md#purchase-order-qualification-reconciliation)
 for the tested base, procedure and persisted results.
+
+The hosted run for `a5feb3c536a44d25a819790745cd58d131e8e4c1`
+passed the PostgreSQL integration, dependency audit, lint and production
+build jobs. Its on-premises browser job stopped in the legacy purchasing
+workspace because two test requisitions shared the same item name. The
+fixture now identifies its row using the project code and item name.
+[Run 47536314657](https://github.com/mdelphia85/CloudForge/actions/runs/47536314657)
+
+### Published SOPs in operational workspaces
+
+For Gates 6 through 8, contextual procedure links now open effective,
+published revisions for their originating equipment, project, maintenance
+order, production job, engineering document or Field Service job.
+PostgreSQL 18.7 integration checks against the follow-up worktree based on
+`a5feb3c536a44d25a819790745cd58d131e8e4c1` passed 35 tests across the
+commercial two-tenant, Phase 3 and license suites. They checked that
+unassigned viewers and a second tenant could not open scoped records
+and that linked work orders could open and download the published
+revision. A Chromium run against the isolated standalone build exercised
+project navigation, independent review and publication, export and
+withdrawal. After withdrawal the database retained revision 1 as archived
+and revision 2 as draft. The browser verified the page at all seven
+supported viewport widths. See `sop-and-procurement-integration.log`,
+`sop-scoped-browser.log` and `published-procedures-*.png` in
+`final-commercial/follow-up-qualification`. Full Issue #26 qualification
+remains open.
