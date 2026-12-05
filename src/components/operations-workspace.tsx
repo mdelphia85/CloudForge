@@ -357,8 +357,9 @@ export default function OperationsWorkspace(){
                     {active==="documents"?<button onClick={()=>void inspectDocument(String(row.id))} className="text-teal-700 font-semibold hover:underline">Revisions <ChevronRight className="inline" size={13}/></button>:
                     active==="production"?<button onClick={()=>void inspectProduction(String(row.id))} className="text-teal-700 font-semibold hover:underline">Track job <ChevronRight className="inline" size={13}/></button>:
                     active==="service"?<button onClick={()=>void inspectService(String(row.id))} className="text-teal-700 font-semibold hover:underline">Service log <ChevronRight className="inline" size={13}/></button>:
+                    active==="purchasing"&&row.linked_po_number?<Link href="/operations/phase3" className="text-teal-700 font-semibold underline">PO {display(row.linked_po_number)}</Link>:
                     editable&&transitions[active]?.[String(row.status)]?.length?<div className="flex gap-1">
-                      {transitions[active]?.[String(row.status)].map(next=>
+                      {transitions[active]?.[String(row.status)].filter(next=>active!=="purchasing"||!row.maintenance_work_order_id||next==="cancelled").map(next=>
                         <button disabled={busy} key={next} onClick={()=>void changeStatus(active,String(row.id),next)}
                           className="border border-teal-200 text-teal-800 px-2 py-1 rounded text-[10px] hover:bg-teal-50">{titleize(next)}</button>)}
                     </div>:<span className="text-slate-300">—</span>}

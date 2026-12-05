@@ -299,3 +299,14 @@ and preservation of the latest approved record during a pending revision.
 The on-premises qualification uses the same restored agreement state in the
 logical and encrypted recovery checks. Agreement documents, scheduled
 notifications and customer-facing publication remain technically incomplete.
+
+## Maintenance materials and purchasing
+
+Migration 035 extends existing routes. The interface inventory remains at 92
+handler files, 131 methods, 13 pages and eight gateway interfaces. Scoped
+verification covers work-order reservation, requisition, purchase order
+conversion, partial receipt, exact material issue and return, and unissued
+stock release. The integration tests cover duplicate retries, rejection across
+tenants and work orders, entitlement, over-receipt, excessive return, and
+the inventory and cost ledger after closure. Full commercial qualification of
+the surrounding inventory, maintenance and purchasing interfaces remains open.

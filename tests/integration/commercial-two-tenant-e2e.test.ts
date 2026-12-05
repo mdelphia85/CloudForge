@@ -35,6 +35,8 @@ import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/ro
 import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
 import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
 import * as workOrderChecklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
+import * as workOrderParts from "@/app/api/operations/maintenance/work-orders/[id]/parts/route";
+import * as inventoryReservation from "@/app/api/operations/reservations/[id]/route";
 import * as workOrderAttachments from "@/app/api/operations/maintenance/work-orders/[id]/attachments/route";
 import * as workOrderAttachment from "@/app/api/operations/maintenance/work-orders/[id]/attachments/[fileId]/route";
 import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/route";
@@ -1180,6 +1182,125 @@ it("qualifies controlled maintenance intake, scheduling, completion and independ
     "created","reviewed","awaiting_approval","approved","planned","scheduled","assigned","started","awaiting_parts","started",
     "checklist_updated","completed","verified","closed",
   ]);
+});
+
+it("reserves, issues and reconciles maintenance parts without sharing stock claims between work orders", async () => {
+  const path = "/api/operations/maintenance/work-orders";
+  const sku = "CMMS-RESERVE";
+  const source = { sku,location:"Reserve warehouse",bin:"Reserve bin" };
+  const item = await call(inventory.POST,{path:"/api/inventory",method:"POST",cookie:a.admin.cookie,body:{
+    ...source,name:"Fixture spare part",category:"Mechanical",unit:"ea",onHand:"5",reorder:"0",
+  }});
+  expect(item.status,JSON.stringify(item.body)).toBe(201);
+  const { rows: [project] } = await testPool().query<{ id: string }>(
+    "INSERT INTO projects(organization_id,code,name,customer,created_by) VALUES($1,'CMMS-RESERVATION-JOB','Maintenance project','Fixture customer',$2) RETURNING id",
+    [aOrg,a.admin.id],
+  );
+  const { rows: [asset] } = await testPool().query<{ id: string }>(
+    "INSERT INTO engineering_assets(organization_id,asset_tag,name,customer_site,created_by) VALUES($1,'CMMS-RESERVE-ASSET','Isolated parts fixture','Fixture',$2) RETURNING id",
+    [aOrg,a.admin.id],
+  );
+  const { rows: [technician] } = await testPool().query<{ id: string }>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
+  const { rows: [order, cancelled] } = await testPool().query<{ id: string }>(
+    `INSERT INTO maintenance_work_orders(organization_id,asset_id,work_type,title,assigned_to,created_by,project_id)
+     VALUES($1,$2,'corrective','Parts issue and return',$3,$4,$5),($1,$2,'corrective','Cancellation releases stock',$3,$4,$5) RETURNING id`,
+    [aOrg,asset.id,technician.id,a.admin.id,project.id],
+  );
+  const part = (body: object, cookie: string | undefined = a.admin.cookie, id = order.id) =>
+    call(req=>workOrderParts.POST(req,{params:Promise.resolve({id})}),{path:`${path}/${id}/parts`,method:"POST",cookie,body});
+  const advance = (action: string, id = order.id, cookie = a.admin.cookie) =>
+    call(req=>workOrder.PATCH(req,{params:Promise.resolve({id})}),{path:`${path}/${id}`,method:"PATCH",cookie,body:{action}});
+  const reserve = {...source,action:"reserve",quantity:"4",idempotencyKey:"cmms-part-reserve-once"};
+  expect((await part(reserve,bCookie)).status).toBe(404);
+  expect((await part(reserve,a.viewer.cookie)).status).toBe(403);
+  const withoutInventory = await license(aOrg,6,allModules.filter(module=>module!=="inventory"),1_000);
+  try { expect((await part(reserve)).body.code).toBe("MODULE_NOT_LICENSED"); }
+  finally { await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutInventory]); }
+  const attempts = await Promise.all([part(reserve),part(reserve)]);
+  expect(attempts.map(result=>result.status).sort()).toEqual([200,201]);
+  const reservationId = attempts[0].body.id;
+  expect(attempts[1].body.id).toBe(reservationId);
+  expect((await part({...reserve,quantity:"3"})).body.code).toBe("KEY_REUSED");
+  expect((await part({...reserve,idempotencyKey:"cancelled-order-first"},a.admin.cookie,cancelled.id)).body.code)
+    .toBe("INSUFFICIENT_AVAILABLE_STOCK");
+  expect((await part({action:"release",reservationId},a.admin.cookie,cancelled.id)).status).toBe(404);
+  expect((await call(req=>inventoryReservation.DELETE(req,{params:Promise.resolve({id:reservationId})}),{
+    path:`/api/operations/reservations/${reservationId}`,method:"DELETE",cookie:a.admin.cookie,
+  })).status).toBe(404);
+  const other = await part({...reserve,quantity:"1",idempotencyKey:"cancelled-order-reserve"},a.admin.cookie,cancelled.id);
+  expect(other.status,JSON.stringify(other.body)).toBe(201);
+  expect((await advance("cancel",cancelled.id)).body.status).toBe("cancelled");
+  expect((await part({action:"release",reservationId:other.body.id},a.admin.cookie,cancelled.id)).body.replayed).toBe(true);
+  const requisition = { action:"request_purchase",sku,quantity:"1.500",neededBy:"2027-02-01",idempotencyKey:"cmms-requisition-once" };
+  expect((await part(requisition,bCookie)).status).toBe(404);
+  const reqs = await Promise.all([part(requisition),part(requisition)]);
+  expect(reqs.map(result=>result.status).sort()).toEqual([200,201]);
+  const purchaseRequestId = reqs[0].body.id;
+  expect(reqs[1].body.id).toBe(purchaseRequestId);
+  const newSupplier = await call(suppliers.POST,{
+    path:"/api/operations/suppliers",method:"POST",cookie:a.admin.cookie,body:{code:"CMMS-REQ-SUPPLIER",name:"Isolated parts supplier"},
+  });
+  expect(newSupplier.status).toBe(201);
+  const po = (poNumber: string, cookie = a.admin.cookie) => call(purchaseOrders.POST,{
+    path:"/api/operations/purchase-orders",method:"POST",cookie,body:{poNumber,purchaseRequestId,supplierId:newSupplier.body.id,unitPrice:"2.1250"},
+  });
+  const poStatus = (id: string, status: string) => call(req=>purchaseStatus.POST(req,{params:Promise.resolve({id})}),{
+    path:`/api/operations/purchase-orders/${id}/status`,method:"POST",cookie:a.admin.cookie,body:{status},
+  });
+  expect((await po("CMMS-FOREIGN-REQ",bCookie)).body.code).toBe("REQUISITION_NOT_FOUND");
+  const firstOrder = await po("CMMS-REQ-PREVIEW");
+  expect(firstOrder.status,JSON.stringify(firstOrder.body)).toBe(201);
+  expect((await poStatus(firstOrder.body.id,"cancelled")).body.status).toBe("cancelled");
+  expect((await po("CMMS-REQ-PREVIEW")).status).toBe(200);
+  const conversions = await Promise.all([po("CMMS-REQ-FINAL"),po("CMMS-REQ-FINAL")]);
+  expect(conversions.map(result=>result.status).sort()).toEqual([200,201]);
+  const poId = conversions[0].body.id;
+  expect(conversions[1].body.id).toBe(poId);
+  expect((await po("CMMS-REQ-DUPLICATE")).body.code).toBe("REQUISITION_ORDER_EXISTS");
+  expect((await poStatus(poId,"submitted")).body.status).toBe("submitted");
+  expect((await poStatus(poId,"ordered")).body.status).toBe("ordered");
+  const { rows: [line] } = await testPool().query<{ id: string; ordered: string; price: string }>(
+    "SELECT id,ordered_qty::text AS ordered,unit_price::text AS price FROM purchase_order_lines WHERE purchase_order_id=$1",[poId],
+  );
+  expect(line).toMatchObject({ordered:"1.500",price:"2.1250"});
+  const receive = (quantity: string) => call(req=>purchaseReceive.POST(req,{params:Promise.resolve({id:poId})}),{
+    path:`/api/operations/purchase-orders/${poId}/receive`,method:"POST",cookie:a.admin.cookie,body:{
+      lineId:line.id,quantity,location:source.location,bin:source.bin,idempotencyKey:`maintenance-receipt-${quantity}`,
+    },
+  });
+  expect((await receive("0.500")).body.status).toBe("partially_received");
+  expect((await receive("0.500")).status).toBe(200);
+  expect((await receive("2.000")).body.code).toBe("RECEIPT_OVERAGE");
+  expect((await receive("1.000")).body.status).toBe("received");
+  expect((await testPool().query("SELECT id FROM project_cost_entries WHERE project_id=$1",[project.id])).rows).toEqual([]);
+  expect((await advance("start",order.id,a.viewer.cookie)).status).toBe(200);
+  const issued = {...source,action:"used",quantity:"1.005",unitCost:"0.01",idempotencyKey:"cmms-reserved-issue"};
+  const issue = await part(issued,a.viewer.cookie);
+  expect(issue,JSON.stringify(issue.body)).toMatchObject({status:201,body:{amount:"0.0101"}});
+  expect((await part(issued,a.viewer.cookie)).status).toBe(200);
+  const beforeReturn = await testPool().query("SELECT consumed_qty::text,status FROM inventory_reservations WHERE id=$1",[reservationId]);
+  expect(beforeReturn.rows).toEqual([{consumed_qty:"1.005",status:"reserved"}]);
+  for (const [quantity,amount] of [["0.502","-0.0050"],["0.503","-0.0051"]]) {
+    expect(await part({...source,action:"returned",quantity,idempotencyKey:`cmms-return-${quantity}`},a.viewer.cookie))
+      .toMatchObject({status:201,body:{amount}});
+  }
+  expect((await part({...source,action:"returned",quantity:"0.001",idempotencyKey:"cmms-unbacked-return"},a.viewer.cookie)).body.code)
+    .toBe("RETURN_EXCEEDS_USAGE");
+  expect((await advance("complete",order.id,a.viewer.cookie)).body.status).toBe("completed");
+  expect((await advance("close")).body.status).toBe("closed");
+  const detail = await call(req=>workOrder.GET(req,{params:Promise.resolve({id:order.id})}),{
+    path:`${path}/${order.id}`,cookie:a.viewer.cookie,
+  });
+  expect(detail.body).toMatchObject({workOrder:{totalCost:"0.0000"},canReserveParts:false,
+    reservations:[{id:reservationId,status:"released",consumedQty:"1.005"}],
+    purchaseRequests:[{id:purchaseRequestId,status:"received",poNumber:"CMMS-REQ-FINAL",orderStatus:"received"}],
+  });
+  const reconciled = await testPool().query(
+    `SELECT s.on_hand::text,(SELECT count(*)::int FROM inventory_movements m WHERE m.item_id=i.id) AS movements
+       FROM inventory_stock s JOIN inventory_items i ON i.id=s.item_id WHERE s.organization_id=$1 AND i.sku=$2`,[aOrg,sku],
+  );
+  // Opening stock, two purchase receipts, one issue and two returns reconcile.
+  expect(reconciled.rows).toEqual([{on_hand:"6.500",movements:6}]);
 });
 
 it("calculates exact quote revisions and converts accepted quotes into scoped project and service records", async () => {

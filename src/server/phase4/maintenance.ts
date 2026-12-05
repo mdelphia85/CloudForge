@@ -7,11 +7,12 @@ import { HttpError } from "@/server/errors";
 import { requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { maintenanceEvidenceEditable, maintenanceTransition, maintenanceWorkTypes } from "@/lib/maintenance-workflow";
 import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
-import { deductAvailableStock } from "@/server/inventory-allocation";
+import { deductAvailableStock, requireReservableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
 import {
   audit,
   idempotencyKey,
+  parseDate,
   optionalText,
   parsePriority,
   parseTimestamp,
@@ -23,6 +24,7 @@ import {
 } from "./shared";
 
 type PlanTrigger = "calendar" | "runtime" | "cycle";
+const materialPlanningStates = ["approved", "planned", "scheduled", "assigned", "in_progress", "awaiting_parts", "on_hold"];
 type MaintenanceWorkOrder = {
   id: string;
   asset_id: string;
@@ -282,8 +284,10 @@ export async function getMaintenanceWorkOrder(workOrderId: string, user: Authent
     const current = await requireWorkOrder(client, workOrderId, user);
     const licenseRequired = process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
       process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
-    const includeProcedures = !licenseRequired ||
-      (await requireValidatedOrganizationLicense(client,user.organizationId)).claims.modules.includes("engineering");
+    const modules = licenseRequired ? (await requireValidatedOrganizationLicense(client,user.organizationId)).claims.modules : null;
+    const includeProcedures = !modules || modules.includes("engineering");
+    const includeReservations = !modules || modules.includes("inventory");
+    const includePurchasing = !modules || modules.includes("purchasing");
     const [order, checklist, parts, costs, events, attachments] = await Promise.all([
       client.query(
         "SELECT m.*,a.asset_tag AS \"assetTag\",a.name AS \"assetName\",u.display_name AS \"assigneeName\", " +
@@ -333,8 +337,25 @@ export async function getMaintenanceWorkOrder(workOrderId: string, user: Authent
         ORDER BY p.identifier,r.revision DESC LIMIT 100`,
       [user.organizationId,workOrderId,current.asset_id],
     )).rows : [];
+    const reservations = includeReservations ? (await client.query(
+      `SELECT r.id,i.sku,r.location,r.bin,r.quantity::text,r.consumed_qty::text AS "consumedQty",r.status
+         FROM inventory_reservations r JOIN inventory_items i ON i.organization_id=r.organization_id AND i.id=r.item_id
+        WHERE r.organization_id=$1 AND r.maintenance_work_order_id=$2 ORDER BY r.created_at DESC,r.id`,
+      [user.organizationId,workOrderId],
+    )).rows : [];
+    const purchaseRequests = includePurchasing ? (await client.query(
+      `SELECT r.id,i.sku,r.quantity::text,r.status,r.needed_by::text AS "neededBy",
+              p.po_number AS "poNumber",p.status AS "orderStatus"
+         FROM purchase_requests r JOIN inventory_items i ON i.organization_id=r.organization_id AND i.id=r.item_id
+         LEFT JOIN purchase_orders p ON p.organization_id=r.organization_id AND p.purchase_request_id=r.id AND p.status<>'cancelled'
+        WHERE r.organization_id=$1 AND r.maintenance_work_order_id=$2 ORDER BY r.created_at DESC,r.id`,
+      [user.organizationId,workOrderId],
+    )).rows : [];
+    const canPlanMaterials = user.role !== "viewer" && materialPlanningStates.includes(current.status);
     return { workOrder: order.rows[0], checklist: checklist.rows, parts: parts.rows, costs: costs.rows, events: events.rows,
-      attachments: attachments.rows, procedures, proceduresAvailable: includeProcedures };
+      attachments: attachments.rows, procedures, proceduresAvailable: includeProcedures, reservations,
+      canReserveParts: includeReservations && canPlanMaterials, purchaseRequests,
+      canRequestParts: includePurchasing && includeReservations && canPlanMaterials };
   });
 }
 
@@ -405,6 +426,24 @@ async function recordWorkOrderEvent(
   );
 }
 
+async function releaseWorkOrderReservations(
+  client: PoolClient, user: AuthenticatedUser, orderId: string, reason: string, reservationId?: string,
+) {
+  const released = await client.query<{ id: string; unissued_qty: string }>(
+    `UPDATE inventory_reservations SET status='released',updated_at=now(),updated_by=$3
+      WHERE organization_id=$1 AND maintenance_work_order_id=$2 AND status='reserved'
+        AND ($4::uuid IS NULL OR id=$4)
+      RETURNING id,(quantity-consumed_qty)::text AS unissued_qty`,
+    [user.organizationId,orderId,user.id,reservationId ?? null],
+  );
+  for (const row of released.rows) {
+    const details = { reservationId: row.id, workOrderId: orderId, unissuedQuantity: row.unissued_qty, reason };
+    await recordWorkOrderEvent(client,user,orderId,"part_reservation_released",details);
+    await audit(client,user,"inventory.reservation_released","inventory_reservation",row.id,details);
+  }
+  return released.rows.length > 0;
+}
+
 async function requireScheduleAvailability(
   client: PoolClient, user: AuthenticatedUser, order: MaintenanceWorkOrder,
   start: Date, end: Date, assignee: string | null,
@@ -473,6 +512,9 @@ async function advanceControlledWorkOrder(
        verified_by=CASE WHEN $2='verified' THEN $6 ELSE verified_by END,updated_at=now() WHERE id=$1`,
     [order.id,transition.to,start,end,assignee,user.id,notes],
   );
+  if (transition.to === "completed" || transition.to === "cancelled") {
+    await releaseWorkOrderReservations(client,user,order.id,transition.to);
+  }
   await recordWorkOrderEvent(client,user,order.id,transition.event,detail);
   await audit(client,user,`maintenance.work_order.${body.action}`,"maintenance_work_order",order.id,{
     previousStatus: order.status, status: transition.to,
@@ -529,6 +571,9 @@ export async function updateMaintenanceWorkOrder(
       await client.query("UPDATE maintenance_work_orders SET status='cancelled',updated_at=now() WHERE id=$1", [workOrderId]);
     }
     const eventType = action === "start" ? "started" : action === "complete" ? "completed" : action === "close" ? "closed" : "cancelled";
+    if (eventType === "completed" || eventType === "cancelled") {
+      await releaseWorkOrderReservations(client,user,workOrderId,eventType);
+    }
     await recordWorkOrderEvent(client,user,workOrderId,eventType,{});
     await audit(client,user,`maintenance.work_order.${action}`,"maintenance_work_order",workOrderId,{});
     return { id: workOrderId, status: action === "start" ? "in_progress" : action === "complete" ? "completed" : action === "close" ? "closed" : "cancelled" };
@@ -575,12 +620,114 @@ function nonNegativeMoney(value: unknown, name: string): string {
   return raw;
 }
 
+async function manageMaintenanceReservation(
+  workOrderId: string, action: "reserve" | "release", body: Record<string, unknown>, user: AuthenticatedUser,
+) {
+  requireOperationsRole(user);
+  return inTransaction(async client => {
+    if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
+      await requireLicensedModule(client,user.organizationId,"inventory");
+    }
+    const order = await requireWorkOrder(client,workOrderId,user,true);
+    if (action === "release") {
+      const id = requireUuid(body.reservationId,"Reservation");
+      const { rows: [reservation] } = await client.query<{ status: string }>(
+        "SELECT status FROM inventory_reservations WHERE organization_id=$1 AND maintenance_work_order_id=$2 AND id=$3",
+        [user.organizationId,order.id,id],
+      );
+      if (!reservation) throw new HttpError(404,"NOT_FOUND","Reservation not found for this work order.");
+      if (reservation.status === "released") return { id, status: "released", replayed: true };
+      if (reservation.status !== "reserved") throw new HttpError(409,"RESERVATION_CLOSED","This reservation was fully issued.");
+      await releaseWorkOrderReservations(client,user,order.id,"manual",id);
+      return { id, status: "released", replayed: false };
+    }
+    const sku = shortText(body.sku,"sku",64).toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(sku)) throw new HttpError(400,"INVALID_SKU","Provide an existing inventory SKU.");
+    const location = shortText(body.location,"location",160);
+    const bin = shortText(body.bin,"bin",100);
+    const quantity = positive(body.quantity,"quantity");
+    const key = `maintenance-reservation:${idempotencyKey(body.idempotencyKey)}`;
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`${user.organizationId}:${key}`]);
+    const { rows: [previous] } = await client.query<{ id: string; status: string; matches: boolean }>(
+      `SELECT r.id,r.status,r.maintenance_work_order_id IS NOT DISTINCT FROM $3::uuid
+              AND i.sku=$4 AND r.location=$5 AND r.bin=$6 AND r.quantity=$7::numeric AS matches
+         FROM inventory_reservations r JOIN inventory_items i ON i.organization_id=r.organization_id AND i.id=r.item_id
+        WHERE r.organization_id=$1 AND r.idempotency_key=$2`,
+      [user.organizationId,key,order.id,sku,location,bin,quantity],
+    );
+    if (previous) {
+      if (!previous.matches) throw new HttpError(409,"KEY_REUSED","The reservation key was already used for a different request.");
+      return { id: previous.id, status: previous.status, replayed: true };
+    }
+    if (!materialPlanningStates.includes(order.status)) {
+      throw new HttpError(409,"RESERVATION_NOT_ALLOWED","Parts can be reserved after approval or scheduling and before submission or cancellation.");
+    }
+    const { rows: [item] } = await client.query<{ id: string }>(
+      "SELECT id FROM inventory_items WHERE organization_id=$1 AND sku=$2 AND is_active FOR SHARE",[user.organizationId,sku],
+    );
+    if (!item) throw new HttpError(404,"ITEM_NOT_FOUND","Active inventory item not found.");
+    await requireReservableStock(client,{ itemId: item.id,location,bin,quantity });
+    const { rows: [{ id }] } = await client.query<{ id: string }>(
+      `INSERT INTO inventory_reservations(organization_id,item_id,location,bin,maintenance_work_order_id,quantity,idempotency_key,created_by,updated_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,
+      [user.organizationId,item.id,location,bin,order.id,quantity,key,user.id],
+    );
+    const details = { reservationId: id, workOrderId: order.id, itemId: item.id, sku, quantity, location, bin };
+    await recordWorkOrderEvent(client,user,order.id,"part_reserved",details);
+    await audit(client,user,"inventory.reserved","inventory_reservation",id,details);
+    return { id, status: "reserved", replayed: false };
+  });
+}
+
+async function requestMaintenanceParts(workOrderId: string, body: Record<string, unknown>, user: AuthenticatedUser) {
+  requireOperationsRole(user);
+  const sku = shortText(body.sku,"sku",64).toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(sku)) throw new HttpError(400,"INVALID_SKU","Provide an existing inventory SKU.");
+  const quantity = positive(body.quantity,"quantity");
+  const neededBy = parseDate(body.neededBy,"Needed by");
+  const key = idempotencyKey(body.idempotencyKey);
+  return inTransaction(async client => {
+    if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
+      const { claims } = await requireValidatedOrganizationLicense(client,user.organizationId);
+      if (!claims.modules.includes("purchasing") || !claims.modules.includes("inventory")) {
+        throw new HttpError(403,"MODULE_NOT_LICENSED","Inventory and Purchasing are required for a parts requisition.");
+      }
+    }
+    const order = await requireWorkOrder(client,workOrderId,user,true);
+    const { rows: [previous] } = await client.query<{ id: string; status: string; matches: boolean }>(
+      `SELECT r.id,r.status,i.sku=$4 AND r.quantity=$5::numeric AND r.needed_by IS NOT DISTINCT FROM $6::date AS matches
+         FROM purchase_requests r JOIN inventory_items i ON i.organization_id=r.organization_id AND i.id=r.item_id
+        WHERE r.organization_id=$1 AND r.maintenance_work_order_id=$2 AND r.maintenance_request_key=$3`,
+      [user.organizationId,order.id,key,sku,quantity,neededBy],
+    );
+    if (previous) {
+      if (!previous.matches) throw new HttpError(409,"KEY_REUSED","The requisition key was already used for a different request.");
+      return { id: previous.id, status: previous.status, replayed: true };
+    }
+    if (!materialPlanningStates.includes(order.status)) {
+      throw new HttpError(409,"REQUISITION_NOT_ALLOWED","Request parts after approval or scheduling and before submission or cancellation.");
+    }
+    const { rows: [request] } = await client.query<{ id: string }>(
+      `INSERT INTO purchase_requests(organization_id,project_id,item_id,quantity,needed_by,reference,created_by,maintenance_work_order_id,maintenance_request_key)
+       SELECT $1,$2,i.id,$3,$4,$5,$6,$7,$8 FROM inventory_items i WHERE i.organization_id=$1 AND i.sku=$9 AND i.is_active
+       RETURNING id`,[user.organizationId,order.project_id,quantity,neededBy,`Maintenance ${order.id}`,user.id,order.id,key,sku],
+    );
+    if (!request) throw new HttpError(404,"ITEM_NOT_FOUND","Active inventory item not found.");
+    const details = { workOrderId: order.id, purchaseRequestId: request.id, sku, quantity, neededBy };
+    await recordWorkOrderEvent(client,user,order.id,"parts_requested",details);
+    await audit(client,user,"purchase_request.created","purchase_request",request.id,details);
+    return { id: request.id, status: "requested", replayed: false };
+  });
+}
+
 export async function recordMaintenancePart(
   workOrderId: string,
   body: Record<string, unknown>,
   user: AuthenticatedUser,
 ) {
   const action = body.action;
+  if (action === "reserve" || action === "release") return manageMaintenanceReservation(workOrderId, action, body, user);
+  if (action === "request_purchase") return requestMaintenanceParts(workOrderId, body, user);
   if (action !== "used" && action !== "returned") throw new HttpError(400, "INVALID_ACTION", "Choose used or returned.");
   const sku = shortText(body.sku, "sku", 64).toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(sku)) throw new HttpError(400, "INVALID_SKU", "Provide an existing inventory SKU.");
@@ -605,14 +752,14 @@ export async function recordMaintenancePart(
     );
     if (previous.rowCount) {
       const row = previous.rows[0];
-      const matchesQuantity = await client.query<{ matches: boolean }>(
-        "SELECT quantity=$1::numeric AS matches FROM maintenance_work_order_parts WHERE id=$2",
-        [quantity,row.id],
+      const matches = await client.query<{ quantity: boolean; unit_cost: boolean }>(
+        "SELECT quantity=$1::numeric AS quantity,unit_cost=$3::numeric AS unit_cost FROM maintenance_work_order_parts WHERE id=$2",
+        [quantity,row.id,submittedUnitCost],
       );
       const item = await client.query<{ id: string }>("SELECT id FROM inventory_items WHERE sku=$1", [sku]);
       if (row.work_order_id !== workOrderId || row.item_id !== item.rows[0]?.id || row.action !== action ||
-          row.location !== location || row.bin !== bin || row.notes !== notes || !matchesQuantity.rows[0].matches ||
-          (action === "used" && Number(row.unit_cost) !== Number(submittedUnitCost))) {
+          row.location !== location || row.bin !== bin || row.notes !== notes || !matches.rows[0].quantity ||
+          (action === "used" && !matches.rows[0].unit_cost)) {
         throw new HttpError(409, "KEY_REUSED", "The idempotency key was already used for different part details.");
       }
       return { id: row.id, replayed: true };
@@ -630,21 +777,30 @@ export async function recordMaintenancePart(
     if (!item.rowCount) throw new HttpError(404, "ITEM_NOT_FOUND", "Active inventory item not found.");
 
     let unitCost = submittedUnitCost ?? "0";
+    let amount: string;
     if (action === "used") {
-      await deductAvailableStock(client,item.rows[0].id,location,bin,quantity,user.id);
+      await deductAvailableStock(client,item.rows[0].id,location,bin,quantity,user.id,{ kind:"maintenance_work_order", id:workOrderId });
       await evaluateAutoReorder(client,user.organizationId,item.rows[0].id,user.id);
+      amount = (await client.query<{ amount: string }>(
+        "SELECT round($1::numeric*$2::numeric,4)::text AS amount",[quantity,unitCost],
+      )).rows[0].amount;
     } else {
-      const issued = await client.query<{ remaining: string; remaining_cost: string }>(
-        "SELECT COALESCE(SUM(CASE WHEN action='used' THEN quantity ELSE -quantity END),0)::text AS remaining, " +
-          "COALESCE(SUM(CASE WHEN action='used' THEN quantity*unit_cost ELSE -quantity*unit_cost END),0)::text AS remaining_cost " +
-          "FROM maintenance_work_order_parts WHERE work_order_id=$1 AND item_id=$2 AND location=$3 AND bin=$4",
-        [workOrderId,item.rows[0].id,location,bin],
+      const issued = await client.query<{ unit_cost: string; amount: string }>(
+        `WITH issued AS (
+           SELECT COALESCE(SUM(CASE WHEN p.action='used' THEN p.quantity ELSE -p.quantity END),0) AS remaining,
+                  greatest(COALESCE(SUM(c.amount),0),0) AS remaining_cost
+             FROM maintenance_work_order_parts p JOIN maintenance_work_order_cost_events c
+               ON c.organization_id=p.organization_id AND c.source_part_id=p.id
+            WHERE p.work_order_id=$1 AND p.item_id=$2 AND p.location=$3 AND p.bin=$4
+         ) SELECT round(remaining_cost/NULLIF(remaining,0),4)::text AS unit_cost,
+                  (-least(remaining_cost,round(remaining_cost*$5::numeric/NULLIF(remaining,0),4)))::numeric(15,4)::text AS amount
+             FROM issued WHERE remaining >= $5::numeric`,
+        [workOrderId,item.rows[0].id,location,bin,quantity],
       );
-      if (Number(issued.rows[0].remaining) < Number(quantity)) {
+      if (!issued.rows[0]) {
         throw new HttpError(409, "RETURN_EXCEEDS_USAGE", "Returned quantity cannot exceed parts issued from this bin.");
       }
-      if (Number(issued.rows[0].remaining) <= 0) throw new HttpError(409, "RETURN_EXCEEDS_USAGE", "No issued quantity remains to return.");
-      unitCost = (Number(issued.rows[0].remaining_cost) / Number(issued.rows[0].remaining)).toFixed(4);
+      ({ unit_cost: unitCost, amount } = issued.rows[0]);
       const stock = await client.query(
         "UPDATE inventory_stock SET on_hand=on_hand+$1::numeric,updated_at=now(),updated_by=$2 " +
           "WHERE item_id=$3 AND location=$4 AND bin=$5 RETURNING id",
@@ -668,7 +824,6 @@ export async function recordMaintenancePart(
         "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
       [workOrderId,item.rows[0].id,action,quantity,location,bin,unitCost,movement.rows[0].id,key,notes,user.id],
     );
-    const amount = (Number(quantity) * Number(unitCost) * (action === "used" ? 1 : -1)).toFixed(4);
     await client.query(
       "INSERT INTO maintenance_work_order_cost_events(work_order_id,project_id,source_part_id,cost_type,description,amount,idempotency_key,actor_id) " +
         "VALUES($1,$2,$3,'material',$4,$5,$6,$7)",

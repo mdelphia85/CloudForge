@@ -1512,3 +1512,29 @@ drafting, independent approval and saved facility and equipment coverage.
 The agreement form and approved view passed scoped axe and reflow checks at
 all seven widths from 320 to 1920 pixels.
 Exact hosted outcomes are available on the [candidate PR](https://github.com/mdelphia85/CloudForge/pull/24).
+
+### Maintenance materials, purchasing and reconciliation
+
+Migration 035 adds explicit tenant-scoped relationships between maintenance
+work orders, stock reservations, purchase requisitions and orders. It keeps
+historical work, inventory and manual procurement records. Work-order scope
+and the Inventory entitlement protect reservation management. Purchasing
+staff convert a requisition through the ordinary purchase-order workflow.
+The database prevents concurrent duplicate active orders. Partial receipts
+update the same inventory stock and return requisition and order status to
+the work order. An unreceived order can be cancelled and replaced.
+
+Gate 6–8 qualification exercises the full linked lifecycle in isolated
+PostgreSQL 18.7. Duplicate submissions must return the same records. Another
+work order or tenant must receive no material details from a caller-supplied
+identifier. Reserved parts must follow the correct work order, and returned
+parts must restore exact stock and offset the issue cost. Linked maintenance
+receipts replenish stock without duplicating the project material expense.
+The fixture compares 6.500 remaining units, six movements and a zero net
+maintenance material cost after both returns and closure.
+
+Gate 12 qualification adds a reserved spare, requisition and linked order to
+the existing logical and encrypted restoration fixtures. Release is still
+NO-GO while the remaining product, performance, deployment and security
+requirements are open. The [customer operating procedure](commercial-crm-cmms.md)
+documents the verified workflow and how to handle outstanding supplier orders.

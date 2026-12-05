@@ -13,8 +13,9 @@ async function handlePOST(request: Request, { params }: Context) {
     requireSameOrigin(request);
     const user = await requireUser(request);
     const { id } = await params;
-    const result = await recordMaintenancePart(requireUuid(id, "workOrderId"), await readJson(request), user);
-    return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
+    const body = await readJson(request);
+    const result = await recordMaintenancePart(requireUuid(id, "workOrderId"), body, user);
+    return NextResponse.json(result, { status: result.replayed || body.action === "release" ? 200 : 201 });
   } catch (error) {
     return errorResponse(operationsError(error));
   }

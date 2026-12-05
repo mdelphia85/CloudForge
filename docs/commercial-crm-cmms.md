@@ -52,9 +52,36 @@ request with the standard equipment, type and priority controls. A repeated
 submission with the same request key returns the same work order. A reused
 key with a different payload is rejected.
 
+## Reserve and procure maintenance materials
+
+Open an approved or scheduled work order in **Equipment and maintenance**.
+An administrator or operator with Inventory and Equipment entitlements can
+reserve a quantity from an existing warehouse and bin. A reservation holds
+available stock for this specific work order. Stock on hand changes when the
+technician records an issue or return. To free stock early, select **Release
+reservation** beside the hold. Submitting or cancelling the work order releases
+the unused quantity automatically. The issued quantity remains in the history.
+
+When parts need to be ordered, select **Request purchase** on the work order.
+In **Inventory & Purchasing**, select that request under **Purchase requisitions**,
+then enter the supplier, order number and unit price. The order takes its item,
+quantity and project from the requisition. Submit the order, mark it ordered,
+and record each delivery against its line and receiving bin. The work order
+shows the linked PO and its progress, including partial receipts. Once stock
+arrives, reserve it to the work order before issuing it to a technician.
+
+An order cancelled before receipt makes its requisition available for a new
+order. An existing supplier order stays visible when the work order is
+cancelled so that purchasing staff can reconcile it with the supplier. Each
+receipt updates inventory once. A maintenance requisition's receipt records
+the purchase in the purchasing ledger. The project maintenance ledger records
+the material cost at issue and credits it on return, so the receipt and issue
+do not charge the same project twice. Requesting purchase requires the Inventory
+and Purchasing entitlements alongside Equipment.
+
 ## Deployment and migration
 
-Apply migrations through 034 with the supported migration runner. Take a
+Apply migrations through 035 with the supported migration runner. Take a
 verified encrypted backup and preserve the compatible application artifact
 before an upgrade. Migration 028 creates tenant-scoped customers and their
 related records with forced row-level security, and adds customer references
@@ -77,6 +104,9 @@ scoped relationship and audit records in one transaction.
 Migration 032 adds nullable service job and equipment references to the
 quote. Composite foreign keys bind the quote, equipment and job to the
 same tenant and customer. Existing quotes retain their original records.
+Migration 035 links existing reservations and requisitions to tenant-scoped
+work orders and purchase orders. Existing inventory and manual purchase
+records survive the additive change.
 
 ## Contracts, service agreements and warranties
 

@@ -19,7 +19,8 @@ async function handlePOST(request: Request) {
     requireSameOrigin(request);
     const user = await requireUser(request);
     requireRole(user, "admin", "operator");
-    return NextResponse.json(await createPurchaseOrder(await readJson(request), user), { status: 201 });
+    const order = await createPurchaseOrder(await readJson(request), user);
+    return NextResponse.json({ id: order.id }, { status: order.replayed ? 200 : 201 });
   } catch (error) {
     return errorResponse(operationsError(error));
   }

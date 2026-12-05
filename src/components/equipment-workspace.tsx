@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
 import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
 import LocalDictation from "@/components/local-dictation";
@@ -355,6 +355,9 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const ordersForAsset = workOrders.filter((order) => order.assetId === selectedAssetId);
   const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[];
     attachments?: { id: string; fileName: string; bytes: number }[];
+    reservations?: { id: string; sku: string; location: string; bin: string; quantity: string; consumedQty: string; status: string }[];
+    canReserveParts?: boolean; canRequestParts?: boolean;
+    purchaseRequests?: { id: string; sku: string; quantity: string; status: string; neededBy: string | null; poNumber: string | null; orderStatus: string | null }[];
     procedures?: { id: string; identifier: string; title: string; revision: number }[]; proceduresAvailable?: boolean } | null;
   const selectedOrderStatus = String(detail?.workOrder?.status ?? selectedWorkOrder?.status ?? "");
   const selectedOrderAssignee = String(detail?.workOrder?.assigned_to ?? selectedWorkOrder?.assignedTo ?? "");
@@ -370,6 +373,25 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   }
   const selectedChecklist = detail?.checklist ?? [];
   const selectedParts = detail?.parts ?? [];
+  const reservations = detail?.reservations ?? [];
+  const pendingMaterialRequest = useRef<{ payload: string; key: string } | undefined>(undefined);
+  function submitMaterialRequest(event: FormEvent<HTMLFormElement>, action: "reserve" | "request_purchase") {
+    event.preventDefault();
+    const values = formValues(event.currentTarget);
+    const fields = action === "reserve"
+      ? { action, sku: values.sku, quantity: values.quantity, location: values.location, bin: values.bin }
+      : { action, sku: values.sku, quantity: values.quantity, neededBy: values.neededBy };
+    const payload = JSON.stringify([selectedWorkOrderId,fields]);
+    if (pendingMaterialRequest.current?.payload !== payload) pendingMaterialRequest.current = { payload, key: crypto.randomUUID() };
+    const attempt = pendingMaterialRequest.current;
+    void run(async () => {
+      await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...fields, idempotencyKey: attempt.key }),
+      });
+      if (pendingMaterialRequest.current === attempt) pendingMaterialRequest.current = undefined;
+    }, action === "reserve" ? "Parts reserved for this work order." : "Purchase requisition saved for this work order.");
+  }
   const selectedCosts = detail?.costs ?? [];
   const selectedEvents = detail?.events ?? [];
   const attachments = detail?.attachments ?? [];
@@ -1025,6 +1047,42 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
           </section>
 
           <section>
+            <h3 className="mb-2 text-sm font-bold">Part reservations</h3>
+            {detail?.canReserveParts && options.items.length > 0 && <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => submitMaterialRequest(event,"reserve")}>
+              <Select label="Part to reserve" name="sku" required options={options.items.map(item => ({ value: String(item.sku), label: `${String(item.sku)} · ${String(item.name)}` }))}/>
+              <Field label="Reservation quantity" name="quantity" type="number" min="0.001" step="0.001" required/>
+              <Field label="Reservation location" name="location" required/>
+              <Field label="Reservation bin" name="bin" required/>
+              <div className="sm:col-span-2"><Button type="submit" disabled={busy}>Reserve parts</Button></div>
+            </form>}
+            <ul className="mb-4 mt-2 space-y-2 text-xs">
+              {reservations.map(reservation => <li key={reservation.id} className="flex flex-wrap items-center gap-2 border-b py-2">
+                <span className="min-w-0 break-words">{reservation.sku} · {reservation.location}/{reservation.bin} · {reservation.consumedQty} of {reservation.quantity} issued · {formatDisplayLabel(reservation.status)}</span>
+                {canManage && reservation.status === "reserved" && <Button type="button" disabled={busy} onClick={() => void run(
+                  () => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
+                    method: "POST", headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ action: "release", reservationId: reservation.id }),
+                  }), "Unissued parts released.",
+                )}>Release reservation</Button>}
+              </li>)}
+              {!reservations.length && <li className="text-slate-500">No reservation history to display.</li>}
+            </ul>
+            {(detail?.canRequestParts || Boolean(detail?.purchaseRequests?.length)) && <div className="mb-4 border-t pt-3">
+              <h3 className="mb-2 text-sm font-bold">Part purchase requisitions</h3>
+              {detail?.canRequestParts && options.items.length > 0 && <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => submitMaterialRequest(event,"request_purchase")}>
+                <Select label="Part to purchase" name="sku" required options={options.items.map(item => ({ value: String(item.sku), label: `${String(item.sku)} · ${String(item.name)}` }))}/>
+                <Field label="Requested quantity" name="quantity" type="number" min="0.001" step="0.001" required/>
+                <Field label="Needed by" name="neededBy" type="date"/>
+                <div className="self-end"><Button type="submit" disabled={busy}>Request purchase</Button></div>
+              </form>}
+              <ul className="mt-2 space-y-1 text-xs">
+                {detail?.purchaseRequests?.map(request => <li className="break-words" key={request.id}>
+                  {request.sku} · {request.quantity} requested · {formatDisplayLabel(request.status)}
+                  {request.neededBy && ` · Needed ${request.neededBy}`}
+                  {request.poNumber && ` · PO ${request.poNumber} · ${formatDisplayLabel(request.orderStatus ?? "")}`}
+                </li>)}
+              </ul>
+            </div>}
             <h3 className="mb-2 text-sm font-bold">Parts issued / returned</h3>
             {options.items.length > 0 && (selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async (values) => {
               await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {

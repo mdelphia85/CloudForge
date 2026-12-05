@@ -79,7 +79,11 @@ const SPECS: Record<Resource, ResourceSpec> = {
       field("quantity","positive",true),field("supplier","text",false,200),
       field("reference","text",false,120),field("needed_by","date"),
     ],
-    read: "SELECT r.*,p.code AS project_code,i.sku,i.name AS item_name,i.unit FROM purchase_requests r LEFT JOIN projects p ON p.id=r.project_id JOIN inventory_items i ON i.id=r.item_id ORDER BY r.created_at DESC LIMIT 200",
+    read: "SELECT r.id,r.project_id,r.item_id,r.quantity,r.supplier,r.status,r.reference,r.needed_by,r.created_by,r.created_at,r.updated_at, " +
+      "r.organization_id,r.request_origin,r.maintenance_work_order_id,p.code AS project_code,i.sku,i.name AS item_name,i.unit,po.po_number AS linked_po_number " +
+      "FROM purchase_requests r LEFT JOIN projects p ON p.id=r.project_id JOIN inventory_items i ON i.id=r.item_id " +
+      "LEFT JOIN purchase_orders po ON po.organization_id=r.organization_id AND po.purchase_request_id=r.id AND po.status<>'cancelled' " +
+      "ORDER BY r.created_at DESC LIMIT 200",
   },
   service: {
     table: "field_service_jobs", label: "field service job",
@@ -304,6 +308,16 @@ export async function updateStatus(resource: Resource, id: string, next: unknown
     if (!found.rowCount) throw new HttpError(404,"NOT_FOUND","Record not found.");
     const old=found.rows[0].status;
     if (old === next) return {id,status:old};
+    if (resource === "purchasing") {
+      const { rows: [request] } = await client.query<{ maintenance_work_order_id: string | null; linked: boolean }>(
+        `SELECT r.maintenance_work_order_id,EXISTS (
+            SELECT 1 FROM purchase_orders po WHERE po.organization_id=r.organization_id AND po.purchase_request_id=r.id AND po.status<>'cancelled'
+          ) AS linked FROM purchase_requests r WHERE r.organization_id=$1 AND r.id=$2`, [user.organizationId,id],
+      );
+      if (request.linked || (request.maintenance_work_order_id && next !== "cancelled")) {
+        throw new HttpError(409,"REQUISITION_LINKED_TO_ORDER","Use the purchase order workflow to record ordering and receiving for this requisition.");
+      }
+    }
     if (!allowed[old]?.includes(next)) throw new HttpError(409,"INVALID_TRANSITION","Status cannot change from "+old+" to "+next+".");
     if (resource === "tasks" && next === "done") {
       const pending = await client.query(

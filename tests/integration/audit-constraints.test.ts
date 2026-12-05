@@ -196,6 +196,7 @@ describe("migrations", () => {
       "032_customer_quote_service.sql",
       "033_maintenance_attachments.sql",
       "034_customer_agreements.sql",
+      "035_maintenance_material_reservations.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);

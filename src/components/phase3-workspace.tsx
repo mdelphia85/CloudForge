@@ -73,9 +73,9 @@ function Submit({ children = "Save", disabled = false }: { children?: ReactNode;
 function Table({ rows, columns, actions }: {
   rows: Row[]; columns: [string, string][]; actions?: (row: Row) => ReactNode;
 }) {
-  return <div className="overflow-x-auto">
+  return <div tabIndex={0} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-teal-700">
     <table className="w-full text-left text-xs">
-      <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
+      <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-700">
         {columns.map(([key, label]) => <th key={key} className="whitespace-nowrap px-3 py-2">{label}</th>)}
         {actions && <th className="px-3 py-2">Actions</th>}
       </tr></thead>
@@ -188,6 +188,8 @@ export default function Phase3Workspace() {
   }, [serviceId]);
 
   const projects = overview.projects ?? [];
+  const purchaseRequests = overview.purchasing ?? [];
+  const openRequisitions = purchaseRequests.filter(row => row.status === "requested" && !row.linked_po_number);
   const items = inventory;
   const jobs = overview.production ?? [];
   const serviceJobs = (overview.service ?? []).filter((row) => user?.role !== "viewer" || row.assigned_to === user.id);
@@ -321,6 +323,21 @@ export default function Phase3Workspace() {
           </form></Panel>}
         </div>
         <Panel title="Suppliers"><Table rows={suppliers} columns={[["code","Code"],["name","Name"],["email","Email"],["phone","Phone"],["leadTimeDays","Lead time"],["isActive","Active"]]}/></Panel>
+        <Panel title="Purchase requisitions">
+          {openRequisitions.length > 0 && canEdit && canUseInventory && <form onSubmit={(event) => void sendForm(
+            event,"/api/operations/purchase-orders","Purchase order created from requisition.",
+          )} className="mb-4 grid gap-3 md:grid-cols-2">
+            <SelectField name="purchaseRequestId" label="Pending requisition" required options={openRequisitions.map(row => ({
+              value: String(row.id), label: [row.sku,row.quantity,row.project_code,row.maintenance_work_order_id ? "Maintenance" : null].filter(Boolean).join(" · "),
+            }))}/>
+            <TextField name="poNumber" label="Requisition PO number" required/>
+            <SelectField name="supplierId" label="Requisition supplier" options={suppliers.filter(row => row.isActive).map(row => ({ value: String(row.id), label: String(row.name) }))} required/>
+            <TextField name="unitPrice" label="Requisition unit price" type="number" min="0" step="0.0001" required/>
+            <TextField name="expectedDelivery" label="Requisition expected delivery" type="date"/>
+            <div className="self-end"><Submit>Create order from requisition</Submit></div>
+          </form>}
+          <Table rows={purchaseRequests} columns={[["sku","SKU"],["quantity","Requested"],["status","Status"],["needed_by","Needed by"],["linked_po_number","Linked PO"]]}/>
+        </Panel>
         <Panel title="Purchase orders and receiving"><div className="space-y-5">{orders.map((order) => {
           const lines = Array.isArray(order.lines) ? order.lines as Row[] : [];
           const status = String(order.status);
@@ -343,9 +360,9 @@ export default function Phase3Workspace() {
               {canEdit && ["submitted", "ordered", "partially_received"].includes(status) &&
                 <form onSubmit={(event) => void receiveOrderLine(event, String(order.id), String(line.id))}
                   className="grid gap-2 md:col-span-3 md:grid-cols-4">
-                  <input name="quantity" type="number" step="0.001" min="0.001" required placeholder="Receive qty" className="rounded border px-2 py-1"/>
-                  <input name="location" required placeholder="Location" className="rounded border px-2 py-1"/>
-                  <input name="bin" required placeholder="Bin" className="rounded border px-2 py-1"/>
+                  <input name="quantity" type="number" step="0.001" min="0.001" required aria-label="Received quantity" placeholder="Receive qty" className="rounded border px-2 py-1"/>
+                  <input name="location" required aria-label="Receiving location" placeholder="Location" className="rounded border px-2 py-1"/>
+                  <input name="bin" required aria-label="Receiving bin" placeholder="Bin" className="rounded border px-2 py-1"/>
                     {user.role === "admin" && <label className="flex items-center gap-1"><input name="authorizeOverage" type="checkbox"/>Authorize overage</label>}
                   <Submit disabled={busy}>Receive</Submit>
                 </form>}
