@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function verifyPurchaseReceiptRetry(page, origin) {
+export async function verifyPurchaseReceiptRetry(page, origin, capture) {
   async function post(path, data) {
     const response = await page.request.post(origin + path, {
       headers: { Origin: origin }, data,
@@ -83,5 +83,22 @@ export async function verifyPurchaseReceiptRetry(page, origin) {
   await page.reload();
   await cancelled.getByText("cancelled", { exact: true }).waitFor();
   assert.equal(await cancelled.getByRole("button", { name: "Receive", exact: true }).count(), 0);
-  console.log("Purchasing UI converted a requisition, replayed a lost receipt after reload, received its balance, and persisted confirmed cancellation.");
+
+  for (let index = 0; index < 20; index++) await order("BROWSER-PAGE-" + index);
+  await page.reload();
+  const pages = page.getByRole("navigation", { name: "Purchase order pages" });
+  await pages.getByText("Page 1", { exact: true }).waitFor();
+  assert.equal(await cancelled.count(), 0);
+  await pages.getByRole("button", { name: "Next", exact: true }).click();
+  await pages.getByText("Page 2", { exact: true }).waitFor();
+  await cancelled.getByText("cancelled", { exact: true }).waitFor();
+  await pages.getByRole("button", { name: "Previous", exact: true }).click();
+  await pages.getByText("Page 1", { exact: true }).waitFor();
+  await page.getByLabel("Find by purchase-order number", { exact: true }).fill("browser-cancel");
+  await page.getByRole("combobox", { name: /Filter order status/ }).selectOption("cancelled");
+  await page.getByRole("button", { name: "Find purchase orders", exact: true }).click();
+  await cancelled.getByText("cancelled", { exact: true }).waitFor();
+  assert.equal(await page.getByText("BROWSER-PAGE-0 · Browser retry supplier", { exact: true }).count(), 0);
+  await capture?.();
+  console.log("Purchasing UI verified requisition conversion, lost receipt retry, full receipt, cancellation, pagination and search.");
 }

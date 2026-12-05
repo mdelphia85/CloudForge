@@ -344,3 +344,13 @@ Logs are in `final-commercial/follow-up-qualification` in the shared evidence
 directory. The browser retry covers reload in the same tab, and the API
 replay checks use the original key. Full first-customer and interrupted
 deployment qualification are pending.
+
+The follow-up based on `67178fd35e8b11a4cfa8cd03620cb7787385f9da`
+added server-side order search and paging. In local PostgreSQL 18.7 the
+32 tests across the Phase 3 and commercial two-tenant suites passed.
+The order list test traversed 204 records, including 202 orders with
+identical timestamps, and retrieved an older order by number and status.
+A cursor supplied from another organization returned an empty page.
+Local Chromium exercised paging, search, confirmed cancellation and the
+receipt replay and compared the results with persisted stock and receipt
+records. Logs are in `final-commercial/follow-up-qualification`.

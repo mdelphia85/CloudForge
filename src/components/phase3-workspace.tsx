@@ -5,11 +5,14 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
 import { fetchOperationsOverview } from "@/lib/operations-overview";
+import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
 import type { LicenseModule } from "@/server/licensing";
 
 type Row = Record<string, unknown>;
 type User = { id: string; organizationId: string; displayName: string; role: "admin" | "operator" | "viewer" };
 type Tab = "purchasing" | "engineering" | "projects" | "production" | "service";
+type OrderFilter = { number: string; status: string; cursors: string[] };
+type OrderPage = { purchaseOrders: Row[]; nextCursor: string | null };
 
 const tabs: { id: Tab; label: string; modules: LicenseModule[] }[] = [
   { id: "purchasing", label: "Inventory & Purchasing", modules: ["inventory", "purchasing"] },
@@ -25,6 +28,15 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const result = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(result.error ?? "The request could not be completed.");
   return result;
+}
+
+function fetchOrderPage({ number, status, cursors }: OrderFilter) {
+  const search = new URLSearchParams({ limit: "20" });
+  if (number) search.set("number", number);
+  if (status) search.set("status", status);
+  const cursor = cursors.at(-1);
+  if (cursor) search.set("before", cursor);
+  return api<OrderPage>("/api/operations/purchase-orders?" + search);
 }
 
 function value(row: Row, key: string): string {
@@ -96,6 +108,9 @@ export default function Phase3Workspace() {
   const [team, setTeam] = useState<Row[]>([]);
   const [suppliers, setSuppliers] = useState<Row[]>([]);
   const [orders, setOrders] = useState<Row[]>([]);
+  const [nextOrderCursor, setNextOrderCursor] = useState<string | null>(null);
+  const [orderPageNumber, setOrderPageNumber] = useState(1);
+  const orderFilter = useRef<OrderFilter>({ number: "", status: "", cursors: [] });
   const [reservations, setReservations] = useState<Row[]>([]);
   const [shortages, setShortages] = useState<Row[]>([]);
   const [boms, setBoms] = useState<Row[]>([]);
@@ -130,7 +145,7 @@ export default function Phase3Workspace() {
     const [optionData, supplierData, orderData, reserveData, shortageData, bomData, changeData, revisionData, floorData] = await Promise.all([
       api<{ users: Row[]; items: Row[] }>("/api/operations/phase3/options"),
       purchasingLicensed ? api<{ suppliers: Row[] }>("/api/operations/suppliers") : undefined,
-      purchasingLicensed ? api<{ purchaseOrders: Row[] }>("/api/operations/purchase-orders") : undefined,
+      purchasingLicensed ? fetchOrderPage(orderFilter.current) : undefined,
       inventoryLicensed ? api<{ reservations: Row[] }>("/api/operations/reservations") : undefined,
       inventoryLicensed ? api<{ shortages: Row[] }>("/api/operations/material-shortages") : undefined,
       engineeringLicensed ? api<{ revisions: Row[] }>("/api/operations/engineering/bom-revisions") : undefined,
@@ -147,6 +162,7 @@ export default function Phase3Workspace() {
     setTeam(optionData.users);
     setSuppliers(supplierData?.suppliers ?? []);
     setOrders(orderData?.purchaseOrders ?? []);
+    setNextOrderCursor(orderData?.nextCursor ?? null);
     setReservations(reserveData?.reservations ?? []);
     setShortages(shortageData?.shortages ?? []);
     setBoms(bomData?.revisions ?? []);
@@ -227,6 +243,21 @@ export default function Phase3Workspace() {
     if (result) formElement.reset();
   }
 
+  async function changeOrderPage(filter: OrderFilter) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await fetchOrderPage(filter);
+      orderFilter.current = filter;
+      setOrders(result.purchaseOrders);
+      setNextOrderCursor(result.nextCursor);
+      setOrderPageNumber(filter.cursors.length + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to load purchase orders.");
+    } finally { setBusy(false); }
+  }
+
   async function receiveOrderLine(event: FormEvent<HTMLFormElement>, orderId: string, lineId: string) {
     event.preventDefault();
     if (!user || pendingReceiptLines.current.has(lineId)) return;
@@ -295,7 +326,9 @@ export default function Phase3Workspace() {
         <Link href="/operations/equipment" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 4 equipment</Link>
         <button disabled={busy} onClick={() => {
           setError("");
-          void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Unable to load the workspace."));
+          setBusy(true);
+          void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Unable to load the workspace."))
+            .finally(() => setBusy(false));
         }} className="rounded-md bg-slate-800 px-3 py-2 text-xs font-semibold text-white">Refresh data</button></div>
     </header>
     <div className="mx-auto max-w-[1600px] space-y-5 p-5 lg:p-8">
@@ -356,15 +389,27 @@ export default function Phase3Workspace() {
           </form>}
           <Table rows={purchaseRequests} columns={[["sku","SKU"],["quantity","Requested"],["status","Status"],["needed_by","Needed by"],["linked_po_number","Linked PO"]]}/>
         </Panel>
-        <Panel title="Purchase orders and receiving"><div className="space-y-5">{orders.map((order) => {
+        <Panel title="Purchase orders and receiving">
+          <form className="mb-4 grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={event => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            void changeOrderPage({ number: String(fields.get("number")).trim(), status: String(fields.get("status")), cursors: [] });
+          }}>
+            <TextField name="number" label="Find by purchase-order number" max="60"/>
+            <SelectField name="status" label="Filter order status" options={purchaseOrderStatuses.map(status => ({
+              value: status, label: formatDisplayLabel(status),
+            }))}/>
+            <div><Submit disabled={busy}>Find purchase orders</Submit></div>
+          </form>
+          <div className="space-y-5">{orders.map((order) => {
           const lines = Array.isArray(order.lines) ? order.lines as Row[] : [];
           const status = String(order.status);
           return <div key={String(order.id)} className="rounded-lg border border-slate-200 p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
               <strong>{value(order, "poNumber")} · {value(order, "supplierName")}</strong><span className="rounded bg-slate-100 px-2 py-1 text-xs">{status}</span>
               <span className="text-xs text-slate-500">{value(order, "projectCode")} · ETA {value(order, "expectedDelivery")}</span>
-              {canEdit && status === "draft" && <button onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "submitted" }, "Order submitted.")} className="text-teal-700 underline">Submit</button>}
-              {canEdit && status === "submitted" && <button onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "ordered" }, "Order marked ordered.")} className="text-teal-700 underline">Mark ordered</button>}
+              {canEdit && status === "draft" && <button disabled={busy} onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "submitted" }, "Order submitted.")} className="text-teal-700 underline">Submit</button>}
+              {canEdit && status === "submitted" && <button disabled={busy} onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "ordered" }, "Order marked ordered.")} className="text-teal-700 underline">Mark ordered</button>}
               {canEdit && ["draft", "submitted", "ordered"].includes(status) &&
                 <button type="button" disabled={busy} className="text-rose-700 underline disabled:opacity-50" onClick={() => {
                   if (window.confirm(`Cancel purchase order ${value(order, "poNumber")}?`)) {
@@ -386,7 +431,16 @@ export default function Phase3Workspace() {
                 </form>}
             </div>)}
           </div>;
-        })}{!orders.length && <p className="text-sm text-slate-500">No purchase orders recorded.</p>}</div></Panel>
+          })}{!orders.length && <p className="text-sm text-slate-500">No matching purchase orders.</p>}</div>
+          {(orderPageNumber > 1 || nextOrderCursor) && <nav aria-label="Purchase order pages" className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+            <button type="button" disabled={busy || orderPageNumber === 1} className="rounded border px-3 py-2 disabled:text-slate-500"
+              onClick={() => void changeOrderPage({ ...orderFilter.current, cursors: orderFilter.current.cursors.slice(0, -1) })}>Previous</button>
+            <span aria-live="polite">Page {orderPageNumber}</span>
+            <button type="button" disabled={busy || !nextOrderCursor} className="rounded border px-3 py-2 disabled:text-slate-500" onClick={() => {
+              if (nextOrderCursor) void changeOrderPage({ ...orderFilter.current, cursors: [...orderFilter.current.cursors, nextOrderCursor] });
+            }}>Next</button>
+          </nav>}
+        </Panel>
         </>}
         {canUseInventory && <>
         <div className="grid gap-5 xl:grid-cols-2">

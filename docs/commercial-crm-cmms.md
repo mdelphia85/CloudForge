@@ -80,6 +80,11 @@ do not charge the same project twice. Requesting purchase requires the Inventory
 and Purchasing entitlements alongside Equipment. Creating or receiving a
 purchase order requires Inventory and Purchasing.
 
+In **Purchase orders and receiving**, enter all or part of the purchase-order
+number and optionally select a status. Choose **Find purchase orders** to
+apply the filters. **Previous** and **Next** move between matching orders,
+newest first. Leave both filters blank to browse all orders.
+
 If a delivery confirmation is interrupted, reload the same tab and check the
 order's received quantity. An identical retry in that tab reuses its original
 receipt reference. Before entering the delivery again in another browser or

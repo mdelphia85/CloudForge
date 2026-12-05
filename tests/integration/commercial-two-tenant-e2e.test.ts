@@ -1309,7 +1309,7 @@ it("reserves, issues and reconciles maintenance parts without sharing stock clai
   const poStatus = (id: string, status: string, cookie = a.admin.cookie) => call(req=>purchaseStatus.POST(req,{params:Promise.resolve({id})}),{
     path:`/api/operations/purchase-orders/${id}/status`,method:"POST",cookie,body:{status},
   });
-  const listOrders = (cookie?: string) => call(purchaseOrders.GET,{path:"/api/operations/purchase-orders",cookie});
+  const listOrders = (cookie?: string, search = "") => call(purchaseOrders.GET,{path:"/api/operations/purchase-orders" + search,cookie});
   expect((await listOrders()).status).toBe(401);
   expect((await po("CMMS-VIEWER-DENIED",a.viewer.cookie)).status).toBe(403);
   expect((await po("CMMS-FOREIGN-REQ",bCookie)).body.code).toBe("REQUISITION_NOT_FOUND");
@@ -1325,6 +1325,8 @@ it("reserves, issues and reconciles maintenance parts without sharing stock clai
     expect.objectContaining({id:poId,purchaseRequestId,status:"draft"}),
   ]));
   expect((await listOrders(bCookie)).body.purchaseOrders).not.toEqual(expect.arrayContaining([expect.objectContaining({id:poId})]));
+  expect((await listOrders(bCookie,"?before=" + poId)).body).toEqual({purchaseOrders:[],nextCursor:null});
+  expect((await listOrders(bCookie,"?number=CMMS-REQ")).body.purchaseOrders).toEqual([]);
   expect((await po("CMMS-REQ-DUPLICATE")).body.code).toBe("REQUISITION_ORDER_EXISTS");
   expect((await poStatus(poId,"submitted",a.viewer.cookie)).status).toBe(403);
   expect((await poStatus(poId,"submitted",bCookie)).status).toBe(404);

@@ -339,7 +339,7 @@ try {
             await captureCompactBrand(customerPage, "customer-record", "Customers & CRM",
               customerPage.getByRole("button", { name: "Edit customer", exact: true }));
           } else {
-            await customerPage.getByRole("alert").waitFor();
+            await customerPage.getByRole("alert").filter({ hasText: "You do not have permission to perform this action." }).waitFor();
             await captureCompactBrand(customerPage, "customer-access-restricted", "Customers & CRM",
               customerPage.getByRole("link", { name: "Inventory", exact: true }));
           }
@@ -536,7 +536,17 @@ try {
         await auditBrandControls(page, page.locator("main > header"));
       }
       if (role === "operator") {
-        await verifyPurchaseReceiptRetry(page, origin);
+        await verifyPurchaseReceiptRetry(page, origin, async () => {
+          await verifyWorkspaceWidth(page, "Purchase order search");
+          if (screenshots) {
+            const orderSection = page.locator("section").filter({
+              has: page.getByRole("heading", { name: "Purchase orders and receiving", exact: true }),
+            });
+            await auditBrandControls(page, orderSection);
+            await captureCompactBrand(page, "purchase-order-search", "Phase 3 Operations",
+              page.getByRole("button", { name: "Find purchase orders", exact: true }));
+          }
+        });
         if (screenshots) {
           const viewport = page.viewportSize();
           await page.setViewportSize({ width: 390, height: 844 });

@@ -1650,3 +1650,41 @@ supported viewport widths. See `sop-and-procurement-integration.log`,
 `sop-scoped-browser.log` and `published-procedures-*.png` in
 `final-commercial/follow-up-qualification`. Full Issue #26 qualification
 remains open.
+
+Hosted run 47537371406 for `67178fd35e8b11a4cfa8cd03620cb7787385f9da`
+passed 55 unit tests and 210 PostgreSQL integration tests. The on-premises
+job passed the new procurement and SOP browser flows and the scoped SOP axe
+check. A later browser selector matched both the customer denial message and
+the framework's route announcer. The fixture now verifies the denial message
+directly. Run 47537371406 did not qualify the on-premises gate.
+[Hosted log](https://github.com/mdelphia85/CloudForge/actions/runs/47537371406)
+
+### Purchase-order search and paging
+
+The purchasing workspace can now find older orders by number and status.
+The server applies tenant and order filters before retrieving line items.
+The deterministic cursor preserves ordering even when order creation times
+tie. In the follow-up worktree based on
+`67178fd35e8b11a4cfa8cd03620cb7787385f9da`, the two focused PostgreSQL 18.7
+suites passed all 32 tests. The Chromium run covered both page directions,
+search, and the existing lost-response, receiving and cancellation checks.
+See `purchase-pagination-integration.log` and `purchase-pagination-browser.log`
+in the shared evidence directory. Full first-customer qualification remains
+open.
+
+An isolated restricted-role PostgreSQL 18.7 comparison used 4,000 synthetic
+orders with five lines each. The previous and revised query returned identical
+first pages. Across four interleaved warm runs, median server-side execution
+fell from 199.6 ms to 12.7 ms. The revised query also identified whether a
+second page existed. See `purchase-page-plan.mjs` and `purchase-page-plan.log`.
+This measures the order query only.
+
+The two-tenant mixed HTTP baseline at
+`67178fd35e8b11a4cfa8cd03620cb7787385f9da` used PostgreSQL 18.7 and one
+30-second measured window per client count on the two-CPU local environment.
+P95 was 342 ms at 50 clients, 638 ms at 100 and 1,214 ms at 200. Each
+window recorded zero unexpected errors and passed persisted record
+reconciliation. See `license-baseline-{50,100,200}` under
+`final-commercial/follow-up-qualification`. The 100- and 200-client results
+exceeded the provisional 500 ms objective. The final two-hour test remains
+open.

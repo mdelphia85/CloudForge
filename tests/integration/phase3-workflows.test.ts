@@ -197,6 +197,40 @@ describe("Phase 3 cross-department workflows", () => {
     expect(cancellationAudit.rows).toEqual([{ details: { from: "draft", to: "cancelled" } }]);
   });
 
+  it("finds older purchase orders and traverses timestamp ties without duplicate or missing rows", async () => {
+    const { rows: [{ id: supplierId, organization_id: organizationId }] } = await testPool().query(
+      "SELECT id,organization_id FROM suppliers WHERE code='CTRL-SUP'",
+    );
+    await testPool().query(
+      `INSERT INTO purchase_orders (organization_id,po_number,supplier_id,created_by,created_at)
+       SELECT $1,'PAGE-FILLER-'||n,$2,$3,'2030-01-01T00:00:00Z'::timestamptz
+       FROM generate_series(1,202) n`,
+      [organizationId,supplierId,actors.admin.id],
+    );
+    try {
+      const list = (query = "") => call(purchaseOrders.GET, {
+        path: "/api/operations/purchase-orders" + query, cookie: actors.viewer.cookie,
+      });
+      const first = await list();
+      expect(first.status).toBe(200);
+      expect(first.body.purchaseOrders).toHaveLength(200);
+      const second = await list("?before=" + first.body.nextCursor);
+      const ids = [...first.body.purchaseOrders, ...second.body.purchaseOrders].map(row => row.id);
+      expect(new Set(ids).size).toBe(204);
+      expect(ids).toHaveLength(204);
+      expect(second.body.nextCursor).toBeNull();
+      expect((await list("?number=p3-po-001&status=received&limit=1")).body).toMatchObject({
+        purchaseOrders: [{ poNumber: "P3-PO-001", lines: [{ sku: stockSku, orderedQty: "5.000", receivedQty: "6.000" }] }],
+        nextCursor: null,
+      });
+      for (const query of ["?limit=201", "?before=invalid", "?status=unknown"]) {
+        expect((await list(query)).status).toBe(400);
+      }
+    } finally {
+      await testPool().query("DELETE FROM purchase_orders WHERE organization_id=$1 AND po_number LIKE 'PAGE-FILLER-%'", [organizationId]);
+    }
+  });
+
   it("reserves stock atomically, consumes reservations with production issues, and reports shortages", async () => {
     const job = await addResource("production", {
       project_id: projectId, job_code: "P3-WO-001", title: "Panel assembly", planned_qty: "20",

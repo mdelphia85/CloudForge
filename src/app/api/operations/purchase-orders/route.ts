@@ -7,8 +7,8 @@ import { createPurchaseOrder, listPurchaseOrders } from "@/server/phase3/purchas
 
 async function handleGET(request: Request) {
   try {
-    await requireUser(request);
-    return NextResponse.json({ purchaseOrders: await listPurchaseOrders() }, { headers: { "Cache-Control": "no-store" } });
+    const user = await requireUser(request);
+    return NextResponse.json(await listPurchaseOrders(user, new URL(request.url).searchParams), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

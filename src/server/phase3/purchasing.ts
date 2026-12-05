@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
+import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
 import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
@@ -62,18 +63,43 @@ export async function createSupplier(body: Record<string, unknown>, user: Authen
   });
 }
 
-export async function listPurchaseOrders() {
-  const result = await getPool().query(
-    "SELECT po.id,po.po_number AS \"poNumber\",po.status,po.order_date AS \"orderDate\", " +
-      "po.expected_delivery AS \"expectedDelivery\",po.notes,po.purchase_request_id AS \"purchaseRequestId\",s.name AS \"supplierName\",p.code AS \"projectCode\", " +
-      "COALESCE(jsonb_agg(jsonb_build_object('id',l.id,'sku',i.sku,'itemName',i.name,'orderedQty',l.ordered_qty::text, " +
-      "'receivedQty',l.received_qty::text,'unitPrice',l.unit_price::text,'projectId',l.project_id) ORDER BY l.line_number) " +
-      "FILTER(WHERE l.id IS NOT NULL),'[]'::jsonb) AS lines " +
-      "FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id LEFT JOIN projects p ON p.id=po.project_id " +
-      "LEFT JOIN purchase_order_lines l ON l.purchase_order_id=po.id LEFT JOIN inventory_items i ON i.id=l.item_id " +
-      "GROUP BY po.id,s.name,p.code ORDER BY po.created_at DESC LIMIT 200",
+export async function listPurchaseOrders(user: AuthenticatedUser, search: URLSearchParams) {
+  const number = search.get("number")?.trim().toUpperCase() ?? "";
+  const status = search.get("status") ?? "";
+  const rawLimit = search.get("limit") ?? "200";
+  const limit = Number(rawLimit);
+  if (number.length > 60 || !/^\d{1,3}$/.test(rawLimit) || limit < 1 || limit > 200 ||
+      (status && !purchaseOrderStatuses.some(value => value === status))) {
+    throw new HttpError(400, "INVALID_ORDER_FILTER", "Enter a valid purchase-order number, status and page size.");
+  }
+  const cursor = search.has("before") ? requireUuid(search.get("before"), "Order page") : null;
+  const result = await getPool().query<{ id: string }>(
+    `WITH page AS (
+       SELECT po.* FROM purchase_orders po
+       WHERE po.organization_id=$1 AND ($2='' OR strpos(po.po_number,$2)>0)
+       AND ($3='' OR po.status=$3)
+       AND ($4::uuid IS NULL OR (po.created_at,po.id) < (
+         SELECT boundary.created_at,boundary.id FROM purchase_orders boundary
+         WHERE boundary.organization_id=$1 AND boundary.id=$4
+       ))
+       ORDER BY po.created_at DESC,po.id DESC LIMIT $5
+     )
+     SELECT po.id,po.po_number AS "poNumber",po.status,po.order_date AS "orderDate",
+       po.expected_delivery AS "expectedDelivery",po.notes,po.purchase_request_id AS "purchaseRequestId",
+       s.name AS "supplierName",p.code AS "projectCode",COALESCE(lines.items,'[]'::jsonb) AS lines
+     FROM page po JOIN suppliers s ON s.organization_id=po.organization_id AND s.id=po.supplier_id
+     LEFT JOIN projects p ON p.organization_id=po.organization_id AND p.id=po.project_id
+     LEFT JOIN LATERAL (
+       SELECT jsonb_agg(jsonb_build_object('id',l.id,'sku',i.sku,'itemName',i.name,
+         'orderedQty',l.ordered_qty::text,'receivedQty',l.received_qty::text,
+         'unitPrice',l.unit_price::text,'projectId',l.project_id) ORDER BY l.line_number) AS items
+       FROM purchase_order_lines l LEFT JOIN inventory_items i ON i.organization_id=l.organization_id AND i.id=l.item_id
+       WHERE l.organization_id=po.organization_id AND l.purchase_order_id=po.id
+     ) lines ON true ORDER BY po.created_at DESC,po.id DESC`,
+    [user.organizationId, number, status, cursor, limit + 1],
   );
-  return result.rows;
+  const purchaseOrders = result.rows.slice(0, limit);
+  return { purchaseOrders, nextCursor: result.rows.length > limit ? purchaseOrders.at(-1)!.id : null };
 }
 
 export async function createPurchaseOrder(body: Record<string, unknown>, user: AuthenticatedUser) {
