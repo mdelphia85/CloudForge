@@ -130,9 +130,21 @@ Migration 034 adds three tables with forced row-level security for agreements,
 historical revisions and coverage. Composite foreign keys keep coverage on
 facilities and equipment belonging to the same customer and tenant. Backup
 and upgrade testing compares the approved revision, pending draft, coverage
-and approval audit record together. The existing customer portal excludes
-these records. Customer-facing publication, contract documents, renewal
-notifications and cross-customer reporting still require technical work.
+and approval audit record together.
+
+To share an approved revision with an active customer, a tenant administrator
+selects **Share on customer portal**, writes a customer-facing summary and
+selects **Publish agreement summary**. The portal shows that summary, the
+agreement code and kind, the revision and its applicable dates. Internal terms,
+the covered asset list and draft changes stay in the staff workspace. A new
+approval leaves the earlier published revision visible until an administrator
+replaces or withdraws it. Archiving withdraws the summary for subsequent
+portal reads. Publication and withdrawal preserve an audit event.
+
+Migration 036 links the customer-facing summary to its exact agreement
+revision. Publication history is immutable and tenant-scoped. This workflow
+records information sharing. Contract documents, customer acceptance,
+renewal notifications and cross-customer reporting remain open.
 
 ## Rollback
 
@@ -165,7 +177,8 @@ Revoking an account, archiving its customer, or changing the customer to an
 inactive status ends existing portal sessions.
 
 Portal customers see a limited company summary, active facilities, allowed
-equipment and the status of service requests they have submitted. Service
+equipment, explicitly shared agreement summaries and the status of service
+requests they have submitted. Service
 requests are persisted as existing field service jobs with a customer scope,
 request key, payload hash and audit event. An identical retry returns the
 same job. Customer service requests require the Equipment and Field Service

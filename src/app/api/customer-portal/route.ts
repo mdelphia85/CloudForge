@@ -5,7 +5,7 @@ import { operationsError } from "@/server/operations";
 import { withOrganizationRoute } from "@/server/tenant-context";
 
 export const GET = withOrganizationRoute(async request =>
-  Response.json(await getPortal(await requireUser(request,"customer"))), "customer");
+  Response.json(await getPortal(await requireUser(request,"customer"),new URL(request.url).searchParams.get("agreementsAfter"))), "customer");
 
 export const POST = withOrganizationRoute(async request => {
   requireSameOrigin(request);

@@ -8,7 +8,10 @@ import { audit, optionalText, parseDate, requireOperationsRole, requireUuid, sho
 
 type Scope = readonly [organization: string, customer: string];
 type Body = Record<string, unknown>;
-type Agreement = { id: string; current_revision: number; approved_revision: number | null; archived_at: Date | null; version: number };
+type Agreement = {
+  id: string; current_revision: number; approved_revision: number | null; portal_publication: number | null;
+  archived_at: Date | null; version: number;
+};
 
 const kinds = ["contract", "service", "maintenance", "warranty"];
 const commercial = () => process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
@@ -35,6 +38,7 @@ async function requireCustomer(client: PoolClient, scope: Scope, write: boolean)
   );
   if (!result.rows[0]) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "Customer not found.");
   if (write && result.rows[0].status === "archived") throw new HttpError(409, "CUSTOMER_ARCHIVED", "This customer is archived.");
+  return result.rows[0].status;
 }
 
 async function addRevision(client: PoolClient, user: AuthenticatedUser, scope: Scope, id: string, revision: number, body: Body) {
@@ -110,6 +114,7 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
     const after = search.get("after");
     const rows = (await client.query<{ code: string }>(
       `SELECT a.id,a.code,a.kind,a.current_revision,a.approved_revision,a.archived_at,a.version,r.title,r.created_by,
+         publication.revision AS published_revision,
          p.effective_on::text,p.expires_on::text,p.renew_on::text,
          CASE WHEN a.archived_at IS NOT NULL THEN 'archived' WHEN p.revision IS NULL THEN 'draft'
            WHEN p.expires_on < (now() AT TIME ZONE 'UTC')::date THEN 'expired'
@@ -118,6 +123,9 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
          ON (r.organization_id,r.customer_id,r.agreement_id,r.revision)=(a.organization_id,a.customer_id,a.id,a.current_revision)
        LEFT JOIN customer_agreement_revisions p
          ON (p.organization_id,p.customer_id,p.agreement_id,p.revision)=(a.organization_id,a.customer_id,a.id,a.approved_revision)
+       LEFT JOIN customer_agreement_publications publication
+         ON (publication.organization_id,publication.customer_id,publication.agreement_id,publication.publication)=
+            (a.organization_id,a.customer_id,a.id,a.portal_publication)
        WHERE a.organization_id=$1 AND a.customer_id=$2 AND ($3::text IS NULL OR a.code>$3) ORDER BY a.code LIMIT 26`,
       [...scope,after === null ? null : agreementCode(after)],
     )).rows;
@@ -125,11 +133,27 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
   });
 }
 
+export async function listPublishedCustomerAgreements(client: PoolClient, scope: Scope, after: string | null) {
+  const { rows } = await client.query<{ code: string }>(
+    `SELECT a.code,a.kind,p.revision,p.summary,r.effective_on::text,r.expires_on::text,r.renew_on::text,
+       CASE WHEN r.expires_on < (now() AT TIME ZONE 'UTC')::date THEN 'expired'
+         WHEN r.effective_on > (now() AT TIME ZONE 'UTC')::date THEN 'scheduled' ELSE 'active' END AS status
+     FROM customer_agreements a JOIN customer_agreement_publications p
+       ON (p.organization_id,p.customer_id,p.agreement_id,p.publication)=(a.organization_id,a.customer_id,a.id,a.portal_publication)
+     JOIN customer_agreement_revisions r
+       ON (r.organization_id,r.customer_id,r.agreement_id,r.revision)=(p.organization_id,p.customer_id,p.agreement_id,p.revision)
+     WHERE a.organization_id=$1 AND a.customer_id=$2 AND a.archived_at IS NULL
+       AND ($3::text IS NULL OR a.code>$3) ORDER BY a.code LIMIT 26`,
+    [...scope,after === null ? null : agreementCode(after)],
+  );
+  return { agreements: rows.slice(0,25), nextAgreement: rows.length > 25 ? rows[24].code : null };
+}
+
 export async function changeCustomerAgreement(user: AuthenticatedUser, customerId: string, body: Body) {
   requireOperationsRole(user);
   const scope: Scope = [user.organizationId,customerId];
   return inTransaction(async client => {
-    await requireCustomer(client,scope,true);
+    const customerStatus = await requireCustomer(client,scope,true);
     if (body.action === "create") {
       const kind = kinds.find(value => value === body.kind);
       if (!kind) throw new HttpError(400,"INVALID_AGREEMENT_KIND","Choose a contract, service, maintenance or warranty record.");
@@ -143,7 +167,7 @@ export async function changeCustomerAgreement(user: AuthenticatedUser, customerI
     const id = requireUuid(body.id,"Agreement");
     const params = [...scope,id];
     const { rows: [record] } = await client.query<Agreement>(
-      "SELECT id,current_revision,approved_revision,archived_at,version FROM customer_agreements WHERE organization_id=$1 AND customer_id=$2 AND id=$3 FOR UPDATE", params,
+      "SELECT id,current_revision,approved_revision,portal_publication,archived_at,version FROM customer_agreements WHERE organization_id=$1 AND customer_id=$2 AND id=$3 FOR UPDATE", params,
     );
     if (!record) throw new HttpError(404,"AGREEMENT_NOT_FOUND","Agreement not found.");
     if (record.archived_at || record.version !== body.version) {
@@ -174,9 +198,32 @@ export async function changeCustomerAgreement(user: AuthenticatedUser, customerI
         await audit(client,user,"customer.agreement.approved","customer",customerId,{ agreementId: id, revision: record.current_revision });
         break;
       }
+      case "publish": {
+        requireRole(user,"admin");
+        if (customerStatus !== "active") throw new HttpError(409,"CUSTOMER_INACTIVE","Activate this customer before publishing an agreement.");
+        if (!record.approved_revision || record.approved_revision !== body.revision) {
+          throw new HttpError(409,"AGREEMENT_NOT_APPROVED","Select the approved revision to share with this customer.");
+        }
+        const summary = shortText(body.summary,"Customer-facing summary",2000);
+        if (summary.length < 2) throw new HttpError(400,"INVALID_AGREEMENT_SUMMARY","Enter a customer-facing summary.");
+        await client.query(
+          `INSERT INTO customer_agreement_publications(organization_id,customer_id,agreement_id,publication,revision,summary,published_by)
+             VALUES($1,$2,$3,$4,$5,$6,$7)`, [...params,record.version + 1,record.approved_revision,summary,user.id],
+        );
+        await client.query("UPDATE customer_agreements SET portal_publication=version+1,version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3",params);
+        await audit(client,user,"customer.agreement.published","customer",customerId,{ agreementId:id,revision:record.approved_revision });
+        break;
+      }
+      case "withdraw": {
+        requireRole(user,"admin");
+        if (record.portal_publication === null) throw new HttpError(409,"AGREEMENT_NOT_PUBLISHED","This agreement is not published.");
+        await client.query("UPDATE customer_agreements SET portal_publication=NULL,version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3",params);
+        await audit(client,user,"customer.agreement.withdrawn","customer",customerId,{ agreementId:id,publication:record.portal_publication });
+        break;
+      }
       case "archive":
         requireRole(user,"admin");
-        await client.query("UPDATE customer_agreements SET archived_at=now(),version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3", params);
+        await client.query("UPDATE customer_agreements SET archived_at=now(),portal_publication=NULL,version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3", params);
         await audit(client,user,"customer.agreement.archived","customer",customerId,{ agreementId: id, revision: record.current_revision });
         break;
       default:

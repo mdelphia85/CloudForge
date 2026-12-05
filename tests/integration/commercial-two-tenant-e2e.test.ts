@@ -1485,6 +1485,14 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const otherAsset = await addAsset(aOrg,other,"PORTAL-OTHER-EQUIPMENT");
     const foreignAsset = await addAsset(bOrg,foreign,"PORTAL-FOREIGN-EQUIPMENT");
     const agreementsPath = `/api/customers/${mine}/agreements`;
+    const changeAgreement = (account: string, cookie: string, body: object) => call(
+      req => customerAgreements.PATCH(req,{params:Promise.resolve({id:account})}),
+      {path:`/api/customers/${account}/agreements`,cookie,method:"PATCH",body},
+    );
+    const agreementTerms = {
+      action:"create",kind:"warranty",title:"Staff-only warranty notes",coverage:"Internal pricing reference",
+      effective_on:"2025-01-01",expires_on:"2099-12-31",
+    };
     const internalAgreement = await call(req => customerAgreements.PATCH(req,{params:Promise.resolve({id:mine})}),{
       path:agreementsPath,cookie:a.operator.cookie,method:"PATCH",body:{
         action:"create",code:"PORTAL-PRIVATE-WARRANTY",kind:"warranty",title:"Private warranty",coverage:"Internal pricing reference",
@@ -1492,6 +1500,23 @@ it("keeps a customer invitation and authenticator session confined to the grante
       },
     });
     expect(internalAgreement.status,JSON.stringify(internalAgreement.body)).toBe(201);
+    const ownSummary = await changeAgreement(mine,a.operator.cookie,{...agreementTerms,code:"OWN-COVERAGE"});
+    const otherSummary = await changeAgreement(other,a.operator.cookie,{...agreementTerms,code:"OTHER-COVERAGE"});
+    expect(ownSummary.status).toBe(201);
+    expect(otherSummary.status).toBe(201);
+    const publication = {action:"publish",id:ownSummary.body.id,version:2,revision:1,summary:"Customer-approved coverage summary"};
+    expect((await changeAgreement(mine,a.admin.cookie,{...publication,version:1})).status).toBe(409);
+    for (const [account,id] of [[mine,ownSummary.body.id],[other,otherSummary.body.id]]) {
+      expect((await changeAgreement(account,a.admin.cookie,{action:"approve",id,version:1})).status).toBe(200);
+    }
+    expect((await changeAgreement(other,a.admin.cookie,{...publication,id:otherSummary.body.id,summary:"Other customer coverage summary"})).status).toBe(200);
+    expect((await changeAgreement(mine,a.operator.cookie,publication)).status).toBe(403);
+    expect((await changeAgreement(mine,bCookie,publication)).status).toBe(404);
+    expect((await changeAgreement(other,a.admin.cookie,publication)).status).toBe(404);
+    expect((await changeAgreement(mine,a.admin.cookie,{...publication,revision:2})).status).toBe(409);
+    expect((await changeAgreement(mine,a.admin.cookie,{...publication,summary:" "})).status).toBe(400);
+    const competing = await Promise.all([changeAgreement(mine,a.admin.cookie,publication),changeAgreement(mine,a.admin.cookie,publication)]);
+    expect(competing.map(r=>r.status).sort()).toEqual([200,409]);
     const change = (cookie: string, body: object, id=mine) => call(
       req=>customerDetail.PATCH(req,{params:Promise.resolve({id})}),
       {path:"/api/customers/"+id,method:"PATCH",cookie,body},
@@ -1540,7 +1565,27 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(portal.status,JSON.stringify(portal.body)).toBe(200);
     expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});
     expect(portal.body.equipment.map((item:{id:string})=>item.id)).toEqual([mineAsset]);
-    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY/);
+    expect(portal.cacheControl).toBe("private, no-store");
+    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|Staff-only warranty notes|Other customer coverage summary|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY/);
+    expect(portal.body.agreements).toEqual([{code:"OWN-COVERAGE",kind:"warranty",revision:1,summary:publication.summary,
+      effective_on:"2025-01-01",expires_on:"2099-12-31",renew_on:null,status:"active"}]);
+    expect((await call(customerPortal.GET,{path:`/api/customer-portal?agreementsAfter=OWN-COVERAGE&customerId=${other}`,cookie})).body.agreements).toEqual([]);
+    expect((await changeAgreement(mine,cookie,{...publication,version:3})).status).toBe(401);
+    expect((await changeAgreement(mine,a.operator.cookie,{...agreementTerms,action:"revise",id:ownSummary.body.id,version:3})).status).toBe(200);
+    expect((await read(cookie)).body.agreements[0].revision).toBe(1);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"approve",id:ownSummary.body.id,version:4})).status).toBe(200);
+    expect((await read(cookie)).body.agreements[0].revision).toBe(1);
+    expect((await changeAgreement(mine,a.admin.cookie,{...publication,version:5,revision:2,summary:"Replacement coverage"})).status).toBe(200);
+    expect((await read(cookie)).body.agreements).toMatchObject([{revision:2,summary:"Replacement coverage"}]);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"withdraw",id:ownSummary.body.id,version:6})).status).toBe(200);
+    expect((await read(cookie)).body.agreements).toEqual([]);
+    expect((await changeAgreement(mine,a.admin.cookie,{...publication,version:7,revision:2})).status).toBe(200);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"archive",id:ownSummary.body.id,version:8})).status).toBe(200);
+    expect((await read(cookie)).body.agreements).toEqual([]);
+    expect((await testPool().query("SELECT publication,revision FROM customer_agreement_publications WHERE agreement_id=$1 ORDER BY publication",[ownSummary.body.id])).rows)
+      .toEqual([{publication:3,revision:1},{publication:6,revision:2},{publication:8,revision:2}]);
+    await expect(testPool().query("UPDATE customer_agreement_publications SET summary='overwritten' WHERE agreement_id=$1",[ownSummary.body.id])).rejects.toThrow();
+    expect((await testPool().query("SELECT count(*)::int AS count FROM audit_events WHERE details->>'agreementId'=$1 AND action='customer.agreement.published'",[ownSummary.body.id])).rows[0].count).toBe(3);
     expect((await call(req => customerAgreements.GET(req,{params:Promise.resolve({id:mine})}),{
       path:`${agreementsPath}?agreement=${internalAgreement.body.id}`,cookie,
     })).status).toBe(401);

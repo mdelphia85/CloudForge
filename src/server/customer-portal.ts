@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { requireRole, type AuthenticatedUser } from "@/server/auth";
+import { listPublishedCustomerAgreements } from "@/server/customer-agreements";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
@@ -44,15 +45,15 @@ async function permittedModules(client: PoolClient, organizationId: string) {
   return ["equipment","field_service"];
 }
 
-export async function getPortal(user: AuthenticatedUser) {
+export async function getPortal(user: AuthenticatedUser, agreementsAfter: string | null) {
   return inTransaction(async client => {
     const modules = await permittedModules(client,user.organizationId);
     const account = await requirePortalGrant(client,user);
-    const scope = [user.organizationId,account.id];
-    const facilities = (await client.query("SELECT id,code,name,city,region FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 AND archived_at IS NULL ORDER BY code LIMIT 200",scope)).rows;
+    const scope = [user.organizationId,account.id] as const;
+    const facilities = (await client.query("SELECT id,code,name,city,region FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 AND archived_at IS NULL ORDER BY code LIMIT 200",[...scope])).rows;
     const equipment = modules.includes("equipment") ? (await client.query(
       `SELECT a.id,a.asset_tag,a.name,a.status,a.customer_facility_id
-         FROM engineering_assets a WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY a.asset_tag LIMIT 200`,scope,
+         FROM engineering_assets a WHERE a.organization_id=$1 AND a.customer_id=$2 ORDER BY a.asset_tag LIMIT 200`,[...scope],
     )).rows : [];
     const serviceEnabled = modules.includes("field_service") && modules.includes("equipment");
     const requests = serviceEnabled ? (await client.query(
@@ -61,7 +62,8 @@ export async function getPortal(user: AuthenticatedUser) {
          WHERE j.organization_id=$1 AND j.portal_customer_id=$2 AND j.created_by=$3 AND a.customer_id=$2
          ORDER BY j.created_at DESC,j.id LIMIT 100`,[...scope,user.id],
     )).rows : [];
-    return { account,facilities,equipment,requests,serviceEnabled };
+    const publication = await listPublishedCustomerAgreements(client,scope,agreementsAfter);
+    return { account,facilities,equipment,requests,serviceEnabled,...publication };
   });
 }
 

@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 type Option = { id: string; name: string; code?: string };
 type Agreement = {
   id: string; code: string; kind: string; title: string; status: string; version: number;
-  current_revision: number; approved_revision: number | null; created_by: string;
+  current_revision: number; approved_revision: number | null; published_revision: number | null; created_by: string;
   effective_on: string | null; expires_on: string | null; renew_on: string | null;
 };
 type Revision = {
@@ -41,6 +41,7 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<{ agreement: Agreement; detail: Revision }>();
   const [editor, setEditor] = useState<{ agreement?: Agreement; detail?: Revision }>();
+  const [publishing, setPublishing] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -93,14 +94,29 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
     });
   }
 
-  function transition(agreement: Agreement, action: "approve" | "archive") {
-    if (action === "archive" && !window.confirm("Archive this agreement and keep its revision history?")) return;
+  function transition(agreement: Agreement, action: "approve" | "archive" | "withdraw") {
+    const confirmation = action === "archive" ? "Archive this agreement and remove it from the customer portal?" :
+      action === "withdraw" ? "Remove this agreement summary from the customer portal?" : null;
+    if (confirmation && !window.confirm(confirmation)) return;
     void run(async () => {
       await request("", { action, id: agreement.id, version: agreement.version });
       setSelected(undefined);
       setEditor(undefined);
+      setPublishing(undefined);
       await load(cursor);
-      setMessage(action === "approve" ? "Agreement revision approved." : "Agreement archived.");
+      setMessage({ approve: "Agreement revision approved.", archive: "Agreement archived.", withdraw: "Agreement withdrawn from the portal." }[action]);
+    });
+  }
+
+  function publish(event: FormEvent<HTMLFormElement>, agreement: Agreement) {
+    event.preventDefault();
+    const summary = new FormData(event.currentTarget).get("summary");
+    void run(async () => {
+      await request("", { action: "publish", id: agreement.id, version: agreement.version, revision: agreement.approved_revision, summary });
+      setPublishing(undefined);
+      setSelected(undefined);
+      await load(cursor);
+      setMessage("Agreement summary published to the customer portal.");
     });
   }
 
@@ -143,13 +159,27 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
       <h4 className="break-words font-semibold">{agreement.code} · {agreement.title}</h4>
       <p className="text-sm">{kinds[agreement.kind as keyof typeof kinds]} · {agreement.status}</p>
       {agreement.approved_revision && <p className="text-sm">Approved revision {agreement.approved_revision} · {agreement.effective_on} through {agreement.expires_on}{agreement.renew_on && ` · Renewal ${agreement.renew_on}`}</p>}
+      {agreement.published_revision && <p className="text-sm">Portal publication · Revision {agreement.published_revision}</p>}
       {agreement.approved_revision !== agreement.current_revision && agreement.approved_revision && agreement.status !== "archived" && <p className="text-sm">Revision {agreement.current_revision} awaits approval.</p>}
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={busy} onClick={() => void run(() => view(agreement,agreement.current_revision))}>View latest agreement revision</button>
         {agreement.approved_revision && agreement.approved_revision !== agreement.current_revision && <button className={button} disabled={busy} onClick={() => void run(() => view(agreement,agreement.approved_revision!))}>View approved agreement</button>}
         {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision !== agreement.current_revision && agreement.created_by !== actorId && <button className={button} disabled={busy} onClick={() => transition(agreement,"approve")}>Approve agreement revision</button>}
         {editable && isAdmin && agreement.status !== "archived" && <button className={button} disabled={busy} onClick={() => transition(agreement,"archive")}>Archive agreement</button>}
+        {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision && publishing !== agreement.id &&
+          <button className={button} disabled={busy} onClick={() => setPublishing(agreement.id)}>{agreement.published_revision ? "Replace portal summary" : "Share on customer portal"}</button>}
+        {editable && isAdmin && agreement.published_revision &&
+          <button className={button} disabled={busy} onClick={() => transition(agreement,"withdraw")}>Withdraw portal summary</button>}
       </div>
+      {editable && isAdmin && publishing === agreement.id && agreement.approved_revision && agreement.status !== "archived" &&
+        <form className="space-y-3 rounded border border-slate-300 p-3 text-sm" onSubmit={event => publish(event,agreement)}>
+          <p>Share a customer-facing summary of approved revision {agreement.approved_revision}. Include only terms this customer may see.</p>
+          <label className="block">Customer-facing summary<textarea name="summary" rows={4} className={control} minLength={2} maxLength={2000} required /></label>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} disabled={busy}>Publish agreement summary</button>
+            <button className={button} type="button" disabled={busy} onClick={() => setPublishing(undefined)}>Cancel publication</button>
+          </div>
+        </form>}
     </article>)}
     {page && <div className="flex flex-wrap gap-2">
       {cursor && <button className={button} disabled={busy} onClick={() => void run(() => load(null))}>First agreement page</button>}

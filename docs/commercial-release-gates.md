@@ -1561,3 +1561,36 @@ application and both gateway dependency scopes reported zero findings. The scope
 override updates the affected copy to 11.0.10. A repeat of all four npm audits
 reported zero findings. The audit JSON is in the `final-commercial` evidence
 directory. This change is separate from the earlier rollback fixture findings.
+
+### Customer-facing agreement summaries
+
+Migration 036 makes publication separate from approval. A staff administrator
+can publish an explicit customer-facing summary of an approved revision for an
+active customer. The portal returns the published revision only to a currently
+granted, authenticator-verified customer under the CRM entitlement. Internal
+terms, draft changes and associated equipment identifiers stay in the staff
+workspace. Withdrawal and archival remove the current portal publication.
+An append-only publication record and audit event retain the history.
+
+The PostgreSQL 18.7 integration fixture checks same-tenant customer separation,
+cross-tenant denial, concurrent publication, revision replacement and archival.
+The browser fixture checks staff publication, authenticator enrollment,
+customer visibility, withdrawal and persisted history. The recovery checks
+cover the live publication pointer, exact revision, summary, audit and forced
+row-level security in the logical and encrypted backups. Contract files,
+customer acceptance and renewal notifications remain technically open.
+
+### Matched concurrency pilot after branding integration
+
+Exact source `1986ce749d1640de2d3dafe6647cdebfa8186507` ran the existing
+mixed inventory, CRM and maintenance profile for at least 45 seconds at each
+concurrency. Two licensed tenants used PostgreSQL 18.7 and a standalone Next.js
+build. The application, database and driver shared two CPUs and 8 GiB of RAM.
+The result recorded 26,662 requests and zero unexpected errors. Inventory,
+scheduled maintenance and work requests reconciled for both tenants in each
+window. The 50, 100 and 200-client P95 results were 375, 924 and 1,181 ms.
+Customer detail was the slowest read at each concurrency. At 200 clients,
+the pool queued up to 228 acquisitions and the worst sampled acquisition P95
+reached 581 ms. Samples recorded zero database lock waiters. Establishing the
+cause of the latency increase and qualifying production capacity require
+longer matched runs. Final-scope two-hour endurance remains open.

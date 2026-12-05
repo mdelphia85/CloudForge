@@ -15,5 +15,12 @@ SELECT (SELECT count(*) FROM customer_agreements agreement
          WHERE agreement.code='RESTORE-WARRANTY' AND approved.coverage='Original coverage'
            AND approved.renew_on='2099-11-01' AND pending.coverage='Pending coverage'
            AND asset.asset_tag='RESTORE-ASSET' AND event.action='customer.agreement.approved') AS recovered_agreements,
-       (SELECT count(*) FROM pg_class WHERE relname IN ('customer_agreements','customer_agreement_revisions','customer_agreement_coverage')
+       (SELECT count(*) FROM customer_agreements a
+         JOIN customer_agreement_publications p
+           ON (p.organization_id,p.customer_id,p.agreement_id,p.publication)=(a.organization_id,a.customer_id,a.id,a.portal_publication)
+         JOIN audit_events event ON event.organization_id=a.organization_id AND event.entity_id=a.customer_id
+           AND event.details->>'agreementId'=a.id::text AND event.details->>'revision'=p.revision::text
+        WHERE a.code='RESTORE-WARRANTY' AND p.revision=1
+          AND p.summary='Customer-visible recovery warranty summary' AND event.action='customer.agreement.published') AS recovered_publications,
+       (SELECT count(*) FROM pg_class WHERE relname IN ('customer_agreements','customer_agreement_revisions','customer_agreement_coverage','customer_agreement_publications')
            AND relrowsecurity AND relforcerowsecurity) AS protected_tables;

@@ -172,6 +172,16 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await approved.getByText("Synthetic replacement-part terms", { exact: true }).waitFor();
     await auditBrandControls(approver, approved);
     await captureCompactBrand(approver, "customer-agreement-approved", "Customers & CRM", view);
+    await approved.getByRole("button", { name: "Share on customer portal", exact: true }).click();
+    const summary = approved.getByLabel("Customer-facing summary", { exact: true });
+    await summary.fill("Synthetic scheduled inspection coverage");
+    await auditBrandControls(approver, approved);
+    await captureCompactBrand(approver, "customer-agreement-publication", "Customers & CRM", summary);
+    await approved.getByRole("button", { name: "Publish agreement summary", exact: true }).click();
+    await approved.getByText("Portal publication · Revision 1", { exact: true }).waitFor();
+    approver.once("dialog", dialog => dialog.accept());
+    await approved.getByRole("button", { name: "Withdraw portal summary", exact: true }).click();
+    await approved.getByRole("status").filter({ hasText: "Agreement withdrawn from the portal." }).waitFor();
   } finally {
     await approver.close();
     await writerContext.close();

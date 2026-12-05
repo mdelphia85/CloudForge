@@ -39,6 +39,7 @@ const requiredMigrations = [
   "033_maintenance_attachments.sql",
   "034_customer_agreements.sql",
   "035_maintenance_material_reservations.sql",
+  "036_customer_agreement_publication.sql",
 ];
 
 function readinessResponse(ready: boolean) {

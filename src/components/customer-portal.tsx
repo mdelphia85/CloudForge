@@ -10,6 +10,9 @@ type PortalData = {
   facilities: { id: string; code: string; name: string; city: string; region: string }[];
   equipment: { id: string; asset_tag: string; name: string; status: string; customer_facility_id: string | null }[];
   requests: { id: string; title: string; status: string; asset_tag: string; created_at: string }[];
+  agreements: { code: string; kind: keyof typeof agreementKinds; revision: number; summary: string; status: string;
+    effective_on: string; expires_on: string; renew_on: string | null }[];
+  nextAgreement: string | null;
   serviceEnabled: boolean;
 };
 type Enrollment = { secret: string; otpauthUrl: string };
@@ -17,6 +20,7 @@ type Enrollment = { secret: string; otpauthUrl: string };
 const panel = "min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
 const button = "rounded border border-teal-800 bg-white px-3 py-2 text-sm font-semibold text-teal-900 disabled:opacity-50";
 const control = "mt-1 block w-full min-w-0 rounded border border-slate-500 p-2 text-sm";
+const agreementKinds = { contract: "Contract", service: "Service agreement", maintenance: "Maintenance agreement", warranty: "Warranty" };
 
 async function request<T>(url: string, data?: object) {
   const response = await fetch(url, {
@@ -36,6 +40,7 @@ export default function CustomerPortal() {
   const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
+  const [agreementCursor,setAgreementCursor] = useState<string|null>(null);
   const requestKey = useRef("");
 
   useEffect(() => {
@@ -65,6 +70,17 @@ export default function CustomerPortal() {
     finally { setBusy(false); }
   }
 
+  async function loadPortal(after: string | null) {
+    const url = after ? `/api/customer-portal?agreementsAfter=${encodeURIComponent(after)}` : "/api/customer-portal";
+    try {
+      setPortal(await request<PortalData>(url));
+      setAgreementCursor(after);
+    } catch (error) {
+      setPortal(undefined);
+      throw error;
+    }
+  }
+
   function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -75,7 +91,7 @@ export default function CustomerPortal() {
       form.reset();
       requestKey.current = "";
       setNotice("Service request submitted.");
-      setPortal(await request<PortalData>("/api/customer-portal"));
+      await loadPortal(agreementCursor);
     });
   }
 
@@ -161,6 +177,22 @@ export default function CustomerPortal() {
             {portal.requests.length ? <ul className="space-y-2">{portal.requests.map(item =>
               <li className="break-words" key={item.id}>{item.title} · {item.asset_tag} · {item.status.replaceAll("_"," ")}</li>)}</ul> : <p>No service requests submitted.</p>}
           </section>}
+          <section className={panel+" space-y-3 md:col-span-2"} aria-labelledby="portal-agreements-heading">
+            <h3 id="portal-agreements-heading" className="font-semibold">Contracts and warranties</h3>
+            {portal.agreements.length ? <ul className="space-y-3">{portal.agreements.map(agreement =>
+              <li key={agreement.code} className="min-w-0 border-t border-slate-200 pt-3 text-sm">
+                <h4 className="break-words font-semibold">{agreement.code} · {agreementKinds[agreement.kind]}</h4>
+                <p>Revision {agreement.revision} · {agreement.status}</p>
+                <p>{agreement.effective_on} through {agreement.expires_on}{agreement.renew_on && ` · Renewal ${agreement.renew_on}`}</p>
+                <p className="mt-2 whitespace-pre-wrap break-words">{agreement.summary}</p>
+              </li>)}</ul> : <p>No agreements have been shared.</p>}
+            <div className="flex flex-wrap gap-2">
+              <button className={button} disabled={busy} onClick={() => void run(() => loadPortal(null))}>
+                {agreementCursor ? "First agreement page" : "Refresh agreements"}
+              </button>
+              {portal.nextAgreement && <button className={button} disabled={busy} onClick={() => void run(() => loadPortal(portal.nextAgreement))}>Next agreement page</button>}
+            </div>
+          </section>
         </div>
       </>}
     </div>
