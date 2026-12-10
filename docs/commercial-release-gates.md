@@ -1877,3 +1877,41 @@ submissions, stale approval, revision boundaries, role denials,
 cross-customer denials, cross-tenant denials and persisted audit events.
 Qualification of the broader agreement and production-equivalent
 workflows remains open.
+
+Run 48605309153 tested `b7494aac14c892909b8c5d265d948ac59ecccde5`.
+All 213 PostgreSQL integration tests passed with a real ClamAV service.
+The isolated plain PostgreSQL restore recovered the approved attachment,
+including its original bytes, checksum and audit event. Hosted production
+build, unit tests and dependency audit passed. The container job stopped
+before encrypted restore and the browser suite because the runner's
+package sources could not locate `age`. CI now installs the official
+checksum-pinned Linux executable before exercising the encrypted backup.
+[Exact-commit CI logs](https://github.com/mdelphia85/CloudForge/actions/runs/48605309153)
+
+### Capacity comparison with a fixed database connection budget
+
+At 200 clients, earlier four-CPU hosted samples recorded close to one
+full CPU in the standalone application while the driver and database
+also consumed runner resources. The capacity workflow now measures
+two app replicas against the single-app 200-client baseline under the same
+two-tenant workload, with ten total database connections in both cases.
+The isolated driver dispatches requests directly in rotation and records
+requests, memory, CPU and acquisition latency by process. TLS proxy
+qualification is exercised separately in the on-premises workflow.
+
+The local follow-up pilot used PostgreSQL 18.7, a webpack standalone
+build, four clients and two app replicas with five connections each.
+During 10.024 measured seconds, the two replicas served 633 and 632
+requests, with 48 expected denials, 24 expected replays and zero
+unexpected errors. Both tenants reconciled inventory, maintenance
+scheduling, controlled work orders and CRM activities, and both synthetic
+sessions survived the restart. This verifies the comparison harness.
+See `replica-smoke-local/summary.jsonl` and `reconciliation.jsonl`.
+
+Local Chromium in the same follow-up worktree verified keyboard draft
+creation, the agreement attachment upload, independent approval and
+byte-identical download across the seven configured viewport checks.
+The persisted approved revision was 1, the agreement version was 3,
+and the stored digest matched. The Chromium run used a single-tenant
+fixture. Licensed two-tenant scanning and denial coverage is separate.
+See `agreement-documents-browser.log` and `crm-agreement-documents-*.png`.

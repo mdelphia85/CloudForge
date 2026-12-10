@@ -136,8 +136,9 @@ date, coverage terms and a separately labeled contractual response commitment.
 Select existing facilities and assets to scope each revision. Equipment
 coverage requires the signed Equipment entitlement when licensing is enforced.
 
-Saving creates an immutable draft revision. A different administrator approves
-the revision. An existing approved revision remains available while changes
+Saving creates an immutable draft revision. An administrator who did not
+draft the revision or attach its documents approves it. An existing
+approved revision remains available while changes
 await approval. Dates are interpreted in UTC. Administrators can archive the
 agreement and retain its history. Concurrent writes require the version shown
 to the user and one succeeds if they started with the same version. These are

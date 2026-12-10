@@ -409,10 +409,16 @@ jobs:
           APP_ORIGIN: http://localhost:3000
         run: |
           set -euo pipefail
-          if ! command -v age >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y age
-          fi
+          test "$(uname -m)" = x86_64
+          age_dir="$RUNNER_TEMP/cloudforge-age"
+          mkdir -p "$age_dir"
+          age_archive="$age_dir/age-v1.4.0-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$age_archive" https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          printf '%s  %s\n' 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd "$age_archive" | sha256sum -c -
+          tar -xzf "$age_archive" -C "$age_dir" --strip-components=1 age/age age/age-keygen
+          export PATH="$age_dir:$PATH"
+          age --version
           umask 077
           age-keygen -o /tmp/cloudforge-ci-recovery.key
           recipient="$(age-keygen -y /tmp/cloudforge-ci-recovery.key)"

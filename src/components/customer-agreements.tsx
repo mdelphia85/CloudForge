@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 type Option = { id: string; name: string; code?: string };
 type Agreement = {
   id: string; code: string; kind: string; title: string; status: string; version: number;
-  current_revision: number; approved_revision: number | null; published_revision: number | null; created_by: string;
+  current_revision: number; approved_revision: number | null; published_revision: number | null; contributed: boolean;
   effective_on: string | null; expires_on: string | null; renew_on: string | null;
 };
 type Revision = {
@@ -15,7 +15,7 @@ type Revision = {
   equipment_coverage_locked: boolean; recorded_at: string;
   files: { id: string; file_name: string; bytes: number }[];
 };
-type Props = { customerId: string; facilities: Option[]; equipment: Option[]; actorId: string; isAdmin: boolean; editable: boolean };
+type Props = { customerId: string; facilities: Option[]; equipment: Option[]; isAdmin: boolean; editable: boolean };
 
 const button = "rounded border border-teal-800 bg-white px-3 py-2 text-sm font-semibold text-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:opacity-50";
 const control = "mt-1 block w-full min-w-0 rounded border border-slate-500 bg-white p-2 text-sm";
@@ -38,7 +38,7 @@ function CoverageChoices({ label, name, options, selected }: { label: string; na
   </fieldset>;
 }
 
-export default function CustomerAgreements({ customerId, facilities, equipment, actorId, isAdmin, editable }: Props) {
+export default function CustomerAgreements({ customerId, facilities, equipment, isAdmin, editable }: Props) {
   const [page, setPage] = useState<{ agreements: Agreement[]; next: string | null }>();
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<{ agreement: Agreement; detail: Revision }>();
@@ -194,10 +194,12 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
       {agreement.approved_revision && <p className="text-sm">Approved revision {agreement.approved_revision} · {agreement.effective_on} through {agreement.expires_on}{agreement.renew_on && ` · Renewal ${agreement.renew_on}`}</p>}
       {agreement.published_revision && <p className="text-sm">Portal publication · Revision {agreement.published_revision}</p>}
       {agreement.approved_revision !== agreement.current_revision && agreement.approved_revision && agreement.status !== "archived" && <p className="text-sm">Revision {agreement.current_revision} awaits approval.</p>}
+      {isAdmin && agreement.contributed && agreement.status !== "archived" && agreement.approved_revision !== agreement.current_revision &&
+        <p className="text-sm">Another administrator must approve this revision because you contributed to it.</p>}
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={busy} onClick={() => void run(() => view(agreement,agreement.current_revision))}>View latest agreement revision</button>
         {agreement.approved_revision && agreement.approved_revision !== agreement.current_revision && <button className={button} disabled={busy} onClick={() => void run(() => view(agreement,agreement.approved_revision!))}>View approved agreement</button>}
-        {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision !== agreement.current_revision && agreement.created_by !== actorId && <button className={button} disabled={busy} onClick={() => transition(agreement,"approve")}>Approve agreement revision</button>}
+        {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision !== agreement.current_revision && !agreement.contributed && <button className={button} disabled={busy} onClick={() => transition(agreement,"approve")}>Approve agreement revision</button>}
         {editable && isAdmin && agreement.status !== "archived" && <button className={button} disabled={busy} onClick={() => transition(agreement,"archive")}>Archive agreement</button>}
         {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision && publishing !== agreement.id &&
           <button className={button} disabled={busy} onClick={() => setPublishing(agreement.id)}>{agreement.published_revision ? "Replace portal summary" : "Share on customer portal"}</button>}

@@ -338,7 +338,7 @@ export default function CustomerWorkspace() {
           />}
           {detail && <CustomerAgreements key={detail.customer.id} customerId={detail.customer.id}
             facilities={detail.facilities.filter(facility => !facility.archived_at)} equipment={detail.equipment.filter(asset => asset.status !== "retired")}
-            actorId={detail.actorId} isAdmin={list.isAdmin} editable={editableCustomer} />}
+            isAdmin={list.isAdmin} editable={editableCustomer} />}
           {detail && list.isAdmin && detail.customer.status === "active" && <section className={panel + " space-y-3"}>
             <h3 className="font-semibold">Customer portal access</h3>
             <form className="space-y-2" onSubmit={event => {

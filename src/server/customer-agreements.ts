@@ -120,6 +120,9 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
     const after = search.get("after");
     const rows = (await client.query<{ code: string }>(
       `SELECT a.id,a.code,a.kind,a.current_revision,a.approved_revision,a.archived_at,a.version,r.title,r.created_by,
+         (r.created_by=$4 OR EXISTS (SELECT 1 FROM customer_agreement_attachments f
+           WHERE (f.organization_id,f.customer_id,f.agreement_id,f.revision)
+             =(r.organization_id,r.customer_id,r.agreement_id,r.revision) AND f.uploaded_by=$4)) AS contributed,
          publication.revision AS published_revision,
          p.effective_on::text,p.expires_on::text,p.renew_on::text,
          CASE WHEN a.archived_at IS NOT NULL THEN 'archived' WHEN p.revision IS NULL THEN 'draft'
@@ -133,7 +136,7 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
          ON (publication.organization_id,publication.customer_id,publication.agreement_id,publication.publication)=
             (a.organization_id,a.customer_id,a.id,a.portal_publication)
        WHERE a.organization_id=$1 AND a.customer_id=$2 AND ($3::text IS NULL OR a.code>$3) ORDER BY a.code LIMIT 26`,
-      [...scope,after === null ? null : agreementCode(after)],
+      [...scope,after === null ? null : agreementCode(after),user.id],
     )).rows;
     return { agreements: rows.slice(0,25), next: rows.length > 25 ? rows[24].code : null };
   });
@@ -192,13 +195,16 @@ export async function changeCustomerAgreement(user: AuthenticatedUser, customerI
       case "approve": {
         requireRole(user,"admin");
         if (record.current_revision === record.approved_revision) throw new HttpError(409,"AGREEMENT_APPROVED","This revision is already approved.");
-        const { rows: [draft] } = await client.query<{ created_by: string; has_equipment: boolean }>(
-          `SELECT r.created_by,EXISTS (SELECT 1 FROM customer_agreement_coverage c WHERE
+        const { rows: [draft] } = await client.query<{ contributed: boolean; has_equipment: boolean }>(
+          `SELECT (r.created_by=$5 OR EXISTS (SELECT 1 FROM customer_agreement_attachments f
+                WHERE (f.organization_id,f.customer_id,f.agreement_id,f.revision)
+                  =(r.organization_id,r.customer_id,r.agreement_id,r.revision) AND f.uploaded_by=$5)) AS contributed,
+             EXISTS (SELECT 1 FROM customer_agreement_coverage c WHERE
              (c.organization_id,c.customer_id,c.agreement_id,c.revision)=(r.organization_id,r.customer_id,r.agreement_id,r.revision)
              AND c.asset_id IS NOT NULL) AS has_equipment FROM customer_agreement_revisions r
-           WHERE r.organization_id=$1 AND r.customer_id=$2 AND r.agreement_id=$3 AND r.revision=$4`, [...params,record.current_revision],
+           WHERE r.organization_id=$1 AND r.customer_id=$2 AND r.agreement_id=$3 AND r.revision=$4`, [...params,record.current_revision,user.id],
         );
-        if (draft.created_by === user.id) throw new HttpError(403,"INDEPENDENT_APPROVAL_REQUIRED","A different administrator must approve this revision.");
+        if (draft.contributed) throw new HttpError(403,"INDEPENDENT_APPROVAL_REQUIRED","An administrator who did not draft this revision or attach its documents must approve it.");
         if (draft.has_equipment && commercial()) await requireLicensedModule(client,user.organizationId,"equipment");
         await client.query("UPDATE customer_agreements SET approved_revision=current_revision,version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3", params);
         await audit(client,user,"customer.agreement.approved","customer",customerId,{ agreementId: id, revision: record.current_revision });

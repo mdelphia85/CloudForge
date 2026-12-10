@@ -37,6 +37,14 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   }));
   const clients = short ? Number(process.env.CLOUDFORGE_ENDURANCE_PILOT_CLIENTS ?? "4") : 50;
   assert.ok([4,50,100,200].includes(clients), "Pilot client count must be 4, 50, 100 or 200.");
+  const replicas = Number(process.env.CLOUDFORGE_ENDURANCE_REPLICAS ?? "1");
+  assert.ok(replicas === 1 || (short && replicas === 2), "Two replicas are supported for the controlled capacity comparison.");
+  const poolTotal = Number(process.env.DATABASE_POOL_SIZE ?? "10");
+  const poolPerReplica = poolTotal / replicas;
+  assert.ok(Number.isInteger(poolPerReplica) && poolPerReplica >= 1 && poolPerReplica <= 50);
+  const ports = Array.from({ length: replicas }, (_, index) => 3024 + index);
+  const measuredByReplica = ports.map(() => 0);
+  let nextReplica = 0;
   const database = testPool();
   const protocol = await database.query("SELECT current_setting('server_version') AS version, pg_current_wal_lsn() AS wal");
   assert.match(protocol.rows[0].version, /^18\.7\b/);
@@ -51,46 +59,55 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   assert.ok(diskMiB() >= (short ? 64 : 6144), "Insufficient post-build free disk.");
   record("run", { sha: process.env.CANDIDATE_SHA ?? null, database: protocol.rows[0].version, clients, seconds,
     productionBuild: "Next.js standalone", postBuildDiskMiB: diskMiB(), pilot: short,
-    databasePoolSize: Number(process.env.DATABASE_POOL_SIZE ?? "10"),
+    databasePoolSize: poolTotal, poolPerReplica, replicas,
     cpuQuota: linuxCounter("/sys/fs/cgroup/cpu.max"), memoryLimit: linuxCounter("/sys/fs/cgroup/memory.max"),
     readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true, controlledCrmActivityWrites: true });
 
-  let child: ChildProcess | undefined;
-  async function start() {
-    const log = createWriteStream(join(evidenceDirectory, "application.log"), { flags: "a" });
+  let children: ChildProcess[] = [];
+  async function startReplica(index: number) {
+    const port = ports[index];
+    const name = index === 0 ? "application.log" : "application-" + port + ".log";
+    const log = createWriteStream(join(evidenceDirectory, name), { flags: "a" });
     const processServer = spawn(process.execPath, ["--import", "./tests/integration/endurance-pool-probe.mjs", ".next/standalone/server.js"], {
       cwd: root, stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: "3024",
-        APP_ORIGIN: origin, NEXT_TELEMETRY_DISABLED: "1",
+      env: { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", PORT: String(port),
+        APP_ORIGIN: origin, NEXT_TELEMETRY_DISABLED: "1", DATABASE_POOL_SIZE: String(poolPerReplica),
         CLOUDFORGE_ENDURANCE_POOL_METRICS: join(evidenceDirectory, "pool.jsonl") },
     });
-    child = processServer;
+    children[index] = processServer;
     processServer.stdout?.pipe(log, { end: false });
     processServer.stderr?.pipe(log, { end: false });
     processServer.once("close", () => log.end());
     for (let attempt = 0; attempt < 60; attempt++) {
       if (processServer.exitCode !== null) break;
       try {
-        await request("/api/health");
+        await request("/api/health", {}, index);
         return;
       } catch { await pause(500); }
     }
-    throw new Error("Standalone production app failed readiness.");
+    throw new Error("Standalone production app failed readiness on port " + port);
+  }
+  async function start() {
+    const results = await Promise.allSettled(ports.map((_, index) => startReplica(index)));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   }
   async function stop() {
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    const done = once(child, "exit");
-    child.kill("SIGTERM");
-    await done;
+    await Promise.all(children.map(async child => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const done = once(child, "exit");
+      child.kill("SIGTERM");
+      await done;
+    }));
+    children = [];
   }
-  async function request(path: string, options: RequestOptions = {}) {
+  async function request(path: string, options: RequestOptions = {}, replica = nextReplica++ % replicas) {
     const headers = new Headers();
     if (options.cookie) headers.set("Cookie", options.cookie);
     if (options.data) {
       headers.set("Origin", origin);
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(origin + path, {
+    const response = await fetch("http://127.0.0.1:" + ports[replica] + path, {
       method: options.method ?? (options.data ? "POST" : "GET"), headers,
       body: options.data ? JSON.stringify(options.data) : undefined,
       signal: AbortSignal.timeout(10_000),
@@ -110,10 +127,12 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   let failure: unknown;
   const recordWork = async (path: string, options: RequestOptions) => {
     const before = performance.now();
-    const result = await request(path, options);
+    const replica = nextReplica++ % replicas;
+    const result = await request(path, options, replica);
     const elapsed = Math.min(10_000, Math.ceil(performance.now() - before));
     bins[elapsed]++;
     requests++;
+    measuredByReplica[replica]++;
     const route = path.startsWith("/api/customers/") ? "/api/customers/[id]" : path;
     const method = options.method ?? (options.data ? "POST" : "GET");
     const key = `${method} ${route} ${options.status ?? 200}`;
@@ -137,14 +156,17 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       FROM pg_stat_activity WHERE datname=current_database() AND usename='cloudforge_e2e_test'`,
       [protocol.rows[0].wal],
     );
-    const pid = child?.pid;
-    assert.ok(pid);
-    const status = readFileSync("/proc/" + pid + "/status", "utf8");
-    const stat = readFileSync("/proc/" + pid + "/stat", "utf8").split(") ").at(-1)?.split(" ");
+    const appProcesses = children.map(child => {
+      const pid = child.pid;
+      assert.ok(pid);
+      const status = readFileSync("/proc/" + pid + "/status", "utf8");
+      const stat = readFileSync("/proc/" + pid + "/stat", "utf8").split(") ").at(-1)?.split(" ");
+      return { pid, rssKiB: Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]), cpuTicks: Number(stat?.[11]) + Number(stat?.[12]) };
+    });
     const driver = process.cpuUsage();
-    record("resources", { elapsedMs: measuredMs + (activeSince ? performance.now() - activeSince : 0), requests, diskMiB: diskMiB(), appPid: pid,
-      appRssKiB: Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]),
-      appCpuTicks: Number(stat?.[11]) + Number(stat?.[12]),
+    record("resources", { elapsedMs: measuredMs + (activeSince ? performance.now() - activeSince : 0), requests, diskMiB: diskMiB(),
+      appPid: appProcesses[0].pid, appRssKiB: appProcesses.reduce((sum, app) => sum + app.rssKiB, 0),
+      appCpuTicks: appProcesses.reduce((sum, app) => sum + app.cpuTicks, 0), appProcesses,
       loadDriverRssBytes: process.memoryUsage.rss(), loadDriverCpuMicros: driver.user + driver.system,
       cgroupCpu: linuxCounter("/sys/fs/cgroup/cpu.stat"), cgroupMemoryBytes: linuxCounter("/sys/fs/cgroup/memory.current"),
       ...result.rows[0] });
@@ -311,6 +333,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       organization_id: tenant.id, customer_id: tenant.customerId, activities: tenant.crmActivities,
     })).sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
     record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, crm: crm.rows, passed: true });
+    assert.ok(measuredByReplica.every(count => count > 0), "Every replica must serve measured requests.");
     assert.ok(measuredMs >= seconds * 1000);
   } catch (error) {
     failure ??= error;
@@ -325,7 +348,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       }
       return null;
     };
-    record("summary", { measuredMs, requests, denials, duplicates, throughput: measuredMs ? requests / (measuredMs / 1000) : null,
+    record("summary", { measuredMs, requests, measuredByReplica, denials, duplicates, throughput: measuredMs ? requests / (measuredMs / 1000) : null,
       p50Ms: percentile(bins,requests,.50), p95Ms: percentile(bins,requests,.95), p99Ms: percentile(bins,requests,.99), unexpectedErrors: failure ? 1 : 0,
       completed: !failure && measuredMs >= seconds * 1000 });
     for (const [route,samples] of routeSamples) {

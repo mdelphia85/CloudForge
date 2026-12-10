@@ -1836,6 +1836,8 @@ it("scans and preserves staff-only agreement attachments on the exact reviewed r
     "SELECT count(*)::int AS count FROM customer_agreement_attachments WHERE agreement_id=$1", [agreementId],
   )).rows[0].count;
   const scannerPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+  if (!scannerPort) throw new Error("The agreement attachment test requires a fixture scanner.");
+  const activeScannerPort = process.env.CLOUDFORGE_CI_REAL_SCANNER === "true" ? "3310" : scannerPort;
   try {
     expect((await upload(a.viewer.cookie)).status).toBe(403);
     expect((await upload(bCookie)).status).toBe(404);
@@ -1843,8 +1845,7 @@ it("scans and preserves staff-only agreement attachments on the exact reviewed r
     expect((await upload(worker, { revision: "1e0" })).status).toBe(400);
     process.env.CLOUDFORGE_CLAMAV_PORT = "0";
     expect((await upload(worker)).status).toBe(503);
-    if (scannerPort) process.env.CLOUDFORGE_CLAMAV_PORT = scannerPort;
-    if (process.env.CLOUDFORGE_CI_REAL_SCANNER === "true") process.env.CLOUDFORGE_CLAMAV_PORT = "3310";
+    process.env.CLOUDFORGE_CLAMAV_PORT = activeScannerPort;
     const eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
     expect((await upload(worker, { name: "eicar.txt", data: eicar })).status).toBe(415);
     expect(await count()).toBe(0);
@@ -1884,9 +1885,28 @@ it("scans and preserves staff-only agreement attachments on the exact reviewed r
       "SELECT action FROM audit_events WHERE details->>'fileId'=$1 ORDER BY occurred_at", [fileId],
     )).rows.map(row => row.action)).toEqual(["customer.agreement.attachment_added", "customer.agreement.attachment_downloaded"]);
     await expect(testPool().query("DELETE FROM customer_agreement_attachments WHERE id=$1", [fileId])).rejects.toThrow();
+
+    process.env.CLOUDFORGE_CLAMAV_PORT = activeScannerPort;
+    expect((await upload(admin, { name: "renewal terms.txt", revision: "2", version: "4" })).status).toBe(201);
+    const deniedApproval = await change({ action: "approve", id: agreementId, version: 5 }, admin);
+    expect(deniedApproval).toMatchObject({ status: 403, body: { code: "INDEPENDENT_APPROVAL_REQUIRED" } });
+    const list = await call(req => customerAgreements.GET(req, { params: Promise.resolve({ id }) }), {
+      path: agreementsPath, cookie: admin,
+    });
+    expect(list.body.agreements).toMatchObject([{ id: agreementId, contributed: true, current_revision: 2, approved_revision: 1, version: 5 }]);
+    const changeReviewerRole = (role: string) => testPool().query(
+      `UPDATE organization_memberships SET role=$1
+       WHERE organization_id=$2 AND user_id=(SELECT id FROM users WHERE email=$3)`, [role, aOrg, a.viewer.email],
+    );
+    await changeReviewerRole("admin");
+    try {
+      expect((await change({ action: "approve", id: agreementId, version: 5 }, a.viewer.cookie)).status).toBe(200);
+    } finally {
+      await changeReviewerRole("viewer");
+    }
+    expect((await revision(2)).body.detail).toMatchObject({ approved_revision: 2, version: 6 });
   } finally {
-    if (scannerPort === undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
-    else process.env.CLOUDFORGE_CLAMAV_PORT = scannerPort;
+    process.env.CLOUDFORGE_CLAMAV_PORT = scannerPort;
   }
 });
 
