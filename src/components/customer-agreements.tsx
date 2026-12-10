@@ -10,8 +10,10 @@ type Agreement = {
 };
 type Revision = {
   title: string; revision: number; current_revision: number; version: number; effective_on: string; expires_on: string; renew_on: string | null;
+  approved_revision: number | null;
   coverage: string; response_commitment: string; facility_ids: string[]; asset_ids: string[];
   equipment_coverage_locked: boolean; recorded_at: string;
+  files: { id: string; file_name: string; bytes: number }[];
 };
 type Props = { customerId: string; facilities: Option[]; equipment: Option[]; actorId: string; isAdmin: boolean; editable: boolean };
 
@@ -75,6 +77,37 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
     const { detail } = await request<{ detail: Revision }>(`?agreement=${agreement.id}&revision=${revision}`);
     setEditor(undefined);
     setSelected({ agreement, detail });
+  }
+
+  function filesPath(agreement: Agreement, revision: number) {
+    return `${endpoint}/${agreement.id}/revisions/${revision}/files`;
+  }
+
+  function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    const form = event.currentTarget;
+    const file = new FormData(form).get("file");
+    if (!(file instanceof File) || !file.size) {
+      setMessage("");
+      setError("Choose a non-empty agreement document.");
+      return;
+    }
+    const { agreement, detail } = selected;
+    void run(async () => {
+      const response = await fetch(filesPath(agreement, detail.revision), {
+        method: "POST", cache: "no-store", body: file,
+        headers: { "x-file-name": encodeURIComponent(file.name), "x-agreement-version": String(detail.version) },
+      });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error ?? "Unable to attach the agreement document.");
+      }
+      form.reset();
+      await load(cursor);
+      await view(agreement, detail.revision);
+      setMessage("Agreement document attached.");
+    });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -194,6 +227,23 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
       {!!selected.detail.facility_ids.length && <p className="break-words">Facilities: {coverageNames(selected.detail.facility_ids,facilities)}</p>}
       {!!selected.detail.asset_ids.length && <p className="break-words">Equipment: {coverageNames(selected.detail.asset_ids,equipment)}</p>}
       {selected.detail.equipment_coverage_locked && <p>Equipment coverage requires the Equipment entitlement.</p>}
+      <section aria-label="Agreement documents" className="space-y-2">
+        <h5 className="font-semibold">Agreement documents</h5>
+        {selected.detail.files.length ? <ul className="space-y-1">
+          {selected.detail.files.map(file => <li key={file.id} className="break-words">
+            <a className="text-teal-900 underline" href={filesPath(selected.agreement, selected.detail.revision) + "/" + file.id}>
+              {file.file_name}
+            </a> · {file.bytes.toLocaleString()} bytes
+          </li>)}
+        </ul> : <p>No documents attached to this revision.</p>}
+        {editable && selected.agreement.status !== "archived" && selected.detail.revision === selected.detail.current_revision &&
+          selected.detail.approved_revision !== selected.detail.revision && <form className="space-y-2" onSubmit={upload}>
+            <label className="block">Attach an agreement document
+              <input className={control} type="file" name="file" required />
+            </label>
+            <button className={button} disabled={busy}>Upload agreement document</button>
+          </form>}
+      </section>
       <div className="flex flex-wrap gap-2">
         {selected.detail.revision > 1 && <button className={button} disabled={busy} onClick={() => void run(() => view(selected.agreement,selected.detail.revision - 1))}>Previous agreement revision</button>}
         {selected.detail.revision < selected.detail.current_revision && <button className={button} disabled={busy} onClick={() => void run(() => view(selected.agreement,selected.detail.revision + 1))}>Next agreement revision</button>}

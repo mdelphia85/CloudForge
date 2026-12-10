@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:net";
 import type { AddressInfo } from "node:net";
 import { createServer as createHttpServer } from "node:http";
-import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { assertSafeTestDatabaseUrl } from "./database-guard";
@@ -15,6 +15,8 @@ import * as inventory from "@/app/api/inventory/route";
 import * as customers from "@/app/api/customers/route";
 import * as customerDetail from "@/app/api/customers/[id]/route";
 import * as customerAgreements from "@/app/api/customers/[id]/agreements/route";
+import * as agreementUpload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/route";
+import * as agreementDownload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/[fileId]/route";
 import * as customerPortal from "@/app/api/customer-portal/route";
 import * as inviteAccept from "@/app/api/organization-invitations/accept/route";
 import * as organizationInvitations from "@/app/api/organizations/invitations/route";
@@ -1661,6 +1663,15 @@ it("keeps a customer invitation and authenticator session confined to the grante
       },
     });
     expect(internalAgreement.status,JSON.stringify(internalAgreement.body)).toBe(201);
+    const privateParams = { id: mine, agreementId: internalAgreement.body.id as string, revision: "1" };
+    const privatePath = `${agreementsPath}/${privateParams.agreementId}/revisions/1/files`;
+    const privateUpload = await agreementUpload.POST(new Request(ORIGIN + privatePath, {
+      method: "POST",
+      headers: { cookie: a.operator.cookie, origin: ORIGIN, "x-file-name": "staff-warranty.txt", "x-agreement-version": "1" },
+      body: "Staff-only warranty attachment",
+    }), { params: Promise.resolve(privateParams) });
+    expect(privateUpload.status).toBe(201);
+    const privateFile = await privateUpload.json();
     const ownSummary = await changeAgreement(mine,a.operator.cookie,{...agreementTerms,code:"OWN-COVERAGE"});
     const otherSummary = await changeAgreement(other,a.operator.cookie,{...agreementTerms,code:"OTHER-COVERAGE"});
     expect(ownSummary.status).toBe(201);
@@ -1727,7 +1738,10 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});
     expect(portal.body.equipment.map((item:{id:string})=>item.id)).toEqual([mineAsset]);
     expect(portal.cacheControl).toBe("private, no-store");
-    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|Staff-only warranty notes|Other customer coverage summary|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY/);
+    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|Staff-only warranty notes|Other customer coverage summary|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY|staff-warranty.txt/);
+    expect((await agreementDownload.GET(new Request(ORIGIN + privatePath + "/" + privateFile.id, {
+      headers: { cookie },
+    }), { params: Promise.resolve({ ...privateParams, fileId: privateFile.id }) })).status).toBe(401);
     expect(portal.body.agreements).toEqual([{code:"OWN-COVERAGE",kind:"warranty",revision:1,summary:publication.summary,
       effective_on:"2025-01-01",expires_on:"2099-12-31",renew_on:null,status:"active"}]);
     expect((await call(customerPortal.GET,{path:`/api/customer-portal?agreementsAfter=OWN-COVERAGE&customerId=${other}`,cookie})).body.agreements).toEqual([]);
@@ -1779,6 +1793,100 @@ it("keeps a customer invitation and authenticator session confined to the grante
     else process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY = originalKey;
     if (portalUserId) await testPool().query("UPDATE users SET is_active=false WHERE id=$1",[portalUserId]);
     await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[portalLicense]);
+  }
+});
+
+it("scans and preserves staff-only agreement attachments on the exact reviewed revision", async () => {
+  const worker = a.operator.cookie;
+  const admin = a.admin.cookie;
+  const createCustomer = async (code: string) => {
+    const result = await call(customers.POST, {
+      path: "/api/customers", cookie: admin, method: "POST", body: { code, company_name: code, status: "active" },
+    });
+    expect(result.status).toBe(201);
+    return result.body.id as string;
+  };
+  const id = await createCustomer("ATTACHMENT-CUSTOMER");
+  const other = await createCustomer("ATTACHMENT-OTHER");
+  const agreementsPath = `/api/customers/${id}/agreements`;
+  const change = (body: object, cookie = worker) =>
+    call(req => customerAgreements.PATCH(req, { params: Promise.resolve({ id }) }), {
+      path: agreementsPath, cookie, method: "PATCH", body,
+    });
+  const terms = {
+    code: "DOC-WARRANTY", kind: "warranty", title: "Signed component warranty", coverage: "Fixture part replacement",
+    effective_on: "2025-01-01", expires_on: "2099-12-31",
+  };
+  const result = await change({ action: "create", ...terms });
+  expect(result.status).toBe(201);
+  const agreementId = result.body.id as string;
+  const fileName = "warranty terms.txt";
+  const bytes = "Component warranty attachment for the synthetic customer.\n";
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const path = (customerId: string, revision: string) => `/api/customers/${customerId}/agreements/${agreementId}/revisions/${revision}/files`;
+  const upload = (cookie: string, { name = fileName, data = bytes, customer = id, revision = "1", version = "1" } = {}) =>
+    agreementUpload.POST(new Request(ORIGIN + path(customer, revision), {
+      method: "POST", headers: { cookie, origin: ORIGIN, "x-file-name": encodeURIComponent(name), "x-agreement-version": version },
+      body: data,
+    }), { params: Promise.resolve({ id: customer, agreementId, revision }) });
+  const download = (cookie: string, fileId: string, customer = id, revision = "1") =>
+    agreementDownload.GET(new Request(ORIGIN + path(customer, revision) + "/" + fileId, { headers: { cookie } }),
+      { params: Promise.resolve({ id: customer, agreementId, revision, fileId }) });
+  const count = async () => (await testPool().query(
+    "SELECT count(*)::int AS count FROM customer_agreement_attachments WHERE agreement_id=$1", [agreementId],
+  )).rows[0].count;
+  const scannerPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+  try {
+    expect((await upload(a.viewer.cookie)).status).toBe(403);
+    expect((await upload(bCookie)).status).toBe(404);
+    expect((await upload(worker, { customer: other })).status).toBe(404);
+    expect((await upload(worker, { revision: "1e0" })).status).toBe(400);
+    process.env.CLOUDFORGE_CLAMAV_PORT = "0";
+    expect((await upload(worker)).status).toBe(503);
+    if (scannerPort) process.env.CLOUDFORGE_CLAMAV_PORT = scannerPort;
+    if (process.env.CLOUDFORGE_CI_REAL_SCANNER === "true") process.env.CLOUDFORGE_CLAMAV_PORT = "3310";
+    const eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+    expect((await upload(worker, { name: "eicar.txt", data: eicar })).status).toBe(415);
+    expect(await count()).toBe(0);
+    const uploads = await Promise.all([upload(worker), upload(worker)]);
+    expect(uploads.map(response => response.status).sort()).toEqual([200, 201]);
+    const [first, second] = await Promise.all(uploads.map(response => response.json()));
+    expect(first).toMatchObject({ id: second.id, version: 2 });
+    expect(second.version).toBe(2);
+    expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+    expect(await count()).toBe(1);
+    const fileId = first.id as string;
+    expect((await upload(worker, { data: "different bytes", version: "2" })).status).toBe(409);
+    expect((await change({ action: "approve", id: agreementId, version: 1 }, admin)).status).toBe(409);
+    expect((await change({ action: "approve", id: agreementId, version: 2 }, admin)).status).toBe(200);
+    expect((await upload(worker, { name: "late.txt", version: "3" })).status).toBe(409);
+    expect((await change({ action: "revise", ...terms, id: agreementId, version: 3 })).status).toBe(200);
+    const revision = (number: number) => call(req => customerAgreements.GET(req, { params: Promise.resolve({ id }) }), {
+      path: agreementsPath + `?agreement=${agreementId}&revision=${number}`, cookie: admin,
+    });
+    expect((await revision(1)).body.detail.files).toMatchObject([{ id: fileId, file_name: fileName, bytes: Buffer.byteLength(bytes) }]);
+    expect((await revision(2)).body.detail.files).toEqual([]);
+    expect((await download(admin, fileId, id, "2")).status).toBe(404);
+    expect((await download(admin, fileId, other)).status).toBe(404);
+    expect((await download(bCookie, fileId)).status).toBe(404);
+    expect((await download(a.viewer.cookie, fileId)).status).toBe(403);
+    const clean = await download(admin, fileId);
+    expect(clean.status).toBe(200);
+    expect(clean.headers.get("x-file-sha256")).toBe(sha256);
+    expect(clean.headers.get("cache-control")).toBe("private, no-store");
+    expect(await clean.text()).toBe(bytes);
+    process.env.CLOUDFORGE_CLAMAV_PORT = "0";
+    expect((await download(admin, fileId)).status).toBe(503);
+    expect((await testPool().query(
+      "SELECT revision, file_data, sha256 FROM customer_agreement_attachments WHERE id=$1", [fileId],
+    )).rows).toEqual([{ revision: 1, file_data: Buffer.from(bytes), sha256 }]);
+    expect((await testPool().query(
+      "SELECT action FROM audit_events WHERE details->>'fileId'=$1 ORDER BY occurred_at", [fileId],
+    )).rows.map(row => row.action)).toEqual(["customer.agreement.attachment_added", "customer.agreement.attachment_downloaded"]);
+    await expect(testPool().query("DELETE FROM customer_agreement_attachments WHERE id=$1", [fileId])).rejects.toThrow();
+  } finally {
+    if (scannerPort === undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
+    else process.env.CLOUDFORGE_CLAMAV_PORT = scannerPort;
   }
 });
 

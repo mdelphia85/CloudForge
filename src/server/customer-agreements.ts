@@ -32,7 +32,7 @@ function selection(value: unknown, label: string) {
   return ids;
 }
 
-async function requireCustomer(client: PoolClient, scope: Scope, write: boolean) {
+export async function requireAgreementCustomer(client: PoolClient, scope: Scope, write: boolean) {
   const result = await client.query<{ status: string }>(
     `SELECT status FROM customers WHERE organization_id=$1 AND id=$2 ${write ? "FOR SHARE" : ""}`, [...scope],
   );
@@ -82,7 +82,7 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
   requireOperationsRole(user);
   const scope: Scope = [user.organizationId,customerId];
   return inTransaction(async client => {
-    await requireCustomer(client,scope,false);
+    await requireAgreementCustomer(client,scope,false);
     if (search.has("agreement")) {
       const id = requireUuid(search.get("agreement"), "Agreement");
       const requested = search.get("revision");
@@ -102,7 +102,13 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
               AND c.facility_id IS NOT NULL ORDER BY c.facility_id)) AS facility_ids,
            (SELECT ARRAY(SELECT c.asset_id FROM customer_agreement_coverage c
               WHERE (c.organization_id,c.customer_id,c.agreement_id,c.revision)=(r.organization_id,r.customer_id,r.agreement_id,r.revision)
-              AND c.asset_id IS NOT NULL AND $5 ORDER BY c.asset_id)) AS asset_ids
+              AND c.asset_id IS NOT NULL AND $5 ORDER BY c.asset_id)) AS asset_ids,
+           coalesce((SELECT jsonb_agg(jsonb_build_object(
+                'id',f.id,'file_name',f.file_name,'bytes',octet_length(f.file_data),'uploaded_at',f.uploaded_at)
+                ORDER BY f.file_name,f.id)
+              FROM customer_agreement_attachments f
+              WHERE (f.organization_id,f.customer_id,f.agreement_id,f.revision)
+                =(r.organization_id,r.customer_id,r.agreement_id,r.revision)), '[]'::jsonb) AS files
            FROM customer_agreements a JOIN customer_agreement_revisions r
              ON (r.organization_id,r.customer_id,r.agreement_id)=(a.organization_id,a.customer_id,a.id)
            WHERE a.organization_id=$1 AND a.customer_id=$2 AND a.id=$3 AND r.revision=coalesce($4,a.current_revision)`,
@@ -153,7 +159,7 @@ export async function changeCustomerAgreement(user: AuthenticatedUser, customerI
   requireOperationsRole(user);
   const scope: Scope = [user.organizationId,customerId];
   return inTransaction(async client => {
-    const customerStatus = await requireCustomer(client,scope,true);
+    const customerStatus = await requireAgreementCustomer(client,scope,true);
     if (body.action === "create") {
       const kind = kinds.find(value => value === body.kind);
       if (!kind) throw new HttpError(400,"INVALID_AGREEMENT_KIND","Choose a contract, service, maintenance or warranty record.");

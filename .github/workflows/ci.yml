@@ -240,7 +240,7 @@ jobs:
           DECLARE
             tenant uuid; owner_id uuid; equipment_id uuid; procedure_id uuid; revision_id uuid;
             request_id uuid; tag_id uuid; source_id uuid; gateway_id uuid; maintenance_id uuid;
-            customer_id uuid; agreement_id uuid;
+            customer_id uuid; agreement_id uuid; agreement_file_id uuid;
             spare_id uuid; requisition_id uuid; spare_supplier_id uuid; spare_order_id uuid;
           BEGIN
             SELECT p.organization_id,p.created_by INTO STRICT tenant,owner_id FROM projects p WHERE p.code='RESTORE-TEST';
@@ -248,11 +248,19 @@ jobs:
               VALUES(tenant,'RESTORE-CUSTOMER','Synthetic recovery customer','active',owner_id) RETURNING id INTO customer_id;
             INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,created_by)
               VALUES(tenant,customer_id,'RESTORE-ASSET','Backup test asset','Synthetic staging',owner_id) RETURNING id INTO equipment_id;
-            INSERT INTO customer_agreements(organization_id,customer_id,code,kind,current_revision,approved_revision)
-              VALUES(tenant,customer_id,'RESTORE-WARRANTY','warranty',2,1) RETURNING id INTO agreement_id;
+            INSERT INTO customer_agreements(organization_id,customer_id,code,kind)
+              VALUES(tenant,customer_id,'RESTORE-WARRANTY','warranty') RETURNING id INTO agreement_id;
             INSERT INTO customer_agreement_revisions(organization_id,customer_id,agreement_id,revision,title,effective_on,expires_on,renew_on,coverage,response_commitment,created_by)
               VALUES(tenant,customer_id,agreement_id,1,'Approved warranty','2024-01-01','2099-12-31','2099-11-01','Original coverage','Next business day',owner_id),
                     (tenant,customer_id,agreement_id,2,'Warranty renewal draft','2024-01-01','2099-12-31','2099-11-01','Pending coverage','Two business days',owner_id);
+            INSERT INTO customer_agreement_attachments(organization_id,customer_id,agreement_id,revision,file_name,file_data,sha256,uploaded_by)
+              VALUES(tenant,customer_id,agreement_id,1,'restore-warranty.txt',decode('B00C','hex'),encode(sha256(decode('B00C','hex')),'hex'),owner_id)
+              RETURNING id INTO agreement_file_id;
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.attachment_added','customer',customer_id,
+                jsonb_build_object('agreementId',agreement_id,'revision',1,'fileId',agreement_file_id));
+            UPDATE customer_agreements SET current_revision=2,approved_revision=1
+              WHERE organization_id=tenant AND id=agreement_id;
             INSERT INTO customer_agreement_coverage(organization_id,customer_id,agreement_id,revision,asset_id)
               VALUES(tenant,customer_id,agreement_id,1,equipment_id);
             INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
@@ -367,13 +375,13 @@ jobs:
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
           ' < tests/onprem/customer-agreement-recovery.sql)
-          test "$agreement" = '1|1|4'
+          test "$agreement" = '1|1|1|5'
           materials=$(docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
           ' < tests/onprem/maintenance-material-recovery.sql)
           test "$materials" = '1'
-          echo "Disposable PostgreSQL restore validated: inventory, engineering, SOP and maintenance files, diagnostic audit and revocation, telemetry, gateway mapping, customer agreement history and equipment coverage, row-level security, and schema versions."
+          echo "Disposable PostgreSQL restore validated: inventory, engineering, SOP and maintenance files, diagnostic audit and revocation, telemetry, gateway mapping, customer agreement history and attachments, equipment coverage, row-level security, and schema versions."
       - name: Measure mixed inventory concurrency and resource use
         env:
           APP_ORIGIN: http://localhost:3000
@@ -499,8 +507,8 @@ jobs:
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
           ' < tests/onprem/customer-agreement-recovery.sql)
-          test "$agreement" = '1|1|4'
-          echo "Encrypted restore validated customer agreement approval, pending revision, equipment coverage, portal publication and audit history."
+          test "$agreement" = '1|1|1|5'
+          echo "Encrypted restore validated customer agreement approval, pending revision, document bytes and checksum, equipment coverage, portal publication and audit history."
           materials=$(docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1

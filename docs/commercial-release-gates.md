@@ -1840,3 +1840,40 @@ and one owner grant. It rechecked linked records after restart and a
 database clone. This used a scanner fixture. See
 `platform-owner-and-procurement-integration.log` and
 `fresh-offline-client-local.log`.
+
+Hosted run 47582939726 tested
+`af5903d3a2504b17b2f332b53f1b4d16227da351`. The fresh preloaded-image
+installation, real scanner workflow and legacy upgrade passed. The
+PostgreSQL integration job found that the readiness contract and migration
+journal test still ended at migration 036. The follow-up includes migrations
+037 and 038 in those checks. The readiness fixture requires HTTP 503 for
+each missing migration and HTTP 200 when the complete journal is present.
+[Exact-commit CI logs](https://github.com/mdelphia85/CloudForge/actions/runs/47582939726)
+
+Hosted capacity run 47582935957 tested the same commit and workload with
+four CPUs and PostgreSQL 18.7. At the default pool size of 10, P95 was
+211 ms, 421 ms and 829 ms at 50, 100 and 200 clients. A second 200-client
+window measured 868 ms. A pool of 16 measured 860 ms and 840 ms in the
+two 200-client windows. Every window reconciled with zero unexpected
+errors. The pool setting remains 10 and the 200-client objective is open.
+[Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/47582935957)
+
+### Agreement documents
+
+Migration 038 adds immutable staff-only files tied to an exact customer
+agreement revision. An upload increments the agreement version so
+an administrator cannot approve the revision using the version reviewed
+before the upload. Both operations require the workforce session and
+applicable CRM license and MFA policy. Upload and download use the
+existing required scanner policy. Downloads verify stored checksums and
+carry a private no-store response. Public agreement summaries contain no
+private document metadata or bytes.
+
+Browser, plain and encrypted recovery fixtures check an upload and
+download from the commercial workspace and restoration of the approved
+revision's file bytes, digest and audit event. The two-tenant fixture
+checks clean and rejected files, scanner unavailability, duplicate
+submissions, stale approval, revision boundaries, role denials,
+cross-customer denials, cross-tenant denials and persisted audit events.
+Qualification of the broader agreement and production-equivalent
+workflows remains open.

@@ -164,6 +164,16 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await save.click();
     await draft.getByRole("heading", { name: /BROWSER-WARRANTY/ }).waitFor();
     assert.equal(await draft.getByRole("button", { name: "Approve agreement revision", exact: true }).count(), 0);
+    await draft.getByRole("button", { name: "View latest agreement revision", exact: true }).click();
+    const attachment = draft.getByLabel("Attach an agreement document", { exact: true });
+    await attachment.setInputFiles({
+      name: "browser warranty.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic browser warranty file."),
+    });
+    const uploaded = writer.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/revisions/1/files"));
+    await draft.getByRole("button", { name: "Upload agreement document", exact: true }).click();
+    const uploadResponse = await uploaded;
+    assert.equal(uploadResponse.status(), 201, await uploadResponse.text());
+    await draft.getByRole("link", { name: "browser warranty.txt", exact: true }).waitFor();
 
     const approved = approver.getByRole("region", { name: "Contracts and warranties" });
     await approved.getByRole("button", { name: "Load agreements", exact: true }).click();
@@ -172,6 +182,12 @@ async function verifyCustomerAgreementBrand(adminContext) {
     const view = approved.getByRole("button", { name: "View latest agreement revision", exact: true });
     await view.click();
     await approved.getByText("Synthetic replacement-part terms", { exact: true }).waitFor();
+    await approved.getByRole("link", { name: "browser warranty.txt", exact: true }).waitFor();
+    const href = await approved.getByRole("link", { name: "browser warranty.txt", exact: true }).getAttribute("href");
+    const file = await adminContext.request.get(new URL(href, origin).href);
+    assert.equal(file.status(), 200);
+    assert.equal(await file.text(), "Synthetic browser warranty file.");
+    assert.equal(await approved.getByLabel("Attach an agreement document", { exact: true }).count(), 0);
     await auditBrandControls(approver, approved);
     await captureCompactBrand(approver, "customer-agreement-approved", "Customers & CRM", view);
     await approved.getByRole("button", { name: "Share on customer portal", exact: true }).click();

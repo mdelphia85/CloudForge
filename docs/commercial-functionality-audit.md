@@ -355,11 +355,16 @@ Local Chromium exercised paging, search, confirmed cancellation and the
 receipt replay and compared the results with persisted stock and receipt
 records. Logs are in `final-commercial/follow-up-qualification`.
 
-Supplier maintenance adds one PUT handler. The matrix now inventories 93 API
-handler files, 132 HTTP methods, 13 pages and eight gateway interfaces. The
+Supplier maintenance added one PUT handler, bringing the inventory to 93 API
+handler files and 132 HTTP methods. The
 new operation edits contact details and lead time and deactivates or
 reactivates suppliers without removing their order history. PostgreSQL 18.7
 fixtures exercised duplicate edits, audit rollback, role and entitlement
 denials, and cross-tenant denial. The browser verified new-order
 availability and historical order visibility after supplier edits.
 This operation has partial qualification.
+
+Agreement documents add two API handlers and two methods. The inventory now
+contains 95 API handler files, 134 HTTP methods, 13 pages and eight gateway
+interfaces. The document operations retain partial qualification while
+broader agreement and production-equivalent workflows are outstanding.

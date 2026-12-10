@@ -161,8 +161,25 @@ portal reads. Publication and withdrawal preserve an audit event.
 
 Migration 036 links the customer-facing summary to its exact agreement
 revision. Publication history is immutable and tenant-scoped. This workflow
-records information sharing. Contract documents, customer acceptance,
-renewal notifications and cross-customer reporting remain open.
+records information sharing. Customer acceptance, renewal notifications
+and cross-customer reporting remain open.
+
+In the staff workspace, open the current unapproved revision and select
+**Attach an agreement document**. Each revision supports up to 50 files
+of 10 MiB each. An attachment remains associated with the revision on
+which it was reviewed. To include a document in a later revision, attach
+it to that draft before approval. Approval freezes the document list.
+Administrators and operators with the CRM entitlement can download these
+documents from the revision. Portal publications continue to share only
+the summary and dates explicitly published by an administrator.
+
+Migration 038 adds revision-bound documents with forced row-level security.
+The application scans uploads and downloads with the configured internal
+scanner, verifies the stored checksum before download and audits successful
+uploads and downloads. If scanning is unavailable, retry after restoring
+scanner service. An identical retry on the open draft returns the existing
+file. If the agreement was revised or approved, reload and open the
+appropriate revision.
 
 ## Rollback
 
