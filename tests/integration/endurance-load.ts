@@ -39,7 +39,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   assert.ok([4,50,100,200].includes(clients), "Pilot client count must be 4, 50, 100 or 200.");
   const replicas = Number(process.env.CLOUDFORGE_ENDURANCE_REPLICAS ?? "1");
   assert.ok(replicas === 1 || (short && replicas === 2), "Two replicas are supported for the controlled capacity comparison.");
-  const poolTotal = Number(process.env.DATABASE_POOL_SIZE ?? "10");
+  const poolTotal = Number(process.env.CLOUDFORGE_ENDURANCE_POOL_SIZE ?? "10");
   const poolPerReplica = poolTotal / replicas;
   assert.ok(Number.isInteger(poolPerReplica) && poolPerReplica >= 1 && poolPerReplica <= 50);
   const ports = Array.from({ length: replicas }, (_, index) => 3024 + index);
@@ -332,6 +332,13 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     assert.deepEqual(crm.rows, tenants.map(tenant => ({
       organization_id: tenant.id, customer_id: tenant.customerId, activities: tenant.crmActivities,
     })).sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
+    const poolConfigurations = readFileSync(join(evidenceDirectory, "pool.jsonl"), "utf8").trim().split("\n")
+      .map(line => JSON.parse(line) as { pid: number; configuredPoolSize?: number })
+      .filter(record => record.configuredPoolSize !== undefined);
+    assert.equal(new Set(poolConfigurations.map(record => record.pid)).size, replicas * 2,
+      "Every application process before and after restart must report its live connection limit.");
+    assert.ok(poolConfigurations.every(record => record.configuredPoolSize === poolPerReplica),
+      "Application connection limits must match the declared capacity workload.");
     record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, crm: crm.rows, passed: true });
     assert.ok(measuredByReplica.every(count => count > 0), "Every replica must serve measured requests.");
     assert.ok(measuredMs >= seconds * 1000);

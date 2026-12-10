@@ -104,10 +104,10 @@ try {
   const now = Date.now();
   const issuedAt = new Date(now - 60_000).toISOString();
   const modules = baselineImage ? ["inventory", "projects", "engineering"] :
-    ["inventory", "projects", "engineering", "purchasing", "equipment", "crm"];
+    ["inventory", "projects", "engineering", "purchasing", "equipment", "crm", "field_service"];
   const claims = {
     version: 1, licenseId: randomUUID(), organizationId, licenseType: "air_gapped", tier: "test",
-    seatLimit: 2, modules, issuedAt, activatedAt: issuedAt,
+    seatLimit: baselineImage ? 2 : 3, modules, issuedAt, activatedAt: issuedAt,
     expiresAt: new Date(now + 86_400_000).toISOString(),
   };
   const bytes = Buffer.from(JSON.stringify(claims));
@@ -157,7 +157,7 @@ try {
   assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;", restored)), baselineMigrationCount);
   assert.equal(sql("SELECT sku FROM inventory_items;", restored), "AIRGAP-BOOT");
   assert.equal(sql("SELECT count(*) FROM organization_licenses;", restored), "1");
-  assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), "1");
+  assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), operational ? "3" : "1");
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
   assert.equal(sql("SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),'hex');", restored), "1");
   assert.equal(sql("SELECT count(*) FROM projects WHERE code='AIRGAP';", restored), "1");
@@ -168,6 +168,27 @@ try {
     assert.equal(sql(`
       SELECT count(*) FROM purchase_receipts r JOIN purchase_order_lines l ON l.id=r.purchase_order_line_id
         JOIN purchase_orders p ON p.id=l.purchase_order_id WHERE p.po_number='AIRGAP-PO';`, restored), "2");
+    assert.equal(sql(`
+      SELECT count(*) FROM customer_quotes q
+        JOIN customer_opportunities o ON (o.organization_id,o.customer_id,o.id)=(q.organization_id,q.customer_id,q.opportunity_id)
+        JOIN projects p ON p.organization_id=q.organization_id AND p.id=q.project_id AND p.customer_id=q.customer_id
+        JOIN field_service_jobs s ON s.organization_id=q.organization_id AND s.id=q.service_job_id
+       WHERE q.quote_number='AIRGAP-QUOTE' AND q.status='accepted' AND o.stage='won' AND p.code='AIRGAP-QUOTE-PROJECT' AND s.status='completed';`,
+    restored), "1");
+    assert.equal(sql(`
+      SELECT count(*) FROM field_service_jobs s JOIN customers c
+        ON c.organization_id=s.organization_id AND c.id=s.portal_customer_id
+       WHERE c.code='AIRGAP-CUSTOMER' AND s.status='completed' AND s.portal_request_key='airgap-portal-service-request';`,
+    restored), "1");
+    assert.equal(sql(`
+      SELECT w.status,w.completed_by<>w.verified_by,r.status,p.status,count(c.id),sum(c.amount)::text
+        FROM maintenance_work_orders w
+        JOIN inventory_reservations r ON r.organization_id=w.organization_id AND r.maintenance_work_order_id=w.id
+        JOIN purchase_requests p ON p.organization_id=w.organization_id AND p.maintenance_work_order_id=w.id
+        JOIN maintenance_work_order_cost_events c ON c.organization_id=w.organization_id AND c.work_order_id=w.id
+       WHERE w.title='Offline equipment inspection'
+       GROUP BY w.status,w.completed_by,w.verified_by,r.status,p.status;`,
+    restored), "closed|t|released|received|2|0.0000");
   }
   assert.ok(Number(sql("SELECT count(*) FROM audit_events;", restored)) > 0);
   const restoredAt = Number(sql("SELECT (extract(epoch FROM created_at)*1000)::bigint FROM inventory_items WHERE sku='AIRGAP-BOOT';", restored));
@@ -179,7 +200,7 @@ try {
       assert.equal(docker(["inspect", "--format", "{{.Config.Image}}", restoreApp]).toString().trim(), baselineImage);
       console.log("Development baseline binary verified on a restored pre-upgrade database.");
     }
-    if (operational) console.log("Fresh candidate reconciled customer, facilities, contacts, equipment, maintenance, purchasing, and inventory after restart and restoration.");
+    if (operational) console.log("Fresh candidate reconciled customer, facilities, contacts, equipment, maintenance, purchasing, inventory, quote conversions, published agreements, scanned documents and portal service after restart and restoration.");
     console.log("Restored app verified authenticator login, organization membership, active license, and retained inventory.");
     console.log(JSON.stringify({ recoveryTimeMs: Date.now() - restoreStarted, newestFixtureAgeAtBackupMs: backupStarted - restoredAt }));
   } finally {

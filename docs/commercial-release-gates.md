@@ -1853,9 +1853,11 @@ each missing migration and HTTP 200 when the complete journal is present.
 Hosted capacity run 47582935957 tested the same commit and workload with
 four CPUs and PostgreSQL 18.7. At the default pool size of 10, P95 was
 211 ms, 421 ms and 829 ms at 50, 100 and 200 clients. A second 200-client
-window measured 868 ms. A pool of 16 measured 860 ms and 840 ms in the
-two 200-client windows. Every window reconciled with zero unexpected
-errors. The pool setting remains 10 and the 200-client objective is open.
+window measured 868 ms. Two additional 200-client windows labeled as a
+pool of 16 measured 860 ms and 840 ms. The test environment reported
+10 connections for those windows as well. They remain useful repeated
+samples at 10 connections. Every window reconciled with zero unexpected
+errors. The 200-client objective remains open.
 [Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/47582935957)
 
 ### Agreement documents
@@ -1915,3 +1917,57 @@ The persisted approved revision was 1, the agreement version was 3,
 and the stored digest matched. The Chromium run used a single-tenant
 fixture. Licensed two-tenant scanning and denial coverage is separate.
 See `agreement-documents-browser.log` and `crm-agreement-documents-*.png`.
+
+Run 48607108752 tested `fd078c26da7a2aa8972da655634aeb500ab8d06b`
+with four CPUs and PostgreSQL 18.7. The 50-, 100- and 200-client
+single-replica windows measured 183 ms, 365 ms and 713 ms P95, and
+the 200-client repeat measured 741 ms. Two replicas with five database
+connections each measured 742 ms and 703 ms P95. Throughput was about
+373 and 378 requests per second with two replicas compared with about
+348 and 343 in the paired single-replica 200-client windows. Every
+window reconciled with zero unexpected errors. These short runs leave
+the 500 ms objective at 200 clients open.
+[Matched exact-commit workload](https://github.com/mdelphia85/CloudForge/actions/runs/48607108752)
+
+The two windows labeled with a 16-connection pool also reported 10
+connections because test setup replaced the shell's setting. The
+capacity workflow now uses a separate test setting and verifies the
+connection limit reported by every running application process before
+and after restart. The local harness checks recorded eight connections
+per process with a declared total of 16. Both replicas served 214
+measured requests, and the same limits were confirmed after restart.
+See `replica-pool-contract-local/pool.jsonl`.
+
+### Fresh installation, customer service and maintenance reconciliation
+
+The expanded first-customer fixture exercises staff and customer
+invitations and MFA, a sales opportunity and revised quote, independent
+approval and quote conversion, agreement publishing, document privacy,
+customer isolation, service intake replay and service completion. The
+same fixture schedules a controlled maintenance order, reserves stock,
+replays requisition and receipt requests, issues and returns parts,
+verifies the work independently and closes the order. The local
+PostgreSQL 18.7 clone reconciled two receipts, 5.000 units on hand,
+balanced material costs and a single platform-owner grant. It rechecked
+the linked operational records through the standalone app after restart.
+The local procedure used a scanner fixture and Docker installation
+qualification remains tracked in the hosted job.
+See `fresh-offline-customer-cmms-final-local.log`.
+
+The work-order detail trace found PostgreSQL queries queued concurrently
+on one checked-out client, a pattern deprecated by the driver. Equipment
+detail, maintenance detail, telemetry history and alarm listings now
+await each query on the same tenant-scoped connection. With deprecations
+treated as errors, 31 focused PostgreSQL tests and the local standalone
+first-customer fixture passed.
+See `pg-single-client-regression.log`.
+
+Run 48607125460 passed PostgreSQL integration, build, unit and dependency
+checks. The on-premises workflow validated the pinned age 1.4 release
+and stopped because its default generated identity uses a hybrid key
+format. The backup product requires X25519 recipients. CI and the
+installation guide now select X25519 with `age-keygen -pq=false`.
+A local checksum-verified age 1.4 test verified encrypted recovery with
+the configured identity, rejected a different private identity and
+confirmed that an unsupported recipient cannot create a backup.
+[Exact-commit CI logs](https://github.com/mdelphia85/CloudForge/actions/runs/48607125460)

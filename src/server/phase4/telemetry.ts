@@ -439,22 +439,20 @@ export async function getTelemetryHistory(
     if (!tag.rowCount) throw new HttpError(404,"TELEMETRY_TAG_NOT_FOUND","Telemetry tag not found for this equipment.");
     const from = new Date(Date.now() - days * 86_400_000);
     const rawFrom = new Date(Math.max(from.getTime(),Date.now() - RETENTION_DAYS * 86_400_000));
-    const [rollups, samples] = await Promise.all([
-      client.query(
-        "SELECT bucket_start AS timestamp,CASE WHEN numeric_count>0 THEN (numeric_sum/numeric_count)::text ELSE last_value END AS value, " +
-          "numeric_min::text AS minimum,numeric_max::text AS maximum,sample_count AS \"sampleCount\",last_quality AS quality " +
-          "FROM asset_telemetry_hourly_rollups WHERE tag_id=$1 AND bucket_start >= $2 AND bucket_start < $3 AND source_id=$4 ORDER BY bucket_start LIMIT 10000",
-        [tagId,from,rawFrom,source.rows[0].id],
-      ),
-      client.query(
-        "SELECT recent.observed_at AS timestamp,recent.value,recent.numeric_value::text AS \"numericValue\", " +
-          "recent.quality,recent.ordering_state AS \"orderingState\" FROM (" +
-          "SELECT observed_at,value,numeric_value,quality,ordering_state,received_at FROM asset_telemetry_samples " +
-          "WHERE tag_id=$1 AND observed_at >= $2 AND source_id=$4 ORDER BY observed_at DESC,received_at DESC LIMIT $3" +
-          ") recent ORDER BY recent.observed_at ASC,recent.received_at ASC",
-        [tagId,rawFrom,MAX_RAW_SAMPLES,source.rows[0].id],
-      ),
-    ]);
+    const rollups = await client.query(
+      "SELECT bucket_start AS timestamp,CASE WHEN numeric_count>0 THEN (numeric_sum/numeric_count)::text ELSE last_value END AS value, " +
+        "numeric_min::text AS minimum,numeric_max::text AS maximum,sample_count AS \"sampleCount\",last_quality AS quality " +
+        "FROM asset_telemetry_hourly_rollups WHERE tag_id=$1 AND bucket_start >= $2 AND bucket_start < $3 AND source_id=$4 ORDER BY bucket_start LIMIT 10000",
+      [tagId,from,rawFrom,source.rows[0].id],
+    );
+    const samples = await client.query(
+      "SELECT recent.observed_at AS timestamp,recent.value,recent.numeric_value::text AS \"numericValue\", " +
+        "recent.quality,recent.ordering_state AS \"orderingState\" FROM (" +
+        "SELECT observed_at,value,numeric_value,quality,ordering_state,received_at FROM asset_telemetry_samples " +
+        "WHERE tag_id=$1 AND observed_at >= $2 AND source_id=$4 ORDER BY observed_at DESC,received_at DESC LIMIT $3" +
+        ") recent ORDER BY recent.observed_at ASC,recent.received_at ASC",
+      [tagId,rawFrom,MAX_RAW_SAMPLES,source.rows[0].id],
+    );
     return { tag: tag.rows[0], from: from.toISOString(), points: [...rollups.rows,...samples.rows] };
   });
 }

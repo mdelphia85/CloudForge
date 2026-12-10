@@ -35,6 +35,138 @@ function totp(secret, offset = 0) {
   return String(value % 1_000_000).padStart(6, "0");
 }
 
+async function enrollInvitedUser(inviteLink, email, displayName) {
+  const token = new URLSearchParams(new URL(inviteLink).hash.slice(1)).get("token");
+  assert.ok(token);
+  const credentials = { email, password: input.password };
+  const invitation = { token, password: credentials.password, displayName };
+  await request("/api/organization-invitations/accept", 201, invitation);
+  await request("/api/organization-invitations/accept", 400, invitation);
+  const signedIn = await request("/api/auth/login", 200, credentials);
+  const { data: setup } = await request("/api/auth/mfa/setup", 200, { password: credentials.password }, signedIn.cookie);
+  await request("/api/auth/mfa/verify", 200, { code: totp(setup.secret) }, signedIn.cookie);
+  const enrolled = await request("/api/auth/login", 200, { ...credentials, mfaCode: totp(setup.secret, 1) });
+  assert.equal(enrolled.data.user.mfaEnabled, true);
+  return { cookie: enrolled.cookie, id: enrolled.data.user.id };
+}
+
+async function inviteOperator(adminCookie) {
+  const employeeEmail = "airgap-operator@example.test";
+  const { data: invite } = await request("/api/organizations/invitations", 201,
+    { email: employeeEmail, role: "operator" }, adminCookie);
+  return enrollInvitedUser(invite.inviteLink, employeeEmail, "Offline QA operator");
+}
+
+async function completeCustomerAndService(adminCookie, operatorCookie, customerPath, equipment) {
+  const opportunityFields = { title: "Offline service opportunity", estimated_value: "40.00", currency: "USD" };
+  const { data: opportunity } = await request(customerPath, 200, {
+    action: "opportunity", stage: "proposal", ...opportunityFields,
+  }, operatorCookie, "PATCH");
+  const quoteChange = (status, cookie, body) => request(customerPath, status, { action: "quote", ...body }, cookie, "PATCH");
+  const proposal = {
+    title: "Offline service proposal", currency: "USD", valid_until: "2099-12-31",
+    lines: [{ description: "Fixture service", quantity: "3", unit_price: "19.95", discount_percent: "10" }],
+  };
+  const { data: quote } = await quoteChange(200, operatorCookie,
+    { quote_action: "create", quote_number: "AIRGAP-QUOTE", opportunity_id: opportunity.id, ...proposal });
+  await quoteChange(200, operatorCookie, {
+    ...proposal, quote_action: "revise", id: quote.id, revision: 1,
+    lines: [{ ...proposal.lines[0], quantity: "2" }],
+  });
+  const quoteRevision = { id: quote.id, revision: 2 };
+  await quoteChange(403, operatorCookie, { ...quoteRevision, quote_action: "approve" });
+  await quoteChange(200, adminCookie, { ...quoteRevision, quote_action: "approve" });
+  await quoteChange(200, adminCookie, {
+    ...quoteRevision, quote_action: "accept", decision_reference: "Synthetic offline customer acceptance",
+  });
+  await request(customerPath, 200, {
+    action: "opportunity", id: opportunity.id, version: 1, stage: "won", ...opportunityFields,
+  }, operatorCookie, "PATCH");
+  const projectConversion = {
+    ...quoteRevision, quote_action: "convert", project_code: "AIRGAP-QUOTE-PROJECT", project_name: "Offline quote project",
+  };
+  const { data: converted } = await quoteChange(200, adminCookie, projectConversion);
+  const { data: replayed } = await quoteChange(200, adminCookie, projectConversion);
+  assert.equal(converted.projectId, replayed.projectId);
+  const { data: service } = await quoteChange(200, adminCookie, {
+    ...quoteRevision, quote_action: "convert_service", asset_id: equipment.id,
+  });
+  const finishService = async id => {
+    for (const status of ["scheduled", "in_progress", "completed"]) {
+      await request(`/api/operations/service/${id}/updates`, 201, {
+        updateType: "status", status, notes: "Synthetic offline acceptance fixture",
+      }, operatorCookie);
+    }
+  };
+  await finishService(service.serviceJobId);
+
+  const agreementsPath = customerPath + "/agreements";
+  const { data: agreement } = await request(agreementsPath, 201, {
+    action: "create", code: "AIRGAP-WARRANTY", kind: "warranty", title: "Offline equipment warranty",
+    coverage: "Staff-only replacement terms", effective_on: "2025-01-01", expires_on: "2099-12-31",
+    asset_ids: [equipment.id],
+  }, operatorCookie, "PATCH");
+  const filePath = agreementsPath + "/" + agreement.id + "/revisions/1/files";
+  const uploaded = await fetch(application + filePath, {
+    method: "POST",
+    headers: { Origin: origin, Cookie: operatorCookie, "x-file-name": encodeURIComponent("offline-staff warranty.txt"), "x-agreement-version": "1" },
+    body: "Offline agreement supporting document",
+    signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal(uploaded.status, 201, filePath);
+  const attachment = await uploaded.json();
+  await request(agreementsPath, 200, { action: "approve", id: agreement.id, version: 2 }, adminCookie, "PATCH");
+  await request(agreementsPath, 200, {
+    action: "publish", id: agreement.id, version: 3, revision: 1, summary: "Published equipment coverage",
+  }, adminCookie, "PATCH");
+
+  const { data: otherCustomer } = await request("/api/customers", 201, {
+    code: "AIRGAP-OTHER-CUSTOMER", company_name: "Unrelated fixture customer", status: "active",
+  }, adminCookie);
+  const { data: otherEquipment } = await request("/api/operations/equipment", 201, {
+    assetTag: "AIRGAP-OTHER-ASSET", name: "Unrelated fixture equipment", customerSite: "Unrelated fixture site",
+  }, adminCookie);
+  await request("/api/customers/" + otherCustomer.id, 200,
+    { action: "link", resource: "equipment", id: otherEquipment.id }, adminCookie, "PATCH");
+  const portalEmail = "airgap-customer@example.test";
+  const { data: portalInvite } = await request(customerPath, 201,
+    { action: "portal_invite", email: portalEmail }, adminCookie, "PATCH");
+  const { cookie: portalCookie } = await enrollInvitedUser(portalInvite.inviteLink, portalEmail, "Offline QA customer");
+  const { data: overview } = await request("/api/customer-portal", 200, undefined, portalCookie);
+  assert.deepEqual(overview.equipment.map(asset => asset.id), [equipment.id]);
+  assert.deepEqual(overview.agreements.map(item => item.summary), ["Published equipment coverage"]);
+  assert.doesNotMatch(JSON.stringify(overview), /Staff-only replacement terms|offline-staff warranty|Unrelated fixture/);
+  await request(agreementsPath + "?agreement=" + agreement.id, 401, undefined, portalCookie);
+  const rejected = await fetch(application + filePath + "/" + attachment.id,
+    { headers: { Cookie: portalCookie }, signal: AbortSignal.timeout(10_000) });
+  assert.equal(rejected.status, 401);
+  const intake = { assetId: equipment.id, title: "Offline customer service request", description: "Synthetic issue",
+    idempotencyKey: "airgap-portal-service-request" };
+  await request("/api/customer-portal", 404, { ...intake, assetId: otherEquipment.id }, portalCookie);
+  const { data: serviceRequest } = await request("/api/customer-portal", 201, intake, portalCookie);
+  const { data: duplicate } = await request("/api/customer-portal", 201, intake, portalCookie);
+  assert.equal(serviceRequest.id, duplicate.id);
+  await finishService(serviceRequest.id);
+  const { data: completed } = await request("/api/customer-portal", 200, undefined, portalCookie);
+  assert.equal(completed.requests.find(entry => entry.id === serviceRequest.id)?.status, "completed");
+  return { opportunityId: opportunity.id, quoteId: quote.id, convertedProjectId: converted.projectId, quoteServiceId: service.serviceJobId,
+    agreementId: agreement.id, attachmentPath: filePath + "/" + attachment.id, serviceRequestId: serviceRequest.id };
+}
+
+function maintenanceActions(id, adminCookie, operator) {
+  const path = "/api/operations/maintenance/work-orders/" + id;
+  return {
+    change: async (action, status, cookie = operator.cookie, fields = {}) => {
+      const { data } = await request(path, 200, { action, ...fields }, cookie, "PATCH");
+      assert.equal(data.status, status);
+    },
+    attempt: (status, action, cookie = operator.cookie) => request(path, status, { action }, cookie, "PATCH"),
+    material: (status, fields, cookie = adminCookie) => request(path + "/parts", status, {
+      sku: "AIRGAP-BOOT", location: "Warehouse", bin: "A01", ...fields,
+    }, cookie),
+  };
+}
+
 if (input.phase === "bootstrap") {
   const { data, cookie } = await request("/api/auth/bootstrap", 201, {
     email, password: input.password, displayName: "Offline QA administrator",
@@ -92,16 +224,31 @@ if (input.phase === "bootstrap") {
         projectId: project.id,
       }, cookie);
       await request(customerPath, 200, { action: "link", resource: "equipment", id: equipment.id }, cookie, "PATCH");
+      const operator = await inviteOperator(cookie);
       const { data: maintenance } = await request("/api/operations/maintenance/work-orders", 201, {
-        assetId: equipment.id, title: "Offline equipment inspection", controlledWorkflow: true,
+        assetId: equipment.id, projectId: project.id, title: "Offline equipment inspection", controlledWorkflow: true,
         idempotencyKey: "airgap-fixture-maintenance-intake",
-      }, cookie);
+      }, operator.cookie);
+      const work = maintenanceActions(maintenance.id, cookie, operator);
+      await work.attempt(409, "start");
+      await work.change("review", "under_review");
+      await work.change("request_approval", "awaiting_approval");
+      await work.attempt(403, "approve");
+      await work.change("approve", "approved", cookie);
+      await work.change("plan", "planned");
+      const plannedStart = Date.now() + 86_400_000;
+      await work.change("schedule", "scheduled", operator.cookie, {
+        scheduledStartAt: new Date(plannedStart).toISOString(), scheduledEndAt: new Date(plannedStart + 3600_000).toISOString(),
+      });
+      await work.change("assign", "assigned", operator.cookie, { assignedTo: operator.id });
+      const { data: reservation } = await work.material(201, { action: "reserve", quantity: "1.250", idempotencyKey: "offline-part-reservation" });
       const { data: supplier } = await request("/api/operations/suppliers", 201, {
         code: "AIRGAP-SUPPLIER", name: "Offline fixture supplier",
       }, cookie);
-      const { data: requisition } = await request("/api/operations/purchasing", 201, {
-        sku: "AIRGAP-BOOT", quantity: "3", project_id: project.id,
-      }, cookie);
+      const requisitionPayload = { action: "request_purchase", quantity: "3", idempotencyKey: "offline-parts-requisition" };
+      const { data: requisition } = await work.material(201, requisitionPayload);
+      const { data: replayedRequisition } = await work.material(200, requisitionPayload);
+      assert.equal(replayedRequisition.id, requisition.id);
       const orderPath = "/api/operations/purchase-orders";
       const { data: order } = await request(orderPath, 201, {
         poNumber: "AIRGAP-PO", supplierId: supplier.id, purchaseRequestId: requisition.id, unitPrice: "2.1250",
@@ -115,13 +262,28 @@ if (input.phase === "bootstrap") {
       await request(receiptPath, 201, partial, cookie);
       await request(receiptPath, 200, partial, cookie);
       await request(receiptPath, 201, { ...partial, quantity: "1.750", idempotencyKey: "offline-receipt-final" }, cookie);
+      await work.change("start", "in_progress");
+      const issue = { action: "used", quantity: "1.000", unitCost: line.unitPrice, idempotencyKey: "offline-parts-issue" };
+      const { data: issued } = await work.material(201, issue, operator.cookie);
+      const { data: replayedIssue } = await work.material(200, issue, operator.cookie);
+      assert.equal(issued.id, replayedIssue.id);
+      assert.equal(issued.amount, "2.1250");
+      const { data: returned } = await work.material(201, { action: "returned", quantity: "1.000",
+        idempotencyKey: "offline-parts-return" }, operator.cookie);
+      assert.equal(returned.amount, "-2.1250");
+      await work.change("complete", "completed", operator.cookie, { notes: "Inspected equipment and returned fixture parts." });
+      await work.attempt(409, "close");
+      await work.attempt(403, "verify");
+      await work.change("verify", "verified", cookie);
+      await work.change("close", "closed");
       const { data: suppliers } = await request("/api/operations/suppliers", 200, undefined, cookie);
       const savedSupplier = suppliers.suppliers.find(entry => entry.id === supplier.id);
       await request("/api/operations/suppliers/" + supplier.id, 200, {
         revision: savedSupplier.revision, name: savedSupplier.name, leadTimeDays: 4, isActive: false,
       }, cookie, "PUT");
       operational = { customerId: customer.id, projectId: project.id, equipmentId: equipment.id, workOrderId: maintenance.id,
-        orderId: order.id, supplierId: supplier.id };
+        orderId: order.id, supplierId: supplier.id, reservationId: reservation.id, requisitionId: requisition.id,
+        ...await completeCustomerAndService(cookie, operator.cookie, customerPath, equipment) };
     }
     console.log(JSON.stringify({ revisionId, operational }));
   }
@@ -132,9 +294,30 @@ if (input.phase === "bootstrap") {
     assert.equal(stored.customer.code, "AIRGAP-CUSTOMER");
     assert.deepEqual(stored.facilities.map(facility => facility.code), ["PLANT-01"]);
     assert.deepEqual(stored.contacts.map(contact => contact.email), ["offline-contact@example.test"]);
-    assert.deepEqual(stored.projects.map(project => project.id), [operational.projectId]);
+    assert.deepEqual(stored.projects.map(project => project.id).sort(), [operational.projectId, operational.convertedProjectId].sort());
     assert.deepEqual(stored.equipment.map(equipment => equipment.id), [operational.equipmentId]);
     assert.deepEqual(stored.maintenance.map(order => order.id), [operational.workOrderId]);
+    const { data: orderDetail } = await request("/api/operations/maintenance/work-orders/" + operational.workOrderId, 200, undefined, cookie);
+    assert.equal(orderDetail.workOrder.status, "closed");
+    assert.equal(orderDetail.workOrder.totalCost, "0.0000");
+    assert.equal(orderDetail.reservations.find(reservation => reservation.id === operational.reservationId)?.status, "released");
+    assert.equal(orderDetail.purchaseRequests.find(requisition => requisition.id === operational.requisitionId)?.status, "received");
+    const savedQuote = stored.quotes.find(quote => quote.id === operational.quoteId);
+    assert.equal(stored.opportunities.find(opportunity => opportunity.id === operational.opportunityId)?.stage, "won");
+    assert.equal(savedQuote.status, "accepted");
+    assert.equal(savedQuote.opportunity_id, operational.opportunityId);
+    assert.equal(savedQuote.project_id, operational.convertedProjectId);
+    assert.equal(savedQuote.service_job_id, operational.quoteServiceId);
+    assert.equal(savedQuote.revisions.find(revision => revision.revision === 2).total, "35.91");
+    for (const id of [operational.quoteServiceId, operational.serviceRequestId]) {
+      assert.equal(stored.service.find(job => job.id === id)?.status, "completed");
+    }
+    const { data: agreements } = await request(`/api/customers/${operational.customerId}/agreements`, 200, undefined, cookie);
+    assert.equal(agreements.agreements.find(agreement => agreement.id === operational.agreementId)?.published_revision, 1);
+    const agreementFile = await fetch(application + operational.attachmentPath,
+      { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000) });
+    assert.equal(agreementFile.status, 200);
+    assert.equal(await agreementFile.text(), "Offline agreement supporting document");
     const { data: orders } = await request("/api/operations/purchase-orders?number=AIRGAP-PO", 200, undefined, cookie);
     assert.equal(orders.purchaseOrders[0].id, operational.orderId);
     assert.equal(orders.purchaseOrders[0].status, "received");

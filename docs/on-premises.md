@@ -198,6 +198,17 @@ recovery system**. Give the CloudForge backup host only the *public recipient*
 string beginning `age1`. Store the private identity offline under a documented
 two-person emergency recovery policy.
 
+With age 1.4, select the supported X25519 format explicitly on the recovery host.
+The default identity format in age 1.4 is a hybrid recipient that the backup
+script rejects. Older releases that default to X25519 use the same command
+without `-pq=false`.
+
+```sh
+umask 077
+age-keygen -pq=false -o /secure/offline/age-recovery-identity.txt
+age-keygen -y /secure/offline/age-recovery-identity.txt
+```
+
 On the Docker host with the `age` command installed:
 
 ```sh

@@ -15,7 +15,12 @@ let peakWaiters = 0;
 delay.enable();
 
 Pool.prototype.connect = function connectWithQualificationTiming(...args) {
-  pools.add(this);
+  if (!pools.has(this)) {
+    pools.add(this);
+    appendFileSync(process.env.CLOUDFORGE_ENDURANCE_POOL_METRICS, JSON.stringify({
+      at: new Date().toISOString(), pid: process.pid, configuredPoolSize: this.options.max,
+    }) + "\n");
+  }
   const began = performance.now();
   const record = () => {
     bins[Math.min(bins.length - 1, Math.ceil(performance.now() - began))]++;

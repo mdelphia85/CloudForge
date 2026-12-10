@@ -6,7 +6,7 @@ umask 077
 : "${CLOUDFORGE_BACKUP_DIR:?Set an off-host/managed backup directory}"
 : "${CLOUDFORGE_BACKUP_RECIPIENT:?Set the age X25519 public backup recipient}"
 if [[ ! "$CLOUDFORGE_BACKUP_RECIPIENT" =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{50,}$ ]]; then
-  echo "A valid age X25519 recipient is required." >&2
+  echo "A valid age X25519 recipient is required. For age 1.4, generate an X25519 identity on the recovery host with age-keygen -pq=false." >&2
   exit 2
 fi
 command -v age >/dev/null || { echo "age CLI must be installed on the backup host." >&2; exit 2; }

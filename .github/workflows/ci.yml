@@ -420,7 +420,7 @@ jobs:
           export PATH="$age_dir:$PATH"
           age --version
           umask 077
-          age-keygen -o /tmp/cloudforge-ci-recovery.key
+          age-keygen -pq=false -o /tmp/cloudforge-ci-recovery.key
           recipient="$(age-keygen -y /tmp/cloudforge-ci-recovery.key)"
           mkdir -p /tmp/cloudforge-ci-encrypted
           CLOUDFORGE_BACKUP_DIR=/tmp/cloudforge-ci-encrypted \
@@ -459,7 +459,7 @@ jobs:
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             test "$(psql -U cloudforge_admin -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname=\$\$cloudforge_restore_corrupt_ci\$\$")" = 0
           '
-          age-keygen -o /tmp/cloudforge-ci-wrong-recovery.key
+          age-keygen -pq=false -o /tmp/cloudforge-ci-wrong-recovery.key
           if bash deploy/onprem/restore-encrypted.sh \
             "$archive" cloudforge_restore_wrong_key_ci /tmp/cloudforge-ci-wrong-recovery.key 2> /tmp/cloudforge-ci-wrong-key.log; then
             echo "Wrong recovery key was accepted" >&2

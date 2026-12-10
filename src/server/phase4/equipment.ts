@@ -167,55 +167,53 @@ export async function createEquipment(body: Record<string, unknown>, user: Authe
 export async function getEquipment(assetId: string, user: AuthenticatedUser) {
   return inTransaction(async (client) => {
     await requireAssetAccess(client, assetId, user);
-    const [asset, relationships, telemetry, workOrders, downtime, auditTrail] = await Promise.all([
-      client.query(
-        "SELECT a.*,p.code AS project_code,parent.asset_tag AS parent_asset_tag,creator.display_name AS created_by_name " +
-          "FROM engineering_assets a LEFT JOIN projects p ON p.id=a.project_id " +
-          "LEFT JOIN engineering_assets parent ON parent.id=a.parent_asset_id " +
-          "JOIN users creator ON creator.id=a.created_by WHERE a.id=$1",
-        [assetId],
-      ),
-      client.query(
-          "SELECT 'project' AS kind,p.id,p.code AS label,p.status AS detail,p.created_at AS occurred_at " +
-            "FROM projects p WHERE p.id=(SELECT project_id FROM engineering_assets WHERE id=$1) " +
-          "UNION ALL SELECT 'engineering_document',d.id,d.title,d.kind,d.created_at " +
-            "FROM engineering_documents d WHERE d.asset_id=$1 " +
-          "UNION ALL SELECT 'production_job',j.id,j.job_code,j.status,j.created_at FROM production_jobs j WHERE j.asset_id=$1 " +
-          "UNION ALL SELECT 'field_service_job',s.id,s.title,s.status,s.created_at FROM field_service_jobs s WHERE s.asset_id=$1 " +
-          "UNION ALL SELECT 'field_program_install',i.id,d.title,i.result,i.performed_at FROM field_program_installs i " +
-            "JOIN field_service_jobs s ON s.id=i.service_job_id JOIN engineering_revisions r ON r.id=i.revision_id " +
-            "JOIN engineering_documents d ON d.id=r.document_id WHERE s.asset_id=$1 " +
-          "ORDER BY occurred_at DESC LIMIT 100",
-        [assetId],
-      ),
-      client.query(
-        "SELECT t.id,t.tag_name AS \"tagName\",t.label,t.data_type AS \"dataType\",t.semantic_type AS \"semanticType\",t.unit, " +
-          "latest.value,latest.numeric_value AS \"numericValue\",latest.quality,latest.observed_at AS \"observedAt\",latest.received_at AS \"receivedAt\" " +
-          "FROM asset_telemetry_tags t LEFT JOIN LATERAL (SELECT s.value,s.numeric_value,s.quality,s.observed_at,s.received_at " +
-          "FROM asset_telemetry_samples s WHERE s.tag_id=t.id AND s.source_id=(SELECT id FROM asset_telemetry_sources " +
-          "WHERE asset_id=$1 ORDER BY (provider='gateway') DESC LIMIT 1) ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 1) latest ON true " +
-          "WHERE t.asset_id=$1 AND t.enabled ORDER BY t.tag_name",
-        [assetId],
-      ),
-      client.query(
-        "SELECT m.id,m.title,m.work_type AS \"workType\",m.status,m.priority,m.due_at AS \"dueAt\",m.started_at AS \"startedAt\", " +
-          "m.completed_at AS \"completedAt\",u.display_name AS \"assignedToName\" FROM maintenance_work_orders m " +
-          "LEFT JOIN users u ON u.id=m.assigned_to WHERE m.asset_id=$1 ORDER BY m.due_at DESC NULLS LAST,m.created_at DESC LIMIT 100",
-        [assetId],
-      ),
-      client.query(
-        "SELECT d.id,d.source,d.reason,d.started_at AS \"startedAt\",d.ended_at AS \"endedAt\",d.notes, " +
-          "d.production_downtime_id AS \"productionDowntimeId\",d.maintenance_work_order_id AS \"maintenanceWorkOrderId\", " +
-          "d.created_at AS \"createdAt\" FROM asset_downtime_events d WHERE d.asset_id=$1 ORDER BY d.started_at DESC LIMIT 200",
-        [assetId],
-      ),
-      client.query(
-        "SELECT e.action,e.details,e.occurred_at AS \"occurredAt\",u.display_name AS actor FROM audit_events e " +
-          "JOIN users u ON u.id=e.actor_user_id WHERE e.entity_type='engineering_asset' AND e.entity_id=$1 AND e.organization_id=$2 " +
-          "ORDER BY e.occurred_at DESC LIMIT 50",
-        [assetId,user.organizationId],
-      ),
-    ]);
+    const asset = await client.query(
+      "SELECT a.*,p.code AS project_code,parent.asset_tag AS parent_asset_tag,creator.display_name AS created_by_name " +
+        "FROM engineering_assets a LEFT JOIN projects p ON p.id=a.project_id " +
+        "LEFT JOIN engineering_assets parent ON parent.id=a.parent_asset_id " +
+        "JOIN users creator ON creator.id=a.created_by WHERE a.id=$1",
+      [assetId],
+    );
+    const relationships = await client.query(
+        "SELECT 'project' AS kind,p.id,p.code AS label,p.status AS detail,p.created_at AS occurred_at " +
+          "FROM projects p WHERE p.id=(SELECT project_id FROM engineering_assets WHERE id=$1) " +
+        "UNION ALL SELECT 'engineering_document',d.id,d.title,d.kind,d.created_at " +
+          "FROM engineering_documents d WHERE d.asset_id=$1 " +
+        "UNION ALL SELECT 'production_job',j.id,j.job_code,j.status,j.created_at FROM production_jobs j WHERE j.asset_id=$1 " +
+        "UNION ALL SELECT 'field_service_job',s.id,s.title,s.status,s.created_at FROM field_service_jobs s WHERE s.asset_id=$1 " +
+        "UNION ALL SELECT 'field_program_install',i.id,d.title,i.result,i.performed_at FROM field_program_installs i " +
+          "JOIN field_service_jobs s ON s.id=i.service_job_id JOIN engineering_revisions r ON r.id=i.revision_id " +
+          "JOIN engineering_documents d ON d.id=r.document_id WHERE s.asset_id=$1 " +
+        "ORDER BY occurred_at DESC LIMIT 100",
+      [assetId],
+    );
+    const telemetry = await client.query(
+      "SELECT t.id,t.tag_name AS \"tagName\",t.label,t.data_type AS \"dataType\",t.semantic_type AS \"semanticType\",t.unit, " +
+        "latest.value,latest.numeric_value AS \"numericValue\",latest.quality,latest.observed_at AS \"observedAt\",latest.received_at AS \"receivedAt\" " +
+        "FROM asset_telemetry_tags t LEFT JOIN LATERAL (SELECT s.value,s.numeric_value,s.quality,s.observed_at,s.received_at " +
+        "FROM asset_telemetry_samples s WHERE s.tag_id=t.id AND s.source_id=(SELECT id FROM asset_telemetry_sources " +
+        "WHERE asset_id=$1 ORDER BY (provider='gateway') DESC LIMIT 1) ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 1) latest ON true " +
+        "WHERE t.asset_id=$1 AND t.enabled ORDER BY t.tag_name",
+      [assetId],
+    );
+    const workOrders = await client.query(
+      "SELECT m.id,m.title,m.work_type AS \"workType\",m.status,m.priority,m.due_at AS \"dueAt\",m.started_at AS \"startedAt\", " +
+        "m.completed_at AS \"completedAt\",u.display_name AS \"assignedToName\" FROM maintenance_work_orders m " +
+        "LEFT JOIN users u ON u.id=m.assigned_to WHERE m.asset_id=$1 ORDER BY m.due_at DESC NULLS LAST,m.created_at DESC LIMIT 100",
+      [assetId],
+    );
+    const downtime = await client.query(
+      "SELECT d.id,d.source,d.reason,d.started_at AS \"startedAt\",d.ended_at AS \"endedAt\",d.notes, " +
+        "d.production_downtime_id AS \"productionDowntimeId\",d.maintenance_work_order_id AS \"maintenanceWorkOrderId\", " +
+        "d.created_at AS \"createdAt\" FROM asset_downtime_events d WHERE d.asset_id=$1 ORDER BY d.started_at DESC LIMIT 200",
+      [assetId],
+    );
+    const auditTrail = await client.query(
+      "SELECT e.action,e.details,e.occurred_at AS \"occurredAt\",u.display_name AS actor FROM audit_events e " +
+        "JOIN users u ON u.id=e.actor_user_id WHERE e.entity_type='engineering_asset' AND e.entity_id=$1 AND e.organization_id=$2 " +
+        "ORDER BY e.occurred_at DESC LIMIT 50",
+      [assetId,user.organizationId],
+    );
     return {
       equipment: asset.rows[0],
       relationships: relationships.rows,

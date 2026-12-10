@@ -288,43 +288,41 @@ export async function getMaintenanceWorkOrder(workOrderId: string, user: Authent
     const includeProcedures = !modules || modules.includes("engineering");
     const includeReservations = !modules || modules.includes("inventory");
     const includePurchasing = !modules || modules.includes("purchasing");
-    const [order, checklist, parts, costs, events, attachments] = await Promise.all([
-      client.query(
-        "SELECT m.*,a.asset_tag AS \"assetTag\",a.name AS \"assetName\",u.display_name AS \"assigneeName\", " +
-          "(SELECT COALESCE(sum(c.amount),0)::text FROM maintenance_work_order_cost_events c WHERE c.work_order_id=m.id) AS \"totalCost\" " +
-          "FROM maintenance_work_orders m JOIN engineering_assets a ON a.id=m.asset_id " +
-          "LEFT JOIN users u ON u.id=m.assigned_to WHERE m.id=$1",
-        [workOrderId],
-      ),
-      client.query(
-        "SELECT c.id,c.position,c.label,c.required,c.result,c.notes,c.updated_at AS \"updatedAt\",u.display_name AS \"updatedByName\" " +
-          "FROM maintenance_work_order_checklist c LEFT JOIN users u ON u.id=c.updated_by " +
-          "WHERE c.work_order_id=$1 ORDER BY c.position",
-        [workOrderId],
-      ),
-      client.query(
-        "SELECT p.id,p.action,p.quantity::text,p.location,p.bin,p.unit_cost::text AS \"unitCost\",p.notes,p.created_at AS \"createdAt\", " +
-          "i.sku,i.name AS \"itemName\",i.unit FROM maintenance_work_order_parts p " +
-          "JOIN inventory_items i ON i.id=p.item_id WHERE p.work_order_id=$1 ORDER BY p.created_at DESC",
-        [workOrderId],
-      ),
-      client.query(
-        "SELECT id,cost_type AS \"costType\",description,amount::text,created_at AS \"createdAt\" " +
-          "FROM maintenance_work_order_cost_events WHERE work_order_id=$1 ORDER BY created_at DESC",
-        [workOrderId],
-      ),
-      client.query(
-        "SELECT e.id,e.event_type AS \"eventType\",e.details,e.created_at AS \"createdAt\",u.display_name AS actor " +
-          "FROM maintenance_work_order_events e JOIN users u ON u.id=e.actor_id " +
-          "WHERE e.work_order_id=$1 ORDER BY e.created_at DESC LIMIT 200",
-        [workOrderId],
-      ),
-      client.query(
-        `SELECT id,file_name AS "fileName",octet_length(file_data) AS bytes,uploaded_at AS "uploadedAt"
-           FROM maintenance_work_order_attachments WHERE organization_id=$1 AND work_order_id=$2 ORDER BY uploaded_at,id`,
-        [user.organizationId,workOrderId],
-      ),
-    ]);
+    const order = await client.query(
+      "SELECT m.*,a.asset_tag AS \"assetTag\",a.name AS \"assetName\",u.display_name AS \"assigneeName\", " +
+        "(SELECT COALESCE(sum(c.amount),0)::text FROM maintenance_work_order_cost_events c WHERE c.work_order_id=m.id) AS \"totalCost\" " +
+        "FROM maintenance_work_orders m JOIN engineering_assets a ON a.id=m.asset_id " +
+        "LEFT JOIN users u ON u.id=m.assigned_to WHERE m.id=$1",
+      [workOrderId],
+    );
+    const checklist = await client.query(
+      "SELECT c.id,c.position,c.label,c.required,c.result,c.notes,c.updated_at AS \"updatedAt\",u.display_name AS \"updatedByName\" " +
+        "FROM maintenance_work_order_checklist c LEFT JOIN users u ON u.id=c.updated_by " +
+        "WHERE c.work_order_id=$1 ORDER BY c.position",
+      [workOrderId],
+    );
+    const parts = await client.query(
+      "SELECT p.id,p.action,p.quantity::text,p.location,p.bin,p.unit_cost::text AS \"unitCost\",p.notes,p.created_at AS \"createdAt\", " +
+        "i.sku,i.name AS \"itemName\",i.unit FROM maintenance_work_order_parts p " +
+        "JOIN inventory_items i ON i.id=p.item_id WHERE p.work_order_id=$1 ORDER BY p.created_at DESC",
+      [workOrderId],
+    );
+    const costs = await client.query(
+      "SELECT id,cost_type AS \"costType\",description,amount::text,created_at AS \"createdAt\" " +
+        "FROM maintenance_work_order_cost_events WHERE work_order_id=$1 ORDER BY created_at DESC",
+      [workOrderId],
+    );
+    const events = await client.query(
+      "SELECT e.id,e.event_type AS \"eventType\",e.details,e.created_at AS \"createdAt\",u.display_name AS actor " +
+        "FROM maintenance_work_order_events e JOIN users u ON u.id=e.actor_id " +
+        "WHERE e.work_order_id=$1 ORDER BY e.created_at DESC LIMIT 200",
+      [workOrderId],
+    );
+    const attachments = await client.query(
+      `SELECT id,file_name AS "fileName",octet_length(file_data) AS bytes,uploaded_at AS "uploadedAt"
+         FROM maintenance_work_order_attachments WHERE organization_id=$1 AND work_order_id=$2 ORDER BY uploaded_at,id`,
+      [user.organizationId,workOrderId],
+    );
     const procedures = includeProcedures ? (await client.query(
       `SELECT p.identifier,r.id,r.title,r.revision,r.effective_date AS "effectiveDate"
          FROM sop_revisions r JOIN sop_procedures p ON p.organization_id=r.organization_id AND p.id=r.procedure_id
