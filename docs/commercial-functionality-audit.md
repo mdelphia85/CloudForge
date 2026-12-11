@@ -388,3 +388,16 @@ The matrix now matches 98 handler files, 137 HTTP methods, 13 pages and
 eight gateway interfaces. The new method has isolated PostgreSQL, browser
 and restore evidence. Six handler files, 12 methods and two isolated module
 lifecycles retain their existing qualification.
+
+The purchase receipt method CFV-API-079 regained isolated qualification.
+Chromium processed a maintenance requisition from request through linked
+partial and final receipts. A separate PostgreSQL fixture terminated the
+leased connection after stock, receipt, status and cost writes reached the
+audit step. The application returned a controlled failure and rolled back
+the transaction. A concurrent retry recorded one receipt. Existing fixtures
+verify authentication, tenant and role restrictions, signed entitlements,
+validation, cancellation boundaries, overage approval and restored stock.
+The current isolated totals are seven qualified handler files, 13 methods
+and two full module lifecycles. Complete purchasing and deployment
+qualification remain open. See the current commercial release gates for
+the verification environment and exact-run evidence.

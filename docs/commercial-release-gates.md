@@ -2203,6 +2203,76 @@ axe checks, keyboard activation and all seven viewport widths. The
 authorized download matched the posted ledger. See
 `maintenance-cost-report-browser.log` and the inspected 320-pixel screenshot.
 
+The exact reporting commit `49ec7e7c3262060e74705daa1bc57b1619f00d96`
+passed all five hosted jobs, including 57 unit, 217 PostgreSQL, six gateway
+and six antivirus tests. All 286 passed. The three final image scans
+reported zero findings. The browser uploaded 253 files including the
+screenshot index, with the cost report covered at all seven widths.
+[Exact-commit CI](https://github.com/mdelphia85/CloudForge/actions/runs/48879522100)
+[Hosted screenshots](https://github.com/mdelphia85/CloudForge/actions/runs/48879522100/artifacts/16571747050)
+
+### Maintenance ledger and procurement recovery
+
+The Chromium fixture committed a labor cost, dropped the response and
+reloaded the workspace. The earlier browser code retried with a different
+key, returned HTTP 201 and posted two ledger entries. Maintenance now uses
+the shared browser retry mechanism for work intake, reservation, requisition,
+part issue and return, and direct cost. The open tab remembers the key
+until CloudForge acknowledges the action. Its reload state stores a digest
+and the key. The fixture returned HTTP 200 after lost responses for each
+ledger and procurement operation. It recorded one labor entry, one issue,
+one return, one reservation and one requisition. The operator converted
+the requisition in Purchasing, processed partial and final receipts, and
+verified the received order back on the work order. Actual stock reconciled
+at 5.500 from an opening 5.000. See `maintenance-ledger-retry-before.log`
+and `maintenance-procurement-browser-final.log`.
+
+### Inventory entitlement at cross-module writes
+
+Stock issues through Production, Field Service and Maintenance now check
+the signed inventory entitlement. Equipment options hide the inventory and
+project pickers' datasets when their modules are unlicensed. In a restricted
+PostgreSQL fixture the three attempted issues returned 403 and left ten
+units in stock with no issue records. When inventory was authorized again,
+the same three requests created three movements and left seven units.
+The complete local PostgreSQL suite passed 215 tests with three cases
+reserved for the hosted real scanner. See
+`cross-module-inventory-entitlement-final.log`.
+
+The isolated first-customer fixture started a production job for licensed
+equipment, issued 1.250 units exactly once and rejected closure until it
+had recorded all output and scrap. The restored PostgreSQL database held
+two produced units, one scrapped unit, the original material event and 3.750
+units in stock. It also reconciled the original maintenance stock balance,
+customer and agreement records, and the preventive plan's approved source. See
+`production-and-maintenance-offline-restore-verified.log`. Physical
+commissioning and full first-customer qualification remain open.
+
+The browser also confirmed that an assigned technician can issue a known
+SKU from the work order without opening the maintenance stock catalog.
+After completing the work order, the technician could return parts and
+could no longer issue them. The issued unit reduced stock from 5.000 to
+4.000. See `assigned-stock-browser.log`.
+
+### Purchase receipt interruption and recovery
+
+The isolated PostgreSQL fixture terminated the receipt transaction's
+connection while the audit insertion waited, after stock, movements,
+receipt, order status and costs had been written inside the transaction.
+Before the fix this emitted an uncaught application connection error.
+The database access layer now monitors errors on checked-out clients and
+discards a failed connection. In the rerun the request returned a controlled
+500, left the order and inventory unchanged, and two concurrent retries
+created exactly one receipt. See
+`purchasing-receipt-disconnect-integration.log` for reproduction and
+`purchasing-receipt-disconnect-fixed.log` for the passing regression.
+
+CFV-API-079 has isolated receipt qualification, supported by the browser
+maintenance conversion and recovery exercise, the stock and audit
+reconciliation, and the restricted-role and entitlement fixture. Exact
+hosted candidate regression and production-equivalent qualification remain
+separate. The surrounding purchasing module remains partially qualified.
+
 ### Diagnostic authorization through a trusted TLS proxy
 
 A local production-mode standalone build behind a loopback TLS proxy

@@ -6,6 +6,7 @@ import { errorResponse, HttpError, readJson, requireSameOrigin } from "@/server/
 import { audit, operationsError, positive, requireUuid, shortText } from "@/server/operations";
 import { deductAvailableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
+import { requireLicensedModule } from "@/server/license-entitlements";
 
 type Context = {params:Promise<{id:string}>};
 const KINDS = ["start","hold","resume","progress","scrap","complete","note","material"] as const;
@@ -46,6 +47,10 @@ async function handlePOST(request:Request,{params}:Context) {
     const bin=action==="material" ? shortText(body.bin,"bin",100) : null;
 
     const result=await inTransaction(async client=>{
+      if (action === "material" && (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
+          process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true")) {
+        await requireLicensedModule(client,user.organizationId,"inventory");
+      }
       // Serializes concurrent requests with the same key before stock adjustments.
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[key]);
       const previous=await client.query<{

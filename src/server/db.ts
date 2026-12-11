@@ -37,24 +37,7 @@ export function getPool(): Pool {
           return (...args: unknown[]) => {
             const org = activeOrganizationContext();
             if (!org) return Reflect.apply(target.query, target, args);
-            return (async () => {
-              const client = await target.connect();
-              try {
-                await client.query("BEGIN");
-                await client.query(
-                  "SELECT set_config('cloudforge.organization_id',$1,true)",
-                  [org.organizationId],
-                );
-                const result = await Reflect.apply(client.query, client, args);
-                await client.query("COMMIT");
-                return result;
-              } catch (error) {
-                try { await client.query("ROLLBACK"); } catch { /* retain original error */ }
-                throw error;
-              } finally {
-                client.release();
-              }
-            })();
+            return runTransaction(target, org.organizationId, client => Reflect.apply(client.query, client, args));
           };
         }
         const value: unknown = Reflect.get(target, property, target);
@@ -65,28 +48,40 @@ export function getPool(): Pool {
   return globalThis.cloudForgePool;
 }
 
-export async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await getPool().connect();
+async function runTransaction<T>(pool: Pool, organizationId: string | undefined, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  let connectionError: Error | undefined;
+  // The pool's idle error listener is detached while a client is checked out.
+  // A dropped connection can emit an error after it rejects the query.
+  const trackConnectionError = (error: Error) => { connectionError = error; };
+  client.on("error", trackConnectionError);
   try {
     await client.query("BEGIN");
-    const org = activeOrganizationContext();
-    if (org) {
+    if (organizationId) {
       await client.query(
         "SELECT set_config('cloudforge.organization_id',$1,true)",
-        [org.organizationId],
+        [organizationId],
       );
     }
     const result = await work(client);
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      console.error("Database rollback failed.");
+    if (!connectionError) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        connectionError = new Error("Database rollback failed.");
+        console.error(connectionError.message);
+      }
     }
     throw error;
   } finally {
-    client.release();
+    client.release(connectionError);
+    client.removeListener("error", trackConnectionError);
   }
+}
+
+export function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return runTransaction(getPool(), activeOrganizationContext()?.organizationId, work);
 }

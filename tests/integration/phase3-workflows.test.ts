@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, closeDatabases, itemBody, loadHandlers, movementKey, ORIGIN, resetDatabase, seedActors, testPool, type Actors, type Handlers } from "./harness";
 import * as resources from "@/app/api/operations/[resource]/route";
@@ -106,6 +107,9 @@ describe("Phase 3 cross-department workflows", () => {
     const lineId = (await testPool().query("SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1", [orderId])).rows[0].id as string;
     const firstKey = movementKey() + "-receipt-a";
     const firstReceipt = { lineId, quantity: "4", location: "Main warehouse", bin: "A-01", idempotencyKey: firstKey };
+    expect((await dynamicCall(receive.POST, { id: orderId }, {
+      method:"POST", body:firstReceipt,
+    })).status).toBe(401);
     const warehouseBin = "WHERE item_id=$1 AND location='Main warehouse' AND bin='A-01'";
     await testPool().query(`UPDATE inventory_stock SET on_hand=999999999999.999 ${warehouseBin}`, [itemId]);
     try {
@@ -124,6 +128,45 @@ describe("Phase 3 cross-department workflows", () => {
       })).toMatchObject({ status: 400, body: { code: "INVALID_REFERENCE" } });
     } finally {
       await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT test_reject_purchase_audit");
+    }
+    const gate = await testPool().connect();
+    const receiptGate = 97515042;
+    await gate.query("SELECT pg_advisory_lock($1)", [receiptGate]);
+    let pendingReceipt: ReturnType<typeof dynamicCall> | undefined;
+    try {
+      await gate.query(`CREATE FUNCTION test_pause_purchase_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.action='purchase_order.received' THEN PERFORM pg_advisory_xact_lock(97515042); END IF;
+          RETURN NEW;
+        END; $$;
+        CREATE TRIGGER test_pause_purchase_receipt BEFORE INSERT ON audit_events
+        FOR EACH ROW EXECUTE FUNCTION test_pause_purchase_receipt();`);
+      pendingReceipt = dynamicCall(receive.POST, { id:orderId }, {
+        method:"POST", cookie:actors.operator.cookie, body:firstReceipt,
+      });
+      let disconnected = false;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const result = await gate.query<{ terminated: boolean }>(
+          `SELECT pg_terminate_backend(pid) AS terminated FROM pg_locks
+             WHERE locktype='advisory' AND classid=0 AND objid=$1 AND NOT granted
+             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, [receiptGate],
+        );
+        if (result.rows[0]?.terminated) {
+          disconnected = true;
+          break;
+        }
+        await pause(50);
+      }
+      expect(disconnected).toBe(true);
+      expect((await pendingReceipt).status).toBe(500);
+    } finally {
+      try {
+        await gate.query("SELECT pg_advisory_unlock($1)", [receiptGate]);
+        await pendingReceipt;
+        await gate.query("DROP TRIGGER IF EXISTS test_pause_purchase_receipt ON audit_events; DROP FUNCTION IF EXISTS test_pause_purchase_receipt()");
+      } finally {
+        gate.release();
+      }
     }
     const afterFailure = await testPool().query(
       `SELECT p.status, l.received_qty::text, s.on_hand::text,
@@ -152,6 +195,9 @@ describe("Phase 3 cross-department workflows", () => {
     expect((await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.operator.cookie, body: overage,
     })).status).toBe(409);
+    expect((await dynamicCall(receive.POST, { id: orderId }, {
+      method:"POST", cookie:actors.operator.cookie, body:{...overage,authorizeOverage:true},
+    })).status).toBe(403);
     const authorized = await dynamicCall(receive.POST, { id: orderId }, {
       method: "POST", cookie: actors.admin.cookie, body: { ...overage, authorizeOverage: true },
     });

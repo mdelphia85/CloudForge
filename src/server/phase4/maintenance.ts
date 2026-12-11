@@ -374,6 +374,7 @@ export async function getMaintenanceWorkOrder(workOrderId: string, user: Authent
     return { workOrder: order.rows[0], checklist: checklist.rows, parts: parts.rows, costs: costs.rows, events: events.rows,
       attachments: attachments.rows, procedures, proceduresAvailable: includeProcedures, reservations,
       canReserveParts: includeReservations && canPlanMaterials, purchaseRequests,
+      canRecordParts: includeReservations && ["in_progress","completed"].includes(current.status),
       canRequestParts: includePurchasing && includeReservations && canPlanMaterials };
   });
 }
@@ -1025,6 +1026,8 @@ export async function generateDueMaintenanceWorkOrders(user: AuthenticatedUser) 
 export async function maintenanceOptions(user: AuthenticatedUser) {
   requireOperationsRole(user);
   return inTransaction(async client => {
+    const modules = process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true"
+      ? (await requireValidatedOrganizationLicense(client,user.organizationId)).claims.modules : undefined;
     const equipment = await client.query(
       "SELECT id,asset_tag AS \"assetTag\",name FROM engineering_assets WHERE status<>'retired' ORDER BY asset_tag LIMIT 500",
     );
@@ -1035,8 +1038,10 @@ export async function maintenanceOptions(user: AuthenticatedUser) {
         ORDER BY u.display_name,u.id LIMIT 500`,
       [user.organizationId],
     );
-    const items = await client.query("SELECT sku,name,unit FROM inventory_items WHERE is_active ORDER BY sku LIMIT 500");
-    const projects = await client.query("SELECT id,code,name FROM projects ORDER BY code LIMIT 500");
-    return { equipment: equipment.rows, users: users.rows, items: items.rows, projects: projects.rows };
+    const items = !modules || modules.includes("inventory")
+      ? (await client.query("SELECT sku,name,unit FROM inventory_items WHERE is_active ORDER BY sku LIMIT 500")).rows : [];
+    const projects = !modules || modules.includes("projects")
+      ? (await client.query("SELECT id,code,name FROM projects ORDER BY code LIMIT 500")).rows : [];
+    return { equipment: equipment.rows, users: users.rows, items, projects };
   });
 }

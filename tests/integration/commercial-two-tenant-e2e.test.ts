@@ -47,6 +47,7 @@ import * as inventoryReservation from "@/app/api/operations/reservations/[id]/ro
 import * as workOrderAttachments from "@/app/api/operations/maintenance/work-orders/[id]/attachments/route";
 import * as workOrderAttachment from "@/app/api/operations/maintenance/work-orders/[id]/attachments/[fileId]/route";
 import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/route";
+import * as fieldServiceParts from "@/app/api/operations/service/[id]/parts/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
@@ -449,6 +450,64 @@ it("restricts maintenance cost reports and exports to the entitled tenant and wo
     await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[limited]);
   }
   expect((await testPool().query("SELECT 1 FROM audit_events WHERE entity_id=$1 AND action='maintenance.costs.exported'",[asset.body.id])).rowCount).toBe(0);
+});
+
+it("requires inventory entitlement before Production, Maintenance or Field Service can issue stock", async () => {
+  const cookie = a.admin.cookie;
+  const add = (resource: string, body: Record<string, unknown>) => call(
+    request => resources.POST(request,{params:Promise.resolve({resource})}),
+    {path:`/api/operations/${resource}`,method:"POST",cookie,body},
+  );
+  const asset = await add("assets",{asset_tag:"MODULE-STOCK-WORKCELL",name:"Stock entitlement fixture",customer_site:"Synthetic plant"});
+  const projects = await resourceGet("projects",cookie);
+  const project = projects.body.records.find((record: { code: string }) => record.code === projectCode);
+  expect(asset.status).toBe(201);
+  expect(project).toBeDefined();
+  const sku = "MODULE-STOCK-PART";
+  const stock = {sku,location:"Test warehouse",bin:"TEST-A01"};
+  expect((await call(inventory.POST,{path:"/api/inventory",method:"POST",cookie,body:{
+    ...stock,name:"Synthetic shared part",category:"Parts",unit:"ea",onHand:"10",reorder:"0",
+  }})).status).toBe(201);
+  const job = await add("production",{asset_id:asset.body.id,project_id:project.id,job_code:"MODULE-STOCK-JOB",title:"Entitlement job",planned_qty:"2"});
+  const service = await add("service",{asset_id:asset.body.id,title:"Entitlement service job"});
+  const maintenance = await call(workOrders.POST,{path:"/api/operations/maintenance/work-orders",method:"POST",cookie,body:{
+    assetId:asset.body.id,title:"Entitlement maintenance job",workType:"corrective",
+  }});
+  expect([job.status,service.status,maintenance.status]).toEqual([201,201,201]);
+
+  const production = (body: Record<string, unknown>) => call(request => productionEvents.POST(request, {params:Promise.resolve({id:job.body.id})}), {
+    path:`/api/operations/production/${job.body.id}/events`,method:"POST",cookie,body,
+  });
+  const issueProduction = () => production({ ...stock, kind:"material", quantity:"1", idempotencyKey:"licensed-production-stock" });
+  const issueService = () => call(request => fieldServiceParts.POST(request,{params:Promise.resolve({id:service.body.id})}), {
+    path:`/api/operations/service/${service.body.id}/parts`,method:"POST",cookie,
+    body:{...stock,action:"used",quantity:"1",idempotencyKey:"licensed-service-stock"},
+  });
+  const issueMaintenance = () => call(request => workOrderParts.POST(request,{params:Promise.resolve({id:maintenance.body.id})}), {
+    path:`/api/operations/maintenance/work-orders/${maintenance.body.id}/parts`,method:"POST",cookie,
+    body:{...stock,action:"used",quantity:"1",unitCost:"2",idempotencyKey:"licensed-maintenance-stock"},
+  });
+  const balance = () => testPool().query(`SELECT s.on_hand::text,(SELECT count(*)::int FROM inventory_movements m
+    WHERE m.item_id=i.id AND movement_type='issue') AS issues FROM inventory_stock s JOIN inventory_items i ON i.id=s.item_id
+    WHERE i.organization_id=$1 AND i.sku=$2`, [aOrg,sku]);
+  const limited = await license(aOrg,3,["production","field_service","equipment"],5_000);
+  try {
+    expect((await production({kind:"start",idempotencyKey:"licensed-production-start"})).status).toBe(201);
+    expect((await call(request => workOrder.PATCH(request,{params:Promise.resolve({id:maintenance.body.id})}), {
+      path:`/api/operations/maintenance/work-orders/${maintenance.body.id}`,method:"PATCH",cookie,body:{action:"start"},
+    })).status).toBe(200);
+    for (const issue of [issueProduction,issueService,issueMaintenance]) {
+      expect(await issue()).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+    }
+    expect(await call(maintenanceOptions.GET,{path:"/api/operations/maintenance/options",cookie})).toMatchObject({
+      status:200,body:{items:[],projects:[],equipment:expect.arrayContaining([expect.objectContaining({id:asset.body.id})])},
+    });
+    expect((await balance()).rows).toEqual([{on_hand:"10.000",issues:0}]);
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[limited]);
+  }
+  for (const issue of [issueProduction,issueService,issueMaintenance]) expect((await issue()).status).toBe(201);
+  expect((await balance()).rows).toEqual([{on_hand:"7.000",issues:3}]);
 });
 
 it("qualifies maintenance assignee selection, plan reassignment and persisted state", async () => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { verifyPurchaseReceiptRetry } from "./purchasing-retry.mjs";
 import { verifyFieldServiceRetry } from "./field-service-retry.mjs";
+import { verifyMaintenanceLedgerRetry, verifyMaintenancePurchaseConversion } from "./maintenance-ledger-retry.mjs";
 import { verifyEffectiveProjectProcedure } from "./sop-effective.mjs";
 import { verifyMonitoringHealth } from "./plc-monitoring-health.mjs";
 
@@ -694,12 +695,24 @@ try {
         await assigned.selectOption({ label: "BROWSER-ASSET · Browser assigned maintenance · scheduled" });
         await page.getByRole("heading", { name: "Work order · Browser assigned maintenance", exact: true }).waitFor();
         await page.getByRole("button", { name: "Start", exact: true }).click();
+        const recordPart = page.getByRole("button", { name:"Record inventory movement", exact:true });
+        const issuedPart = page.locator("form").filter({has:recordPart});
+        await issuedPart.locator('select[name="action"]').selectOption("used");
+        await issuedPart.locator('input[name="sku"]').fill("BROWSER-STOCK");
+        await issuedPart.locator('input[name="quantity"]').fill("1");
+        await issuedPart.locator('input[name="unitCost"]').fill("2.5");
+        await issuedPart.locator('input[name="location"]').fill("Warehouse");
+        await issuedPart.locator('input[name="bin"]').fill("B01");
+        await recordPart.click();
+        await page.getByRole("status").filter({hasText:"Inventory and maintenance part history updated."}).waitFor();
+        await page.getByText(/used 1\.000 ea BROWSER-STOCK/).waitFor();
         await page.getByRole("button", { name: "Complete", exact: true }).click();
         await page.getByRole("alert").filter({ hasText: "Complete every required checklist item" }).waitFor();
         await page.getByRole("combobox", { name: "Result for Inspect assigned fixture", exact: true }).selectOption("pass");
         await page.getByRole("status").filter({ hasText: "Checklist result saved." }).waitFor();
         await page.getByRole("button", { name: "Complete", exact: true }).click();
         await page.getByRole("status").filter({ hasText: "Maintenance work order completed." }).waitFor();
+        assert.equal(await issuedPart.getByRole("option", {name:"Issue part",exact:true}).count(), 0);
         assert.equal(await page.getByRole("button", { name: "Close work order", exact: true }).count(), 0);
       }
       if (role === "operator") {
@@ -750,6 +763,17 @@ try {
           await auditBrandControls(page, report);
           await captureCompactBrand(page, "maintenance-cost-report", "Equipment, maintenance & monitoring", runCosts);
         }
+        const retryJob = await context.request.post(origin + "/api/operations/maintenance/work-orders", {
+          headers: { Origin: origin }, data: { assetId: assignedAsset.id, title: "Browser ledger retry work order", workType: "corrective" },
+        });
+        assert.equal(retryJob.status(), 201);
+        const { id: retryJobId } = await retryJob.json();
+        assert.equal((await context.request.patch(origin + "/api/operations/maintenance/work-orders/" + retryJobId, {
+          headers:{ Origin:origin }, data:{action:"start"},
+        })).status(), 200);
+        await page.reload();
+        const requisition = await verifyMaintenanceLedgerRetry(page, origin, retryJobId, "BROWSER-STOCK", "Warehouse", "B01");
+        await verifyMaintenancePurchaseConversion(page, origin, requisition, retryJobId, "Warehouse", "B01");
 
         await page.goto(origin);
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();

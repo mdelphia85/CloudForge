@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { formatDisplayLabel } from "@/lib/display-label";
 import { fetchOperationsOverview } from "@/lib/operations-overview";
 import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
+import { normalizeOperationDecimal, prepareBrowserReplay } from "@/lib/browser-operation-replay";
 import type { LicenseModule } from "@/server/licensing";
 
 type Row = Record<string, unknown>;
@@ -278,25 +279,10 @@ export default function Phase3Workspace() {
     if (pendingWrites.current.has(operation)) return;
     pendingWrites.current.add(operation);
     try {
-      let storageKey: string | undefined;
-      let savedKey: string | null = null;
-      // Keep only a fingerprint and replay key in this tab, even if a committed response is lost before a reload.
-      try {
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint));
-        storageKey = namespace + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,"0")).join("");
-        savedKey = sessionStorage.getItem(storageKey);
-      } catch { /* The open workspace still tracks retries when browser storage is unavailable. */ }
-      const key = replayKeys.current.get(fingerprint) ?? savedKey ?? crypto.randomUUID();
-      replayKeys.current.set(fingerprint, key);
-      if (storageKey) {
-        try { sessionStorage.setItem(storageKey, key); } catch { /* Keep the in-memory key. */ }
-      }
-      const result = await mutate(url, { ...body, idempotencyKey: key }, success);
+      const attempt = await prepareBrowserReplay(replayKeys.current, namespace, fingerprint);
+      const result = await mutate(url, { ...body, idempotencyKey: attempt.key }, success);
       if (result) {
-        replayKeys.current.delete(fingerprint);
-        if (storageKey) {
-          try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage may be disabled. */ }
-        }
+        attempt.acknowledge();
         form.reset();
       }
     } finally {
@@ -314,8 +300,7 @@ export default function Phase3Workspace() {
       location: String(fields.get("location") ?? "").trim(), bin: String(fields.get("bin") ?? "").trim(),
       authorizeOverage: fields.get("authorizeOverage") === "on",
     };
-    const [whole, fraction = ""] = receipt.quantity.split(".");
-    const quantity = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}`;
+    const quantity = normalizeOperationDecimal(receipt.quantity, 3);
     const fingerprint = JSON.stringify([user.organizationId, user.id, orderId, { ...receipt, quantity }]);
     await submitReplayableWrite(form, lineId, "cloudforge.purchase-receipt.", fingerprint,
       `/api/operations/purchase-orders/${orderId}/receive`, receipt, "Receipt posted to inventory.");
@@ -330,8 +315,7 @@ export default function Phase3Workspace() {
     const body = Object.fromEntries(Array.from(fields, ([name, entry]) => [name, String(entry).trim()]));
     if (endpoint === "updates" && !body.status) delete body.status;
     if (endpoint === "parts") {
-      const [whole, fraction = ""] = body.quantity.split(".");
-      body.quantity = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}`;
+      body.quantity = normalizeOperationDecimal(body.quantity, 3);
     }
     const url = `/api/operations/service/${serviceId}/${endpoint}`;
     const fingerprint = JSON.stringify([user.organizationId, user.id, url, body]);

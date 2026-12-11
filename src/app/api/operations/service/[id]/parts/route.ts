@@ -19,4 +19,4 @@ async function handlePOST(request: Request, { params }: Context) {
   }
 }
 
-export const POST = withOrganizationRoute(handlePOST);
+export const POST = withOrganizationRoute(handlePOST, "staff", "inventory");

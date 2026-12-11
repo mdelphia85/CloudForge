@@ -10,9 +10,10 @@ import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, 
 import LocalDictation from "@/components/local-dictation";
 import MaintenanceDraftAssistance from "@/components/maintenance-draft-assistance";
 import MaintenanceCostReport from "@/components/maintenance-cost-report";
+import { normalizeOperationDecimal, prepareBrowserReplay } from "@/lib/browser-operation-replay";
 
 type Row = Record<string, unknown>;
-type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
+type User = { id: string; organizationId: string; displayName: string; role: "admin" | "operator" | "viewer" };
 type Equipment = Row & { id: string; assetTag: string; name: string; status: string };
 type EquipmentDetail = { relationships: Row[]; audit: Row[] };
 type TelemetryTag = Row & {
@@ -128,7 +129,6 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const [selectedAssetId, setSelectedAssetId] = useState("");
   const [selectedTagId, setSelectedTagId] = useState("");
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState("");
-  const [maintenanceIntakeKey, setMaintenanceIntakeKey] = useState("");
   const [workDescription, setWorkDescription] = useState("");
   const [workOrderDetail, setWorkOrderDetail] = useState<Row | null>(null);
   const [windowDays, setWindowDays] = useState(30);
@@ -312,8 +312,10 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
         setWorkOrderDetail(await api<Row>(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`));
       }
       setNotice(success);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The operation could not be completed.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -352,7 +354,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[];
     attachments?: { id: string; fileName: string; bytes: number }[];
     reservations?: { id: string; sku: string; location: string; bin: string; quantity: string; consumedQty: string; status: string }[];
-    canReserveParts?: boolean; canRequestParts?: boolean;
+    canReserveParts?: boolean; canRequestParts?: boolean; canRecordParts?: boolean;
     purchaseRequests?: { id: string; sku: string; quantity: string; status: string; neededBy: string | null; poNumber: string | null; orderStatus: string | null }[];
     procedures?: { id: string; identifier: string; title: string; revision: number }[]; proceduresAvailable?: boolean } | null;
   const selectedOrderStatus = String(detail?.workOrder?.status ?? selectedWorkOrder?.status ?? "");
@@ -370,23 +372,38 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const selectedChecklist = detail?.checklist ?? [];
   const selectedParts = detail?.parts ?? [];
   const reservations = detail?.reservations ?? [];
-  const pendingMaterialRequest = useRef<{ payload: string; key: string } | undefined>(undefined);
+  const ledgerReplayKeys = useRef(new Map<string, string>());
+  const pendingMaintenanceWrite = useRef(false);
+
+  async function submitMaintenanceWrite(path: string, fields: Row, success: string) {
+    if (!user || pendingMaintenanceWrite.current) return false;
+    pendingMaintenanceWrite.current = true;
+    const fingerprint = JSON.stringify([user.organizationId, user.id, path, fields]);
+    let attempt: Awaited<ReturnType<typeof prepareBrowserReplay>> | undefined;
+    try {
+      const acknowledged = await run(async () => {
+        attempt = await prepareBrowserReplay(ledgerReplayKeys.current, "cloudforge.maintenance-write.", fingerprint);
+        await api(path, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...fields, idempotencyKey: attempt.key }),
+        });
+      }, success);
+      if (acknowledged) attempt?.acknowledge();
+      return acknowledged;
+    } finally {
+      pendingMaintenanceWrite.current = false;
+    }
+  }
+
   function submitMaterialRequest(event: FormEvent<HTMLFormElement>, action: "reserve" | "request_purchase") {
     event.preventDefault();
     const values = formValues(event.currentTarget);
+    const quantity = normalizeOperationDecimal(String(values.quantity).trim(), 3);
     const fields = action === "reserve"
-      ? { action, sku: values.sku, quantity: values.quantity, location: values.location, bin: values.bin }
-      : { action, sku: values.sku, quantity: values.quantity, neededBy: values.neededBy };
-    const payload = JSON.stringify([selectedWorkOrderId,fields]);
-    if (pendingMaterialRequest.current?.payload !== payload) pendingMaterialRequest.current = { payload, key: crypto.randomUUID() };
-    const attempt = pendingMaterialRequest.current;
-    void run(async () => {
-      await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...fields, idempotencyKey: attempt.key }),
-      });
-      if (pendingMaterialRequest.current === attempt) pendingMaterialRequest.current = undefined;
-    }, action === "reserve" ? "Parts reserved for this work order." : "Purchase requisition saved for this work order.");
+      ? { action, sku: values.sku, quantity, location: String(values.location).trim(), bin: String(values.bin).trim() }
+      : { action, sku: values.sku, quantity, neededBy: values.neededBy };
+    void submitMaintenanceWrite(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, fields,
+      action === "reserve" ? "Parts reserved for this work order." : "Purchase requisition saved for this work order.");
   }
   const selectedCosts = detail?.costs ?? [];
   const selectedEvents = detail?.events ?? [];
@@ -898,22 +915,14 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             event.preventDefault();
             const form = event.currentTarget;
             const values = formValues(form);
-            void run(async () => {
-              const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
-              const key = maintenanceIntakeKey || crypto.randomUUID();
-              setMaintenanceIntakeKey(key);
-              await api("/api/operations/maintenance/work-orders", {
-                method: "POST", headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                  assetId: values.assetId, title: values.title, description: values.description,
-                  workType: values.workType, priority: values.priority, dueAt: values.dueAt ? new Date(String(values.dueAt)).toISOString() : undefined,
-                  assignedTo: values.assignedTo || null, checklist, controlledWorkflow: true, idempotencyKey: key,
-                }),
-              });
-              form.reset();
-              setWorkDescription("");
-              setMaintenanceIntakeKey("");
-            }, "Maintenance work request created.");
+            const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
+            void submitMaintenanceWrite("/api/operations/maintenance/work-orders", {
+              assetId: values.assetId, title: String(values.title).trim(), description: String(values.description).trim(),
+              workType: values.workType, priority: values.priority, dueAt: values.dueAt ? new Date(String(values.dueAt)).toISOString() : undefined,
+              assignedTo: values.assignedTo || null, checklist, controlledWorkflow: true,
+            }, "Maintenance work request created.").then(acknowledged => {
+              if (acknowledged) { form.reset(); setWorkDescription(""); }
+            });
           }}>
             <Select label="Equipment" name="assetId" required options={options.equipment.map((item) => ({
               value: String(item.id), label: `${String(item.assetTag)} · ${String(item.name)}`,
@@ -1104,18 +1113,24 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
               </ul>
             </div>}
             <h3 className="mb-2 text-sm font-bold">Parts issued / returned</h3>
-            {options.items.length > 0 && (selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(async (values) => {
-              await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
-                method: "POST", headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                  action: values.action, sku: values.sku, quantity: values.quantity, location: values.location,
-                  bin: values.bin, unitCost: values.unitCost || undefined, notes: values.notes,
-                  idempotencyKey: crypto.randomUUID(),
-                }),
-              });
-            }, "Inventory and maintenance part history updated.")}>
-              <Select label="Action" name="action" required options={[{ value: "used", label: "Issue part" },{ value: "returned", label: "Return part" }]}/>
-              <Select label="Inventory item" name="sku" required options={options.items.map((item) => ({ value: String(item.sku), label: `${String(item.sku)} · ${String(item.name)}` }))}/>
+            {detail?.canRecordParts && <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => {
+              event.preventDefault();
+              const values = formValues(event.currentTarget);
+              void submitMaintenanceWrite(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, {
+                action: values.action, sku: values.sku, quantity: normalizeOperationDecimal(String(values.quantity).trim(), 3),
+                location: String(values.location).trim(), bin: String(values.bin).trim(),
+                unitCost: values.action === "used" && values.unitCost ? normalizeOperationDecimal(String(values.unitCost).trim(), 4) : undefined,
+              }, "Inventory and maintenance part history updated.");
+            }}>
+              <Select label="Action" name="action" required options={[
+                ...(selectedOrderStatus === "in_progress" ? [{ value: "used", label: "Issue part" }] : []),
+                { value: "returned", label: "Return part" },
+              ]}/>
+              {options.items.length > 0 ? <Select label="Inventory item" name="sku" required options={
+                [...new Map([...selectedParts, ...options.items].map(item => [String(item.sku), item])).values()].map(item => ({
+                  value: String(item.sku), label: `${String(item.sku)} · ${String(item.name ?? item.itemName)}`,
+                }))
+              }/> : <Field label="Part SKU" name="sku" maxLength={64} required/>}
               <Field label="Quantity" name="quantity" type="number" min="0.001" step="0.001" required/>
               <Field label="Unit cost (for issues)" name="unitCost" type="number" min="0" step="0.0001"/>
               <Field label="Warehouse location" name="location" required/>
@@ -1123,15 +1138,14 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
               <div className="sm:col-span-2"><Button type="submit" disabled={busy}>Record inventory movement</Button></div>
             </form>}
             {canManage && (selectedOrderStatus === "in_progress" || selectedOrderStatus === "completed") && <form className="mt-3 grid gap-2 sm:grid-cols-2"
-              onSubmit={submit(async (values) => {
-                await api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/costs`, {
-                  method: "POST", headers: { "content-type": "application/json" },
-                  body: JSON.stringify({
-                    costType: values.costType, description: values.description, amount: values.amount,
-                    idempotencyKey: crypto.randomUUID(),
-                  }),
-                });
-              }, "Maintenance cost entry recorded.")}>
+              onSubmit={event => {
+                event.preventDefault();
+                const values = formValues(event.currentTarget);
+                void submitMaintenanceWrite(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/costs`, {
+                  costType: values.costType, description: String(values.description).trim(),
+                  amount: normalizeOperationDecimal(String(values.amount).trim(), 4),
+                }, "Maintenance cost entry recorded.");
+              }}>
               <Select label="Cost type" name="costType" required options={[{ value: "labor", label: "Labor" },{ value: "other", label: "Other" }]}/>
               <Field label="Amount" name="amount" type="number" min="0" step="0.0001" required/>
               <label className="text-xs font-semibold sm:col-span-2">Description<input name="description" required className="mt-1 h-9 w-full rounded-md border px-2"/></label>

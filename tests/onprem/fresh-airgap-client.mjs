@@ -243,6 +243,28 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
     preventivePlanId: preventivePlan.id, preventiveSourceId: planSource.revisionId };
 }
 
+async function qualifyProductionFlow(cookie, assetId, projectId) {
+  const item = { sku: "AIRGAP-PRODUCTION-PART", location: "Production Store", bin: "P01" };
+  await request("/api/inventory", 201, { ...item, name: "Offline production fixture part", category: "Production",
+    unit: "ea", reorder: "0", onHand: "5", confirmed: true }, cookie);
+  const { data: job } = await request("/api/operations/production", 201, {
+    asset_id: assetId, project_id: projectId, job_code: "AIRGAP-PRODUCTION", title: "Offline production fixture", planned_qty: "3",
+  }, cookie);
+  const productionPath = `/api/operations/production/${job.id}/events`;
+  const event = (status, kind, fields = {}) => request(productionPath, status, {
+    kind, idempotencyKey: `airgap-production-${kind}`, ...fields,
+  }, cookie);
+  await event(409, "material", { ...item, quantity: "1.250" });
+  await event(201, "start");
+  const consumption = await event(201, "material", { ...item, quantity: "1.250" });
+  assert.equal((await event(200, "material", { ...item, quantity: "1.25" })).data.id, consumption.data.id);
+  await event(201, "progress", { quantity: "2.000" });
+  await event(409, "complete");
+  await event(201, "scrap", { quantity: "1.000" });
+  await event(201, "complete");
+  return { productionJobId: job.id, productionIssueId: consumption.data.id };
+}
+
 if (input.phase === "bootstrap") {
   const { data, cookie } = await request("/api/auth/bootstrap", 201, {
     email, password: input.password, displayName: "Offline QA administrator",
@@ -360,6 +382,7 @@ if (input.phase === "bootstrap") {
       }, cookie, "PUT");
       operational = { customerId: customer.id, projectId: project.id, equipmentId: equipment.id, workOrderId: maintenance.id,
         orderId: order.id, supplierId: supplier.id, reservationId: reservation.id, requisitionId: requisition.id, ...industrial,
+        ...await qualifyProductionFlow(operator.cookie, equipment.id, project.id),
         ...await completeCustomerAndService(cookie, operator.cookie, customerPath, equipment) };
     }
     console.log(JSON.stringify({ revisionId, operational }));
@@ -367,6 +390,17 @@ if (input.phase === "bootstrap") {
   const { data: inventory } = await request("/api/inventory", 200, undefined, cookie);
   assert.ok(inventory.items.some(item => item.sku === "AIRGAP-BOOT"));
   if (operational) {
+    assert.equal(inventory.items.find(item => item.sku === "AIRGAP-PRODUCTION-PART")?.onHand, "3.750");
+    const { data: jobs } = await request("/api/operations/production", 200, undefined, cookie);
+    const production = jobs.records.find(job => job.id === operational.productionJobId);
+    assert.equal(production.asset_id, operational.equipmentId);
+    assert.equal(production.project_id, operational.projectId);
+    assert.equal(production.status, "completed");
+    assert.equal(production.completed_qty, "2.000");
+    assert.equal(production.scrap_qty, "1.000");
+    const { data: history } = await request(`/api/operations/production/${production.id}/events`, 200, undefined, cookie);
+    assert.deepEqual(history.events.map(event => event.kind).sort(), ["complete", "material", "progress", "scrap", "start"]);
+    assert.equal(history.events.find(event => event.kind === "material").id, operational.productionIssueId);
     const { data: stored } = await request("/api/customers/" + operational.customerId, 200, undefined, cookie);
     assert.equal(stored.customer.code, "AIRGAP-CUSTOMER");
     assert.deepEqual(stored.facilities.map(facility => facility.code), ["PLANT-01"]);

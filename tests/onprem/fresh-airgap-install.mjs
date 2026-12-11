@@ -104,7 +104,7 @@ try {
   const now = Date.now();
   const issuedAt = new Date(now - 60_000).toISOString();
   const modules = baselineImage ? ["inventory", "projects", "engineering"] :
-    ["inventory", "projects", "engineering", "purchasing", "equipment", "telemetry", "crm", "field_service"];
+    ["inventory", "projects", "engineering", "purchasing", "equipment", "telemetry", "crm", "field_service", "production"];
   const claims = {
     version: 1, licenseId: randomUUID(), organizationId, licenseType: "air_gapped", tier: "test",
     seatLimit: baselineImage ? 2 : 3, modules, issuedAt, activatedAt: issuedAt,
@@ -155,7 +155,8 @@ try {
   db(["createdb", "-U", "cloudforge_admin", restored]);
   db(["pg_restore", "-U", "cloudforge_admin", "--exit-on-error", "-d", restored], backup);
   assert.equal(Number(sql("SELECT count(*) FROM schema_migrations;", restored)), baselineMigrationCount);
-  assert.equal(sql("SELECT sku FROM inventory_items;", restored), "AIRGAP-BOOT");
+  assert.equal(sql("SELECT sku FROM inventory_items ORDER BY sku;", restored),
+    operational ? "AIRGAP-BOOT\nAIRGAP-PRODUCTION-PART" : "AIRGAP-BOOT");
   assert.equal(sql("SELECT count(*) FROM organization_licenses;", restored), "1");
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), operational ? "3" : "1");
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
