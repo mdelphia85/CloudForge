@@ -167,6 +167,44 @@ function maintenanceActions(id, adminCookie, operator) {
   };
 }
 
+async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, maintenanceOrderId) {
+  const { data: procedure } = await request("/api/sop", 201, {
+    assetId, maintenanceOrderId, identifier: "AIRGAP-INSPECTION", title: "Offline fixture inspection",
+    department: "Fixture qualification", steps: [{ instruction: "Record the synthetic inspection observation." }],
+  }, operatorCookie);
+  const procedurePath = "/api/sop/" + procedure.revisionId;
+  const transition = (status, cookie, action, editVersion) =>
+    request(procedurePath, status, { action, editVersion }, cookie, "PATCH");
+  await transition(200, operatorCookie, "submit", 1);
+  await transition(403, operatorCookie, "approve", 2);
+  await transition(200, adminCookie, "approve", 2);
+  await transition(200, adminCookie, "publish", 3);
+  const selector = new URLSearchParams({ recordKind: "maintenance", recordId: maintenanceOrderId });
+  const { data: procedures } = await request("/api/sop?" + selector, 200, undefined, operatorCookie);
+  assert.ok(procedures.procedures.some(entry => entry.revision_id === procedure.revisionId));
+
+  const equipmentPath = "/api/operations/equipment/" + assetId;
+  const { data: telemetry } = await request(equipmentPath + "/telemetry", 200, undefined, operatorCookie);
+  const machineState = telemetry.tags.find(tag => tag.tagName === "machine_state");
+  assert.ok(machineState);
+  await request(equipmentPath + "/alarms", 201, {
+    tagId: machineState.id, name: "Offline fixture stop", condition: "equals", threshold: "stopped", severity: "high",
+  }, operatorCookie);
+  await request("/api/operations/telemetry/simulate", 200, { assetId, mode: "stopped" }, operatorCookie);
+  const { data: active } = await request(equipmentPath + "/alarms", 200, undefined, operatorCookie);
+  const alarm = active.alarms.find(entry => entry.name === "Offline fixture stop");
+  assert.equal(alarm.provider, "simulated");
+  const condition = { assetId, sourceAlarmId: alarm.id, controlledWorkflow: true, workType: "condition",
+    title: "Investigate synthetic stop", idempotencyKey: "airgap-fixture-alarm-intake" };
+  const { data: alertOrder } = await request("/api/operations/maintenance/work-orders", 201, condition, operatorCookie);
+  const { data: replay } = await request("/api/operations/maintenance/work-orders", 201, condition, operatorCookie);
+  assert.equal(alertOrder.id, replay.id);
+  await request(equipmentPath + "/alarms/" + alarm.id, 200, {}, operatorCookie);
+  const { data: diagnosticDenial } = await request("/api/diagnostics", 403, undefined, operatorCookie);
+  assert.equal(diagnosticDenial.code, "DIAGNOSTICS_TLS_REQUIRED");
+  return { procedureId: procedure.revisionId, alertOrderId: alertOrder.id, alarmId: alarm.id };
+}
+
 if (input.phase === "bootstrap") {
   const { data, cookie } = await request("/api/auth/bootstrap", 201, {
     email, password: input.password, displayName: "Offline QA administrator",
@@ -229,6 +267,7 @@ if (input.phase === "bootstrap") {
         assetId: equipment.id, projectId: project.id, title: "Offline equipment inspection", controlledWorkflow: true,
         idempotencyKey: "airgap-fixture-maintenance-intake",
       }, operator.cookie);
+      const industrial = await qualifyIndustrialWorkflows(cookie, operator.cookie, equipment.id, maintenance.id);
       const work = maintenanceActions(maintenance.id, cookie, operator);
       await work.attempt(409, "start");
       await work.change("review", "under_review");
@@ -282,7 +321,7 @@ if (input.phase === "bootstrap") {
         revision: savedSupplier.revision, name: savedSupplier.name, leadTimeDays: 4, isActive: false,
       }, cookie, "PUT");
       operational = { customerId: customer.id, projectId: project.id, equipmentId: equipment.id, workOrderId: maintenance.id,
-        orderId: order.id, supplierId: supplier.id, reservationId: reservation.id, requisitionId: requisition.id,
+        orderId: order.id, supplierId: supplier.id, reservationId: reservation.id, requisitionId: requisition.id, ...industrial,
         ...await completeCustomerAndService(cookie, operator.cookie, customerPath, equipment) };
     }
     console.log(JSON.stringify({ revisionId, operational }));
@@ -296,12 +335,17 @@ if (input.phase === "bootstrap") {
     assert.deepEqual(stored.contacts.map(contact => contact.email), ["offline-contact@example.test"]);
     assert.deepEqual(stored.projects.map(project => project.id).sort(), [operational.projectId, operational.convertedProjectId].sort());
     assert.deepEqual(stored.equipment.map(equipment => equipment.id), [operational.equipmentId]);
-    assert.deepEqual(stored.maintenance.map(order => order.id), [operational.workOrderId]);
+    assert.deepEqual(stored.maintenance.map(order => order.id).sort(), [operational.workOrderId, operational.alertOrderId].sort());
     const { data: orderDetail } = await request("/api/operations/maintenance/work-orders/" + operational.workOrderId, 200, undefined, cookie);
     assert.equal(orderDetail.workOrder.status, "closed");
     assert.equal(orderDetail.workOrder.totalCost, "0.0000");
     assert.equal(orderDetail.reservations.find(reservation => reservation.id === operational.reservationId)?.status, "released");
     assert.equal(orderDetail.purchaseRequests.find(requisition => requisition.id === operational.requisitionId)?.status, "received");
+    assert.ok(orderDetail.procedures.some(procedure => procedure.id === operational.procedureId));
+    const { data: alertOrder } = await request("/api/operations/maintenance/work-orders/" + operational.alertOrderId, 200, undefined, cookie);
+    assert.equal(alertOrder.workOrder.source_alarm_id, operational.alarmId);
+    const { data: alarms } = await request("/api/operations/equipment/" + operational.equipmentId + "/alarms", 200, undefined, cookie);
+    assert.ok(alarms.alarms.find(alarm => alarm.id === operational.alarmId && alarm.provider === "simulated")?.acknowledgedAt);
     const savedQuote = stored.quotes.find(quote => quote.id === operational.quoteId);
     assert.equal(stored.opportunities.find(opportunity => opportunity.id === operational.opportunityId)?.stage, "won");
     assert.equal(savedQuote.status, "accepted");

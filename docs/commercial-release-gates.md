@@ -1938,6 +1938,19 @@ per process with a declared total of 16. Both replicas served 214
 measured requests, and the same limits were confirmed after restart.
 See `replica-pool-contract-local/pool.jsonl`.
 
+The corrected capacity run 48609672198 tested
+`be05fb602d4a8c904695b204b3c58f7fd3769244` with PostgreSQL 18.7
+and four hosted CPUs. The 50-, 100- and 200-client single-replica
+windows with 10 connections measured 170 ms, 370 ms and 724 ms P95.
+The 200-client repeat measured 746 ms. The two windows with a verified
+16-connection pool measured 769 ms and 817 ms. With two replicas and
+five connections each, the 200-client windows measured 681 ms and
+702 ms at 397 and 391 requests per second, compared with 347 and 342
+requests per second on one replica with 10 connections. Each window
+reconciled and recorded zero unexpected errors. The 200-client P95
+objective remains open and these runs do not establish sustained capacity.
+[Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/48609672198)
+
 ### Fresh installation, customer service and maintenance reconciliation
 
 The expanded first-customer fixture exercises staff and customer
@@ -1971,3 +1984,55 @@ A local checksum-verified age 1.4 test verified encrypted recovery with
 the configured identity, rejected a different private identity and
 confirmed that an unsupported recipient cannot create a backup.
 [Exact-commit CI logs](https://github.com/mdelphia85/CloudForge/actions/runs/48607125460)
+
+Run 48609683664 tested `be05fb602d4a8c904695b204b3c58f7fd3769244`.
+The isolated encrypted backup and restoration recovered the customer
+agreement attachment with its checksum and audit record and reconciled
+the linked maintenance materials. Four required jobs passed. The
+on-premises job reached the agreement draft browser screen and then
+hit the job timeout. The subsequent browser fixture bounds its waits
+and verifies the draft-save and upload responses before advancing.
+The cancelled run does not qualify the full browser or container workflow.
+[Exact-commit CI logs](https://github.com/mdelphia85/CloudForge/actions/runs/48609683664)
+
+### Encrypted restoration and simulated industrial workflow
+
+The local first-customer run used a PostgreSQL 18.7 standalone app and
+streamed a real `pg_dump` through age 1.4 using the supported X25519
+recipient. It authenticated the encrypted archive and streamed it to
+`pg_restore` against an empty PostgreSQL 18.7 database. The 584,535-byte
+archive restored the closed maintenance order, separate completion and
+verification actors, released reservation, received requisition, two
+cost events balancing to 0.0000, and 5.000 units of inventory. The restored
+application also returned the accepted quote, completed service records,
+published warranty and identical agreement document.
+
+The same procedure approved and published a maintenance SOP, resolved its
+effective revision through the work order, created and acknowledged a
+simulated stop alarm, and replayed the condition-based work request without
+duplication. The restored app returned the SOP, alarm and linked request.
+The isolated HTTP deployment returned a TLS-required denial for Remote
+Diagnostics. This run used a scanner fixture and simulated telemetry.
+The hardware commissioning and secure diagnostic deployment exercises
+remain separately tracked. See `fresh-offline-industrial-restore-local.log`.
+
+### Tenant-scoped read connections
+
+Production resources, maintenance options and project planning now share
+one tenant-scoped application transaction for each response. Project
+planning still checks ownership or assignment before returning data and
+applies the existing viewer service-record restriction. The test caps
+each authenticated licensed operation at three PostgreSQL checkouts,
+including the session and license checks. It also verifies authorization
+denials for an unrelated tenant and an unassigned viewer. The 38-test
+focused PostgreSQL regression passed with Node deprecations treated as
+errors. See `scoped-planning-checkouts.log`.
+
+The first matched local 200-client comparison measured 1,523 ms P95
+before grouping the reads and 1,564 ms after grouping. A further trial
+grouped the production resource statements into one database round
+trip and measured 1,961 ms P95. The candidate retains the sequential
+reads within one checkout. The local trials leave the latency
+objective open. Connection-pool measurements and route timings remain
+in `scoped-reads-baseline-local`, `scoped-reads-follow-up-local`,
+and `production-read-batch-local`.

@@ -997,21 +997,19 @@ export async function generateDueMaintenanceWorkOrders(user: AuthenticatedUser) 
 
 export async function maintenanceOptions(user: AuthenticatedUser) {
   requireOperationsRole(user);
-  const [equipment, users, items, projects] = await Promise.all([
-    getPool().query(
+  return inTransaction(async client => {
+    const equipment = await client.query(
       "SELECT id,asset_tag AS \"assetTag\",name FROM engineering_assets WHERE status<>'retired' ORDER BY asset_tag LIMIT 500",
-    ),
-    getPool().query(
+    );
+    const users = await client.query(
       `SELECT u.id,u.display_name AS "displayName",m.role
          FROM users u JOIN organization_memberships m ON m.user_id=u.id
         WHERE u.is_active AND m.organization_id=$1
         ORDER BY u.display_name,u.id LIMIT 500`,
       [user.organizationId],
-    ),
-    getPool().query(
-      "SELECT sku,name,unit FROM inventory_items WHERE is_active ORDER BY sku LIMIT 500",
-    ),
-    getPool().query("SELECT id,code,name FROM projects ORDER BY code LIMIT 500"),
-  ]);
-  return { equipment: equipment.rows, users: users.rows, items: items.rows, projects: projects.rows };
+    );
+    const items = await client.query("SELECT sku,name,unit FROM inventory_items WHERE is_active ORDER BY sku LIMIT 500");
+    const projects = await client.query("SELECT id,code,name FROM projects ORDER BY code LIMIT 500");
+    return { equipment: equipment.rows, users: users.rows, items: items.rows, projects: projects.rows };
+  });
 }

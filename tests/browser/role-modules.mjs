@@ -138,6 +138,8 @@ async function auditBrandControls(page, root) {
 async function verifyCustomerAgreementBrand(adminContext) {
   const writerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const approver = await adminContext.newPage();
+  writerContext.setDefaultTimeout(30_000);
+  approver.setDefaultTimeout(30_000);
   try {
     const writer = await writerContext.newPage();
     await signIn(writer, "operator@browser.example.test", password);
@@ -161,7 +163,13 @@ async function verifyCustomerAgreementBrand(adminContext) {
     const save = draft.getByRole("button", { name: "Save agreement draft", exact: true });
     await auditBrandControls(writer, draft);
     await captureCompactBrand(writer, "customer-agreement-draft", "Customers & CRM", save);
+    const draftSaved = writer.waitForResponse(response => response.request().method() === "PATCH"
+      && new URL(response.url()).pathname.endsWith("/agreements")
+      && response.request().postDataJSON()?.action === "create", { timeout: 30_000 });
     await save.click();
+    const created = await draftSaved;
+    assert.equal(created.status(), 201, await created.text());
+    console.log("Agreement draft persisted.");
     await draft.getByRole("heading", { name: /BROWSER-WARRANTY/ }).waitFor();
     assert.equal(await draft.getByRole("button", { name: "Approve agreement revision", exact: true }).count(), 0);
     await draft.getByRole("button", { name: "View latest agreement revision", exact: true }).click();
@@ -169,10 +177,12 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await attachment.setInputFiles({
       name: "browser warranty.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic browser warranty file."),
     });
-    const uploaded = writer.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/revisions/1/files"));
+    const uploaded = writer.waitForResponse(response => response.request().method() === "POST"
+      && new URL(response.url()).pathname.endsWith("/revisions/1/files"), { timeout: 40_000 });
     await draft.getByRole("button", { name: "Upload agreement document", exact: true }).click();
     const uploadResponse = await uploaded;
     assert.equal(uploadResponse.status(), 201, await uploadResponse.text());
+    console.log("Agreement attachment uploaded and scanned.");
     await draft.getByRole("link", { name: "browser warranty.txt", exact: true }).waitFor();
 
     const approved = approver.getByRole("region", { name: "Contracts and warranties" });
@@ -184,7 +194,7 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await approved.getByText("Synthetic replacement-part terms", { exact: true }).waitFor();
     await approved.getByRole("link", { name: "browser warranty.txt", exact: true }).waitFor();
     const href = await approved.getByRole("link", { name: "browser warranty.txt", exact: true }).getAttribute("href");
-    const file = await adminContext.request.get(new URL(href, origin).href);
+    const file = await adminContext.request.get(new URL(href, origin).href, { timeout: 40_000 });
     assert.equal(file.status(), 200);
     assert.equal(await file.text(), "Synthetic browser warranty file.");
     assert.equal(await approved.getByLabel("Attach an agreement document", { exact: true }).count(), 0);

@@ -104,7 +104,7 @@ try {
   const now = Date.now();
   const issuedAt = new Date(now - 60_000).toISOString();
   const modules = baselineImage ? ["inventory", "projects", "engineering"] :
-    ["inventory", "projects", "engineering", "purchasing", "equipment", "crm", "field_service"];
+    ["inventory", "projects", "engineering", "purchasing", "equipment", "telemetry", "crm", "field_service"];
   const claims = {
     version: 1, licenseId: randomUUID(), organizationId, licenseType: "air_gapped", tier: "test",
     seatLimit: baselineImage ? 2 : 3, modules, issuedAt, activatedAt: issuedAt,

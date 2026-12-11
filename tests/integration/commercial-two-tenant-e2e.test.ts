@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import pg from "pg";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assertSafeTestDatabaseUrl } from "./database-guard";
 import {
   call, closeDatabases, hashToken, loadHandlers, ORIGIN, resetDatabase,
@@ -51,6 +52,7 @@ import * as purchaseStatus from "@/app/api/operations/purchase-orders/[id]/statu
 import * as purchaseReceive from "@/app/api/operations/purchase-orders/[id]/receive/route";
 import * as phaseOptions from "@/app/api/operations/phase3/options/route";
 import * as productionResources from "@/app/api/operations/production/resources/route";
+import * as projectPlanning from "@/app/api/operations/projects/[id]/planning/route";
 import * as workCenters from "@/app/api/operations/production/work-centers/route";
 import * as productionEvents from "@/app/api/operations/production/[id]/events/route";
 import * as sop from "@/app/api/sop/route";
@@ -390,6 +392,35 @@ it("lists operational workspace options and work centers for the selected organi
   expect(resourcesA.body.workCenters).toEqual(expect.arrayContaining([expect.objectContaining({ id: created.body.id })]));
   expect(resourcesB.status).toBe(200);
   expect(resourcesB.body.workCenters).toEqual([]);
+});
+
+it("keeps planning and operations reads within one tenant-scoped business checkout", async () => {
+  const { rows: [project] } = await testPool().query<{ id: string }>(
+    "SELECT id FROM projects WHERE organization_id=$1 AND code=$2",
+    [aOrg, projectCode],
+  );
+  const planning = (cookie: string) => call(req => projectPlanning.GET(req, { params: Promise.resolve({ id: project.id }) }), {
+    path: `/api/operations/projects/${project.id}/planning`, cookie,
+  });
+  const checkouts = vi.spyOn(pg.Pool.prototype, "connect");
+  try {
+    expect(await planning(a.admin.cookie)).toMatchObject({ status: 200, body: { project: { id: project.id }, tasks: [] } });
+    expect(checkouts.mock.calls.length).toBeLessThanOrEqual(3);
+    checkouts.mockClear();
+    expect((await planning(a.viewer.cookie)).status).toBe(403);
+    expect((await planning(bCookie)).status).toBe(404);
+    checkouts.mockClear();
+    const resources = await call(productionResources.GET, { path: "/api/operations/production/resources", cookie: bCookie });
+    expect(resources).toMatchObject({ status: 200, body: { workCenters: [], shifts: [], assignments: [], downtime: [] } });
+    expect(checkouts.mock.calls.length).toBeLessThanOrEqual(3);
+    checkouts.mockClear();
+    const options = await call(maintenanceOptions.GET, { path: "/api/operations/maintenance/options", cookie: a.admin.cookie });
+    expect(options.status).toBe(200);
+    expect(options.body.projects).toContainEqual({ id: project.id, code: projectCode, name: "Sanding Robot" });
+    expect(checkouts.mock.calls.length).toBeLessThanOrEqual(3);
+  } finally {
+    checkouts.mockRestore();
+  }
 });
 
 it("qualifies maintenance assignee selection, plan reassignment and persisted state", async () => {

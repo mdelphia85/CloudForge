@@ -1,4 +1,5 @@
 import "server-only";
+import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
@@ -117,10 +118,10 @@ export async function releaseReservation(id: string, user: AuthenticatedUser) {
   });
 }
 
-export async function getMaterialShortages(projectId?: string) {
+export async function getMaterialShortages(projectId?: string, database: Pick<PoolClient,"query"> = getPool()) {
   const params = projectId ? [projectId] : [];
   const filter = projectId ? "WHERE p.id=$1" : "";
-  const result = await getPool().query(
+  const result = await database.query(
     `WITH current_revisions AS (
        SELECT DISTINCT ON (project_id) id,project_id,status,revision_code FROM engineering_bom_revisions
        WHERE status IN ('approved','legacy') ORDER BY project_id,created_at DESC,id DESC
