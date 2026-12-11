@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  call, closeDatabases, itemBody, movementKey, resetDatabase, seedActors, testPool,
+  call, closeDatabases, itemBody, movementKey, ORIGIN, resetDatabase, seedActors, testPool,
   uniqueSuffix, type Actors, type Handlers,
 } from "./harness";
 import * as resources from "@/app/api/operations/[resource]/route";
@@ -18,6 +18,7 @@ import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/ro
 import * as checklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
 import * as parts from "@/app/api/operations/maintenance/work-orders/[id]/parts/route";
 import * as costs from "@/app/api/operations/maintenance/work-orders/[id]/costs/route";
+import * as costReport from "@/app/api/operations/analytics/maintenance-costs/route";
 import * as projectPlanning from "@/app/api/operations/projects/[id]/planning/route";
 import * as workCenters from "@/app/api/operations/production/work-centers/route";
 import * as shifts from "@/app/api/operations/production/shifts/route";
@@ -265,7 +266,7 @@ describe("Phase 4 equipment, maintenance, and telemetry", () => {
 
     const labor = await dynamicCall(costs.POST,{id:workOrderId},{
       method:"POST",cookie:actors.operator.cookie,
-      body:{costType:"labor",description:"Technician labor",amount:"25.0000",idempotencyKey:`${movementKey()}-phase4-cost`},
+      body:{costType:"labor",description:'=1+1, "Synthetic technician labor"',amount:"25.0000",idempotencyKey:`${movementKey()}-phase4-cost`},
     });
     expect(labor.status).toBe(201);
     expect((await dynamicCall(workOrder.GET,{id:workOrderId},{cookie:actors.viewer.cookie})).body.workOrder.totalCost).toBe("40.0000");
@@ -282,6 +283,32 @@ describe("Phase 4 equipment, maintenance, and telemetry", () => {
       expect.objectContaining({source:"maintenance work order",actual_total:"-5.0000"}),
       expect.objectContaining({source:"maintenance work order",actual_total:"25.0000"}),
     ]));
+    const postedDay = (await testPool().query<{ day: string }>(
+      "SELECT (created_at AT TIME ZONE 'UTC')::date::text AS day FROM maintenance_work_order_cost_events WHERE id=$1",
+      [labor.body.id],
+    )).rows[0].day;
+    const path = `/api/operations/analytics/maintenance-costs?assetId=${assetId}&from=${postedDay}&through=${postedDay}`;
+    const readReport = (cookie: string, url = path) => call(costReport.GET, { cookie, path: url });
+    const ledger = await readReport(actors.operator.cookie);
+    expect(ledger).toMatchObject({ status:200,body:{ count:3, total:"40.0000", material:"15.0000", labor:"25.0000", other:"0" } });
+    expect(ledger.body.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ workOrderId, category:"material", amount:"20.0000" }),
+      expect.objectContaining({ workOrderId, category:"material", amount:"-5.0000" }),
+      expect.objectContaining({ workOrderId, category:"labor", id:labor.body.id, postedAt:expect.stringMatching(/Z$/) }),
+    ]));
+    expect((await readReport(actors.viewer.cookie, path + "&format=csv")).status).toBe(403);
+    const download = await costReport.GET(new Request(ORIGIN + path + "&format=csv", { headers:{cookie:actors.admin.cookie} }));
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-type")).toContain("text/csv");
+    expect(download.headers.get("cache-control")).toBe("private, no-store");
+    expect(download.headers.get("content-disposition")).toContain("cloudforge-maintenance-costs.csv");
+    const csv = await download.text();
+    expect(csv).toContain(`"'=1+1, ""Synthetic technician labor""",25.0000,`);
+    expect(csv).toContain(",-5.0000,");
+    expect((await readReport(actors.operator.cookie, path.replace(assetId, secondAssetId))).body).toMatchObject({count:0,entries:[]});
+    expect((await readReport(actors.operator.cookie, path.replace(`from=${postedDay}`,"from=2000-01-01"))).body.code).toBe("INVALID_COST_WINDOW");
+    expect((await testPool().query("SELECT details FROM audit_events WHERE entity_id=$1 AND action='maintenance.costs.exported'",[assetId])).rows)
+      .toEqual([{ details:{ from:postedDay, through:postedDay, count:3 } }]);
 
     const job = await addResource(h,"production",{
       project_id:projectId,asset_id:assetId,job_code:`P4-JOB-${suffix}`,title:"Conveyor trial",planned_qty:"5",

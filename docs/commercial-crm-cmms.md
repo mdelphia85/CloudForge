@@ -254,3 +254,17 @@ provider contract returns step numbers in `stepNumbers`, for example
 `{"stepNumbers":[1]}`. CloudForge allows 20 draft requests per user and
 120 per organization per hour across SOP and maintenance assistance.
 Manual checklists and scheduling work with the provider unconfigured.
+
+## Equipment maintenance costs
+
+Select an asset in Equipment and maintenance and open **Equipment
+maintenance costs**. Choose an inclusive range of up to 366 UTC days.
+The report totals material, labor and other work-order costs as posted.
+Material returns reduce the material and net totals. The existing ledger
+has no currency field. Use these amounts with the currency conventions
+under which your organization recorded them.
+
+Administrators and operators with the Equipment entitlement can inspect
+the latest 100 entries and export up to 10,000 entries for the same asset
+and dates. The CSV includes ledger and work-order identifiers and each
+posting time. CloudForge records the export in the organization audit.

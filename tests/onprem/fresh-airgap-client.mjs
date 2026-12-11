@@ -203,6 +203,23 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
   const { data: procedures } = await request("/api/sop?" + selector, 200, undefined, operatorCookie);
   assert.ok(procedures.procedures.some(entry => entry.revision_id === procedure.revisionId));
 
+  const { data: planSource } = await request("/api/sop", 201, {
+    assetId, identifier: "AIRGAP-PREVENTIVE", title: "Offline preventive plan source",
+    steps: [{ instruction: "Review the synthetic inspection history.", check: "Record the review." }],
+  }, operatorCookie);
+  const sourcePath = "/api/sop/" + planSource.revisionId;
+  await request(sourcePath, 200, { action: "submit", editVersion: 1 }, operatorCookie, "PATCH");
+  await request(sourcePath, 200, { action: "approve", editVersion: 2 }, adminCookie, "PATCH");
+  await request(sourcePath, 200, { action: "publish", editVersion: 3 }, adminCookie, "PATCH");
+  await request("/api/operations/maintenance/plans/assist", 503, {
+    assetId, sourceId: planSource.revisionId, goal: "Select a fixture checklist step.",
+  }, operatorCookie);
+  const { data: preventivePlan } = await request("/api/operations/maintenance/plans", 201, {
+    assetId, name: "Reviewed offline preventive plan", triggerType: "calendar", intervalDays: 30,
+    nextDueAt: "2099-01-01T00:00:00Z", sourceSopRevisionId: planSource.revisionId, reviewed: true,
+    checklist: [{ label: "Record the review.", required: true }],
+  }, operatorCookie);
+
   const equipmentPath = "/api/operations/equipment/" + assetId;
   const { data: telemetry } = await request(equipmentPath + "/telemetry", 200, undefined, operatorCookie);
   const machineState = telemetry.tags.find(tag => tag.tagName === "machine_state");
@@ -222,7 +239,8 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
   await request(equipmentPath + "/alarms/" + alarm.id, 200, {}, operatorCookie);
   const { data: diagnosticDenial } = await request("/api/diagnostics", 403, undefined, operatorCookie);
   assert.equal(diagnosticDenial.code, "DIAGNOSTICS_TLS_REQUIRED");
-  return { procedureId: procedure.revisionId, alertOrderId: alertOrder.id, alarmId: alarm.id };
+  return { procedureId: procedure.revisionId, alertOrderId: alertOrder.id, alarmId: alarm.id,
+    preventivePlanId: preventivePlan.id, preventiveSourceId: planSource.revisionId };
 }
 
 if (input.phase === "bootstrap") {
@@ -362,6 +380,19 @@ if (input.phase === "bootstrap") {
     assert.equal(orderDetail.reservations.find(reservation => reservation.id === operational.reservationId)?.status, "released");
     assert.equal(orderDetail.purchaseRequests.find(requisition => requisition.id === operational.requisitionId)?.status, "received");
     assert.ok(orderDetail.procedures.some(procedure => procedure.id === operational.procedureId));
+    const { data: schedules } = await request("/api/operations/maintenance/plans", 200, undefined, cookie);
+    const schedule = schedules.plans.find(plan => plan.id === operational.preventivePlanId);
+    assert.equal(schedule.sourceSopRevisionId, operational.preventiveSourceId);
+    assert.equal(schedule.sourceCurrent, true);
+    assert.equal(schedule.isActive, true);
+    assert.equal(schedules.draftAssistanceAvailable, false);
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const costsPath = `/api/operations/analytics/maintenance-costs?assetId=${operational.equipmentId}&from=${from}&through=${today}`;
+    const { data: costs } = await request(costsPath, 200, undefined, cookie);
+    assert.equal(costs.total, "0.0000");
+    assert.equal(costs.count, 2);
+    assert.deepEqual(costs.entries.map(entry => entry.amount).sort(), ["-2.1250", "2.1250"]);
     const { data: alertOrder } = await request("/api/operations/maintenance/work-orders/" + operational.alertOrderId, 200, undefined, cookie);
     assert.equal(alertOrder.workOrder.source_alarm_id, operational.alarmId);
     const { data: alarms } = await request("/api/operations/equipment/" + operational.equipmentId + "/alarms", 200, undefined, cookie);

@@ -2156,6 +2156,53 @@ The review of the 320-pixel equipment screenshot found clipped connection
 text in the status cards. The cards now stack below 420 pixels and the
 browser checks that the status text stays inside its card at each width.
 
+### Exact candidate reference and connection-pool experiment
+
+The December 11 documentation checkpoint
+`f8ab6379da33ce744ccf46345aa6d5b4a55fd10a` passed all five jobs.
+The hosted logs confirm 57 unit, 216 PostgreSQL, six gateway and six
+antivirus tests. All 285 passed. The three final image scans reported
+zero findings. The browser uploaded 246 files including the screenshot
+index. The job exercised preloaded air-gap installation, offline renewal,
+TLS routing, recovery and rollback in its isolated environment.
+[Exact-commit CI](https://github.com/mdelphia85/CloudForge/actions/runs/48852808324)
+[Hosted screenshots](https://github.com/mdelphia85/CloudForge/actions/runs/48852808324/artifacts/16560076343)
+
+The two-CPU standalone experiment on `73c37a3a45879a73d1c9143e324d62f3b5e359ce`
+tested sharing the session and license checkout. The 30-second baseline
+200-client P95 results were 1,291 and 1,206 ms. The trial results were 1,232
+and 1,261 ms. Each window reconciled both tenants and recorded zero
+unexpected errors. The first baseline used 63.0 CPU-seconds over 31.3
+elapsed seconds and was throttled in 296 of 320 sampled cgroup periods.
+The change reduced checkouts but did not demonstrate a repeatable P95
+improvement, so the candidate retains the existing authorization path.
+The patch and metrics are preserved in `combined-auth-license-*` in the
+qualification evidence. The 500 ms objective and final endurance remain open.
+
+### Equipment maintenance cost reporting
+
+Equipment and maintenance now renders bounded, UTC-date-filtered totals
+from the posted maintenance ledger. Exact-decimal material, labor and other
+amounts reconcile with work-order and project records. Material returns
+reduce the total. An authorized CSV export includes ledger and work-order
+identifiers, uses private no-store headers and records an audit event.
+The ledger does not record a currency code.
+
+The focused PostgreSQL suite passed 32 tests. It exercised actual posted
+costs and returns, scoped empty states, date validation, CSV contents,
+spreadsheet formula neutralization, export audit, and tenant, role and
+entitlement denial. The controlled restore fixture recovered the exact
+preventive plan source and returned both maintenance cost entries with
+a zero net balance. See `maintenance-cost-report-integration.log` and
+`maintenance-cost-offline-restore.log`. Broader cost and financial
+reconciliation remains open.
+
+The Chromium fixture found low contrast in the table headings. The
+report uses the existing equipment table styling and passed the scoped
+axe checks, keyboard activation and all seven viewport widths. The
+authorized download matched the posted ledger. See
+`maintenance-cost-report-browser.log` and the inspected 320-pixel screenshot.
+
 ### Diagnostic authorization through a trusted TLS proxy
 
 A local production-mode standalone build behind a loopback TLS proxy

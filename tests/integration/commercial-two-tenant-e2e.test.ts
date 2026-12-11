@@ -38,6 +38,7 @@ import * as maintenancePlans from "@/app/api/operations/maintenance/plans/route"
 import * as maintenanceDraft from "@/app/api/operations/maintenance/plans/assist/route";
 import * as maintenanceScheduler from "@/app/api/operations/maintenance/scheduler/route";
 import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/route";
+import * as maintenanceCostReport from "@/app/api/operations/analytics/maintenance-costs/route";
 import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
 import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
 import * as workOrderChecklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
@@ -424,6 +425,30 @@ it("keeps planning and operations reads within one tenant-scoped business checko
   } finally {
     checkouts.mockRestore();
   }
+});
+
+it("restricts maintenance cost reports and exports to the entitled tenant and workforce roles", async () => {
+  const asset = await call(request => resources.POST(request,{params:Promise.resolve({resource:"assets"})}), {
+    path:"/api/operations/assets", method:"POST", cookie:a.admin.cookie,
+    body:{asset_tag:"COST-REPORT-TENANT-FIXTURE",name:"Cost report equipment",customer_site:"Synthetic test plant"},
+  });
+  expect(asset.status).toBe(201);
+  const day = new Date().toISOString().slice(0,10);
+  const path = `/api/operations/analytics/maintenance-costs?assetId=${asset.body.id}&from=${day}&through=${day}`;
+  const report = (cookie?: string) => call(maintenanceCostReport.GET,{path,cookie});
+  expect(await report(a.admin.cookie)).toMatchObject({status:200,body:{ count:0,entries:[] }});
+  expect((await report()).status).toBe(401);
+  expect((await report(a.viewer.cookie)).status).toBe(403);
+  for (const format of ["json", "csv"]) {
+    expect((await call(maintenanceCostReport.GET,{path:`${path}&format=${format}`,cookie:bCookie})).status).toBe(404);
+  }
+  const limited = await license(aOrg,3,["inventory"],5_000);
+  try {
+    expect(await report(a.admin.cookie)).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[limited]);
+  }
+  expect((await testPool().query("SELECT 1 FROM audit_events WHERE entity_id=$1 AND action='maintenance.costs.exported'",[asset.body.id])).rowCount).toBe(0);
 });
 
 it("qualifies maintenance assignee selection, plan reassignment and persisted state", async () => {

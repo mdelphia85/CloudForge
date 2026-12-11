@@ -686,6 +686,7 @@ try {
         assert.equal(await simulate.count(), role === "viewer" ? 0 : 1);
       }
       if (role === "viewer") {
+        assert.equal(await page.getByRole("heading", { name: "Equipment maintenance costs", exact: true }).count(), 0);
         const assigned = page.getByRole("combobox", { name: /^Open a work order/ });
         assert.equal(await assigned.locator("option").filter({ hasText: "Browser corrective work" }).count(), 0);
         await assigned.locator("option").filter({ hasText: "Browser assigned maintenance" }).waitFor({ state: "attached" });
@@ -723,6 +724,32 @@ try {
             assignedTo: viewerId, checklist: [{ label: "Inspect assigned fixture", required: true }] },
         });
         assert.equal(task.status(), 201);
+        const costJob = await context.request.post(origin + "/api/operations/maintenance/work-orders", {
+          headers: { Origin: origin }, data: { assetId: assignedAsset.id, title: "Browser cost ledger work order", workType: "corrective" },
+        });
+        assert.equal(costJob.status(), 201);
+        const { id: costJobId } = await costJob.json();
+        const workOrderPath = origin + "/api/operations/maintenance/work-orders/" + costJobId;
+        assert.equal((await context.request.patch(workOrderPath, { headers:{ Origin:origin }, data:{action:"start"} })).status(), 200);
+        const cost = await context.request.post(workOrderPath + "/costs", { headers:{ Origin:origin }, data:{
+          costType:"labor", description:"Synthetic browser technician labor", amount:"12.3456", idempotencyKey:"browser-cost-report-labor",
+        }});
+        assert.equal(cost.status(), 201);
+        const report = page.getByRole("region", { name: "Equipment maintenance costs", exact: true });
+        const runCosts = report.getByRole("button", { name: "Run cost report", exact: true });
+        await runCosts.focus();
+        await page.keyboard.press("Enter");
+        await report.getByRole("cell", { name: "Synthetic browser technician labor", exact: true }).waitFor();
+        await report.getByRole("cell", { name: "12.3456", exact: true }).waitFor();
+        const href = await report.getByRole("link", { name: "Export cost ledger CSV", exact: true }).getAttribute("href");
+        const exported = await context.request.get(new URL(href, origin).href);
+        assert.equal(exported.status(), 200);
+        assert.match(await exported.text(), /Synthetic browser technician labor",12\.3456,/);
+        await verifyWorkspaceWidth(page, "Maintenance cost report");
+        if (screenshots) {
+          await auditBrandControls(page, report);
+          await captureCompactBrand(page, "maintenance-cost-report", "Equipment, maintenance & monitoring", runCosts);
+        }
 
         await page.goto(origin);
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();

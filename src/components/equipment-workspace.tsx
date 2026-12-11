@@ -9,6 +9,7 @@ import { formatDisplayLabel } from "@/lib/display-label";
 import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
 import LocalDictation from "@/components/local-dictation";
 import MaintenanceDraftAssistance from "@/components/maintenance-draft-assistance";
+import MaintenanceCostReport from "@/components/maintenance-cost-report";
 
 type Row = Record<string, unknown>;
 type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
@@ -1229,6 +1230,8 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
           </p>
         </Panel>
       </div>
+
+      {!monitoring && canManage && selectedAsset && <MaintenanceCostReport key={selectedAsset.id} assetId={selectedAsset.id} />}
 
       <p className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-600">
         Telemetry retains its simulator or gateway source, quality, ordering, observation, and receipt metadata. Stale, bad-quality, delayed, or disconnected samples are not represented as current live equipment status.

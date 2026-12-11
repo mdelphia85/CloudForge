@@ -382,3 +382,9 @@ pages and eight gateway interfaces. Six handler files, 12 methods and
 two isolated module lifecycles retain their existing qualification.
 The new route has controlled provider, PostgreSQL and browser evidence.
 Live provider and complete CMMS qualification remain open.
+
+The equipment maintenance cost report adds one handler and HTTP method.
+The matrix now matches 98 handler files, 137 HTTP methods, 13 pages and
+eight gateway interfaces. The new method has isolated PostgreSQL, browser
+and restore evidence. Six handler files, 12 methods and two isolated module
+lifecycles retain their existing qualification.
