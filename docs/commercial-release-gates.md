@@ -2180,3 +2180,8 @@ measured 786 ms and 790 ms. Every window reconciled with zero
 unexpected errors. These results leave the 500 ms objective open
 at 200 clients. A full-duration run remains outstanding.
 [Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/48767601015)
+
+
+### Hosted regression on 2026-12-11
+
+[CI run 48774110261](https://github.com/mdelphia85/CloudForge/actions/runs/48774110261) completed all five jobs successfully on `73c37a3a45879a73d1c9143e324d62f3b5e359ce`. The [PostgreSQL logs](https://github.com/mdelphia85/CloudForge/actions/runs/48774110261/job/149945425986) report 216 passing tests across 29 files, including password recovery, license enforcement, MFA recovery and upgrade/rollback. The [on-premises logs](https://github.com/mdelphia85/CloudForge/actions/runs/48774110261/job/149945425987) confirm offline HTTP activation and renewal and persistence after application restart, successful signature archive import (daily database 28196), rejection of a digest mismatch, and browser checks including SOP Builder, PLC Live Monitoring and Remote Diagnostics. These are hosted fixture results, not physical air-gap, trusted clock rollback, live industrial hardware or commercial acceptance. The representative 200-client latency and endurance requirements remain open; no managed staging deployment or independent review is implied. No release gate is closed solely by this regression. Repeat CI on the final candidate SHA.
