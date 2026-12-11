@@ -144,8 +144,8 @@ export default function Phase3Workspace() {
   const [dependencyType, setDependencyType] = useState<"task" | "milestone">("task");
   const [reservationKind, setReservationKind] = useState<"project" | "production_job" | "field_service_job">("project");
   const [busy, setBusy] = useState(false);
-  const receiptKeys = useRef(new Map<string, string>());
-  const pendingReceiptLines = useRef(new Set<string>());
+  const replayKeys = useRef(new Map<string, string>());
+  const pendingWrites = useRef(new Set<string>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -222,6 +222,7 @@ export default function Phase3Workspace() {
   const items = inventory;
   const jobs = overview.production ?? [];
   const serviceJobs = (overview.service ?? []).filter((row) => user?.role !== "viewer" || row.assigned_to === user.id);
+  const serviceIsOpen = service && (service.job as Row).status !== "completed";
   const users = team;
   const assets = overview.assets ?? [];
   const canEdit = user?.role === "admin" || user?.role === "operator";
@@ -270,11 +271,42 @@ export default function Phase3Workspace() {
     } finally { setBusy(false); }
   }
 
+  async function submitReplayableWrite(
+    form: HTMLFormElement, operation: string, namespace: string, fingerprint: string,
+    url: string, body: Row, success: string,
+  ) {
+    if (pendingWrites.current.has(operation)) return;
+    pendingWrites.current.add(operation);
+    try {
+      let storageKey: string | undefined;
+      let savedKey: string | null = null;
+      // Keep only a fingerprint and replay key in this tab, even if a committed response is lost before a reload.
+      try {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint));
+        storageKey = namespace + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,"0")).join("");
+        savedKey = sessionStorage.getItem(storageKey);
+      } catch { /* The open workspace still tracks retries when browser storage is unavailable. */ }
+      const key = replayKeys.current.get(fingerprint) ?? savedKey ?? crypto.randomUUID();
+      replayKeys.current.set(fingerprint, key);
+      if (storageKey) {
+        try { sessionStorage.setItem(storageKey, key); } catch { /* Keep the in-memory key. */ }
+      }
+      const result = await mutate(url, { ...body, idempotencyKey: key }, success);
+      if (result) {
+        replayKeys.current.delete(fingerprint);
+        if (storageKey) {
+          try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage may be disabled. */ }
+        }
+        form.reset();
+      }
+    } finally {
+      pendingWrites.current.delete(operation);
+    }
+  }
+
   async function receiveOrderLine(event: FormEvent<HTMLFormElement>, orderId: string, lineId: string) {
     event.preventDefault();
-    if (!user || pendingReceiptLines.current.has(lineId)) return;
-    pendingReceiptLines.current.add(lineId);
-
+    if (!user) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     const receipt = {
@@ -285,32 +317,25 @@ export default function Phase3Workspace() {
     const [whole, fraction = ""] = receipt.quantity.split(".");
     const quantity = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}`;
     const fingerprint = JSON.stringify([user.organizationId, user.id, orderId, { ...receipt, quantity }]);
-    try {
-      let storageKey: string | undefined;
-      let savedKey: string | null = null;
-      // Keep only a fingerprint and replay key in this tab, even if a committed response is lost before a reload.
-      try {
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint));
-        storageKey = "cloudforge.purchase-receipt." + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,"0")).join("");
-        savedKey = sessionStorage.getItem(storageKey);
-      } catch { /* The open workspace still tracks retries when browser storage is unavailable. */ }
-      const key = receiptKeys.current.get(fingerprint) ?? savedKey ?? crypto.randomUUID();
-      receiptKeys.current.set(fingerprint, key);
-      if (storageKey) {
-        try { sessionStorage.setItem(storageKey, key); } catch { /* Keep the in-memory key. */ }
-      }
-      const result = await mutate(`/api/operations/purchase-orders/${orderId}/receive`,
-        { ...receipt, idempotencyKey: key }, "Receipt posted to inventory.");
-      if (result) {
-        receiptKeys.current.delete(fingerprint);
-        if (storageKey) {
-          try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage may be disabled. */ }
-        }
-        form.reset();
-      }
-    } finally {
-      pendingReceiptLines.current.delete(lineId);
+    await submitReplayableWrite(form, lineId, "cloudforge.purchase-receipt.", fingerprint,
+      `/api/operations/purchase-orders/${orderId}/receive`, receipt, "Receipt posted to inventory.");
+  }
+
+  async function submitServiceWork(event: FormEvent<HTMLFormElement>,
+    endpoint: "updates" | "parts" | "installs", success: string) {
+    event.preventDefault();
+    if (!user || !serviceId) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const body = Object.fromEntries(Array.from(fields, ([name, entry]) => [name, String(entry).trim()]));
+    if (endpoint === "updates" && !body.status) delete body.status;
+    if (endpoint === "parts") {
+      const [whole, fraction = ""] = body.quantity.split(".");
+      body.quantity = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}`;
     }
+    const url = `/api/operations/service/${serviceId}/${endpoint}`;
+    const fingerprint = JSON.stringify([user.organizationId, user.id, url, body]);
+    await submitReplayableWrite(form, url, "cloudforge.field-service.", fingerprint, url, body, success);
   }
 
   const projectOptions = projects.map((row) => ({ value: String(row.id), label: `${value(row, "code")} · ${value(row, "name")}` }));
@@ -809,54 +834,47 @@ export default function Phase3Workspace() {
           <TextField name="notes" label="Work instructions"/>
           <div className="md:col-span-2"><Submit>Create work order</Submit></div>
         </form></Panel>}
-        <Panel title="Select field-service work order"><select value={serviceId} onChange={(event) => { setService(null); setServiceId(event.target.value); }} className="h-10 w-full rounded-md border bg-white px-2 text-sm">
+        <Panel title="Select field-service work order"><select aria-label="Field-service work order" value={serviceId} onChange={(event) => { setService(null); setServiceId(event.target.value); }} className="h-10 w-full rounded-md border bg-white px-2 text-sm">
           <option value="">Select a service job…</option>{serviceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select></Panel>
         {serviceId && service && <div className="grid gap-5 xl:grid-cols-2">
           <Panel title="Work order and updates"><div className="mb-3 text-sm font-semibold">{value(service.job as Row, "title")} · {value(service.job as Row, "status")}</div>
             <p className="mb-3 text-xs text-slate-500">{value(service.job as Row, "asset_tag")} · {value(service.job as Row, "asset_name")} · {value(service.job as Row, "customer_site")} · Assigned to {value(service.job as Row, "technician_name")}</p>
-            <form onSubmit={(event) => void sendForm(event, `/api/operations/service/${serviceId}/updates`, "Service update recorded.", (form) => ({
-              updateType: form.get("updateType"), ...(form.get("status") ? { status: form.get("status") } : {}), notes: form.get("notes"),
-            }))} className="grid gap-3 md:grid-cols-2">
+            {serviceIsOpen && <form onSubmit={(event) => void submitServiceWork(event, "updates", "Service update recorded.")} className="grid gap-3 md:grid-cols-2">
               <SelectField name="updateType" label="Update type" required options={[
                 { value: "note", label: "Note" }, { value: "outcome", label: "Outcome" }, { value: "status", label: "Status" },
               ]}/>
               <SelectField name="status" label="New status" options={[
                 { value: "scheduled", label: "Scheduled" }, { value: "in_progress", label: "In progress" }, { value: "completed", label: "Completed" },
               ]}/>
-              <TextField name="notes" label="Work notes" required/><div className="self-end"><Submit>Add update</Submit></div>
-            </form>
+              <TextField name="notes" label="Work notes" required/><div className="self-end"><Submit disabled={busy}>Add update</Submit></div>
+            </form>}
             <div className="mt-4"><Table rows={(service.updates as Row[]) ?? []} columns={[
               ["updateType","Type"],["status","Status"],["notes","Notes"],["actorName","Technician"],["createdAt","Recorded"],
             ]}/></div>
           </Panel>
-          <Panel title="Parts used and returned"><form onSubmit={(event) => void sendForm(event, `/api/operations/service/${serviceId}/parts`, "Part transaction posted to inventory.", (form) => ({
-            action: form.get("action"), sku: form.get("sku"), quantity: form.get("quantity"), location: form.get("location"), bin: form.get("bin"),
-            notes: form.get("notes"), idempotencyKey: crypto.randomUUID(),
-          }))} className="grid gap-3 md:grid-cols-2">
+          <Panel title="Parts used and returned">{serviceIsOpen && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">
             <SelectField name="action" label="Action" required options={[{ value: "used", label: "Used" }, { value: "returned", label: "Returned" }]}/>
             <SelectField name="sku" label="Inventory item" options={itemOptions} required/>
             <TextField name="quantity" label="Quantity" type="number" min="0.001" step="0.001" required/>
             <TextField name="location" label="Location" required/><TextField name="bin" label="Bin" required/><TextField name="notes" label="Notes"/>
-            <div className="md:col-span-2"><Submit>Record part transaction</Submit></div>
-          </form>
+            <div className="md:col-span-2"><Submit disabled={busy}>Record part transaction</Submit></div>
+          </form>}
           <div className="mt-4"><Table rows={(service.parts as Row[]) ?? []} columns={[
             ["action","Action"],["sku","SKU"],["itemName","Item"],["quantity","Qty"],["location","Location"],["bin","Bin"],["actorName","Technician"],
           ]}/></div></Panel>
           <Panel title="Approved PLC/HMI programs for this equipment"><Table rows={(service.approvedPrograms as Row[]) ?? []} columns={[
             ["kind","Type"],["title","Program"],["revision","Revision"],["fileName","File"],["sha256","SHA-256"],
           ]} actions={(row) => <a className="text-teal-700 underline" href={`/api/engineering/revisions/${row.revision_id}`}>Download</a>}/></Panel>
-          <Panel title="Record controller installation"><form onSubmit={(event) => void sendForm(event, `/api/operations/service/${serviceId}/installs`, "Installation record saved.", (form) => ({
-            revisionId: form.get("revisionId"), result: form.get("result"), notes: form.get("notes"), idempotencyKey: crypto.randomUUID(),
-          }))} className="grid gap-3 md:grid-cols-2">
+          {serviceIsOpen && <Panel title="Record controller installation"><form onSubmit={(event) => void submitServiceWork(event, "installs", "Installation record saved.")} className="grid gap-3 md:grid-cols-2">
             <SelectField name="revisionId" label="Approved release" required options={((service.approvedPrograms as Row[]) ?? []).map((row) => ({
               value: String(row.revision_id), label: `${formatDisplayLabel(value(row, "kind"))} · ${value(row, "title")} · rev ${value(row, "revision")}`,
             }))}/>
             <SelectField name="result" label="Installation outcome" required options={[
               { value: "installed", label: "Installed" }, { value: "failed", label: "Failed" }, { value: "rolled_back", label: "Rolled back" },
             ]}/>
-            <TextField name="notes" label="Installation notes"/><div className="self-end"><Submit>Record installation</Submit></div>
-          </form></Panel>
+            <TextField name="notes" label="Installation notes"/><div className="self-end"><Submit disabled={busy}>Record installation</Submit></div>
+          </form></Panel>}
           <Panel title="Installation history"><Table rows={(service.installs as Row[]) ?? []} columns={[
             ["document_title","Program"],["revision","Revision"],["result","Outcome"],["notes","Notes"],["technician","Technician"],["performed_at","Recorded"],
           ]}/></Panel>

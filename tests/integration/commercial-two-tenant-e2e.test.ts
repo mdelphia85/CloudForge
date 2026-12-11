@@ -19,6 +19,7 @@ import * as customerAgreements from "@/app/api/customers/[id]/agreements/route";
 import * as agreementUpload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/route";
 import * as agreementDownload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/[fileId]/route";
 import * as customerPortal from "@/app/api/customer-portal/route";
+import * as portalDocument from "@/app/api/customer-portal/agreements/[agreementId]/publications/[publication]/files/[fileId]/route";
 import * as inviteAccept from "@/app/api/organization-invitations/accept/route";
 import * as organizationInvitations from "@/app/api/organizations/invitations/route";
 import * as portalMfaSetup from "@/app/api/auth/mfa/setup/route";
@@ -1707,17 +1708,31 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const otherSummary = await changeAgreement(other,a.operator.cookie,{...agreementTerms,code:"OTHER-COVERAGE"});
     expect(ownSummary.status).toBe(201);
     expect(otherSummary.status).toBe(201);
-    const publication = {action:"publish",id:ownSummary.body.id,version:2,revision:1,summary:"Customer-approved coverage summary"};
+    const uploadForPublication = (name: string, version: number, body: string) => agreementUpload.POST(new Request(
+      ORIGIN + `${agreementsPath}/${ownSummary.body.id}/revisions/1/files`, { method: "POST", body,
+        headers: { cookie: a.operator.cookie, origin: ORIGIN, "x-file-name": name, "x-agreement-version": String(version) },
+      },
+    ), { params: Promise.resolve({ id: mine, agreementId: ownSummary.body.id, revision: "1" }) });
+    const sharedContent = "Approved customer warranty attachment.\n";
+    const uploadShared = await uploadForPublication("customer-coverage.txt", 1, sharedContent);
+    expect(uploadShared.status).toBe(201);
+    const sharedFile = await uploadShared.json();
+    const uploadHidden = await uploadForPublication("internal-calculation.txt", 2, "Unpublished staff calculation");
+    expect(uploadHidden.status).toBe(201);
+    const hiddenFile = await uploadHidden.json();
+    const publication = {action:"publish",id:ownSummary.body.id,version:4,revision:1,
+      summary:"Customer-approved coverage summary",attachment_ids:[sharedFile.id]};
     expect((await changeAgreement(mine,a.admin.cookie,{...publication,version:1})).status).toBe(409);
-    for (const [account,id] of [[mine,ownSummary.body.id],[other,otherSummary.body.id]]) {
-      expect((await changeAgreement(account,a.admin.cookie,{action:"approve",id,version:1})).status).toBe(200);
-    }
-    expect((await changeAgreement(other,a.admin.cookie,{...publication,id:otherSummary.body.id,summary:"Other customer coverage summary"})).status).toBe(200);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"approve",id:ownSummary.body.id,version:3})).status).toBe(200);
+    expect((await changeAgreement(other,a.admin.cookie,{action:"approve",id:otherSummary.body.id,version:1})).status).toBe(200);
+    expect((await changeAgreement(other,a.admin.cookie,{...publication,id:otherSummary.body.id,version:2,attachment_ids:[],
+      summary:"Other customer coverage summary"})).status).toBe(200);
     expect((await changeAgreement(mine,a.operator.cookie,publication)).status).toBe(403);
     expect((await changeAgreement(mine,bCookie,publication)).status).toBe(404);
     expect((await changeAgreement(other,a.admin.cookie,publication)).status).toBe(404);
     expect((await changeAgreement(mine,a.admin.cookie,{...publication,revision:2})).status).toBe(409);
     expect((await changeAgreement(mine,a.admin.cookie,{...publication,summary:" "})).status).toBe(400);
+    expect((await changeAgreement(mine,a.admin.cookie,{...publication,attachment_ids:[privateFile.id]})).status).toBe(404);
     const competing = await Promise.all([changeAgreement(mine,a.admin.cookie,publication),changeAgreement(mine,a.admin.cookie,publication)]);
     expect(competing.map(r=>r.status).sort()).toEqual([200,409]);
     const change = (cookie: string, body: object, id=mine) => call(
@@ -1747,10 +1762,18 @@ it("keeps a customer invitation and authenticator session confined to the grante
     portalUserId = signedIn.body.user.id as string;
     const read = (cookie: string) => call(customerPortal.GET,{path:"/api/customer-portal",cookie});
     const initialCookie = signedIn.sessionCookie!;
+    const publicationNumber = "5";
+    const portalPath = (fileId: string, agreementId = ownSummary.body.id as string, published = publicationNumber) =>
+      `/api/customer-portal/agreements/${agreementId}/publications/${published}/files/${fileId}`;
+    const downloadPublication = (cookie: string, fileId: string, agreementId = ownSummary.body.id as string, published = publicationNumber) =>
+      portalDocument.GET(new Request(ORIGIN + portalPath(fileId,agreementId,published), { headers: { cookie } }), {
+        params: Promise.resolve({ agreementId, publication: published, fileId }),
+      });
     expect((await read(a.admin.cookie)).status).toBe(401);
     expect((await call(inventory.GET,{path:"/api/inventory",cookie:initialCookie})).status).toBe(401);
     expect((await call(organization.GET,{path:"/api/auth/organization",cookie:initialCookie})).status).toBe(401);
     expect((await read(initialCookie)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
+    expect((await downloadPublication(initialCookie,sharedFile.id)).status).toBe(403);
     const enrolled = await call(portalMfaSetup.POST,{
       path:"/api/auth/mfa/setup",method:"POST",cookie:initialCookie,body:{password:STRONG_PASSWORD},
     });
@@ -1769,27 +1792,91 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});
     expect(portal.body.equipment.map((item:{id:string})=>item.id)).toEqual([mineAsset]);
     expect(portal.cacheControl).toBe("private, no-store");
-    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|Staff-only warranty notes|Other customer coverage summary|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY|staff-warranty.txt/);
+    expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|Staff-only warranty notes|Other customer coverage summary|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY|staff-warranty.txt|internal-calculation.txt/);
     expect((await agreementDownload.GET(new Request(ORIGIN + privatePath + "/" + privateFile.id, {
       headers: { cookie },
     }), { params: Promise.resolve({ ...privateParams, fileId: privateFile.id }) })).status).toBe(401);
     expect(portal.body.agreements).toEqual([{code:"OWN-COVERAGE",kind:"warranty",revision:1,summary:publication.summary,
-      effective_on:"2025-01-01",expires_on:"2099-12-31",renew_on:null,status:"active"}]);
+      effective_on:"2025-01-01",expires_on:"2099-12-31",renew_on:null,status:"active",
+      documents:[{name:"customer-coverage.txt",path:portalPath(sharedFile.id)}]}]);
+    expect((await downloadPublication(a.admin.cookie,sharedFile.id)).status).toBe(401);
+    expect((await downloadPublication(cookie,hiddenFile.id)).status).toBe(404);
+    expect((await downloadPublication(cookie,sharedFile.id,otherSummary.body.id,"3")).status).toBe(404);
+    const withoutCrm = await license(aOrg,6,allModules.filter(module=>module!=="crm"),60);
+    try {
+      const denied = await downloadPublication(cookie,sharedFile.id);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({code:"MODULE_NOT_LICENSED"});
+    } finally {
+      await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutCrm]);
+    }
+    const availableScannerPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+    if (!availableScannerPort) throw new Error("The portal document test requires a fixture scanner.");
+    process.env.CLOUDFORGE_CLAMAV_PORT = "0";
+    try {
+      const unavailable = await downloadPublication(cookie,sharedFile.id);
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.json()).toMatchObject({code:"ENGINEERING_SCANNER_UNAVAILABLE"});
+    } finally {
+      process.env.CLOUDFORGE_CLAMAV_PORT = availableScannerPort;
+    }
+    const downloaded = await downloadPublication(cookie,sharedFile.id);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get("cache-control")).toBe("private, no-store");
+    expect(await downloaded.text()).toBe(sharedContent);
     expect((await call(customerPortal.GET,{path:`/api/customer-portal?agreementsAfter=OWN-COVERAGE&customerId=${other}`,cookie})).body.agreements).toEqual([]);
-    expect((await changeAgreement(mine,cookie,{...publication,version:3})).status).toBe(401);
-    expect((await changeAgreement(mine,a.operator.cookie,{...agreementTerms,action:"revise",id:ownSummary.body.id,version:3})).status).toBe(200);
+    expect((await changeAgreement(mine,cookie,{...publication,version:5})).status).toBe(401);
+    expect((await changeAgreement(mine,a.operator.cookie,{...agreementTerms,action:"revise",id:ownSummary.body.id,version:5})).status).toBe(200);
     expect((await read(cookie)).body.agreements[0].revision).toBe(1);
-    expect((await changeAgreement(mine,a.admin.cookie,{action:"approve",id:ownSummary.body.id,version:4})).status).toBe(200);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"approve",id:ownSummary.body.id,version:6})).status).toBe(200);
     expect((await read(cookie)).body.agreements[0].revision).toBe(1);
-    expect((await changeAgreement(mine,a.admin.cookie,{...publication,version:5,revision:2,summary:"Replacement coverage"})).status).toBe(200);
+    const replacement = {...publication,version:7,revision:2,summary:"Replacement coverage"};
+    expect((await changeAgreement(mine,a.admin.cookie,replacement)).status).toBe(404);
+    const scanning = Promise.withResolvers<void>();
+    const finishScan = Promise.withResolvers<void>();
+    const gatedScanner = createServer(socket => {
+      socket.once("data", () => {
+        scanning.resolve();
+        void finishScan.promise.then(() => { socket.end("stream: OK\0"); });
+      });
+    });
+    await new Promise<void>((resolve,reject) => {
+      gatedScanner.once("error",reject).listen(0,"127.0.0.1",resolve);
+    });
+    const originalPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+    process.env.CLOUDFORGE_CLAMAV_PORT = String((gatedScanner.address() as AddressInfo).port);
+    const inFlight = downloadPublication(cookie,sharedFile.id);
+    try {
+      await Promise.race([scanning.promise, inFlight.then(async response => {
+        throw new Error("Expected the authorized download to reach the scanner, got " + response.status + ": " + await response.text());
+      })]);
+      expect((await changeAgreement(mine,a.admin.cookie,{...replacement,attachment_ids:[]})).status).toBe(200);
+      finishScan.resolve();
+      expect((await inFlight).status).toBe(404);
+    } finally {
+      finishScan.resolve();
+      await inFlight.catch(() => undefined);
+      await new Promise<void>(resolve => gatedScanner.close(() => resolve()));
+      if (originalPort === undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
+      else process.env.CLOUDFORGE_CLAMAV_PORT = originalPort;
+    }
+    expect((await downloadPublication(cookie,sharedFile.id)).status).toBe(404);
     expect((await read(cookie)).body.agreements).toMatchObject([{revision:2,summary:"Replacement coverage"}]);
-    expect((await changeAgreement(mine,a.admin.cookie,{action:"withdraw",id:ownSummary.body.id,version:6})).status).toBe(200);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"withdraw",id:ownSummary.body.id,version:8})).status).toBe(200);
     expect((await read(cookie)).body.agreements).toEqual([]);
-    expect((await changeAgreement(mine,a.admin.cookie,{...publication,version:7,revision:2})).status).toBe(200);
-    expect((await changeAgreement(mine,a.admin.cookie,{action:"archive",id:ownSummary.body.id,version:8})).status).toBe(200);
+    expect((await changeAgreement(mine,a.admin.cookie,{...replacement,version:9,attachment_ids:[]})).status).toBe(200);
+    expect((await changeAgreement(mine,a.admin.cookie,{action:"archive",id:ownSummary.body.id,version:10})).status).toBe(200);
     expect((await read(cookie)).body.agreements).toEqual([]);
     expect((await testPool().query("SELECT publication,revision FROM customer_agreement_publications WHERE agreement_id=$1 ORDER BY publication",[ownSummary.body.id])).rows)
-      .toEqual([{publication:3,revision:1},{publication:6,revision:2},{publication:8,revision:2}]);
+      .toEqual([{publication:5,revision:1},{publication:8,revision:2},{publication:10,revision:2}]);
+    expect((await testPool().query(`SELECT publication,revision,attachment_id FROM customer_agreement_portal_files
+      WHERE organization_id=$1 AND customer_id=$2 AND agreement_id=$3`,[aOrg,mine,ownSummary.body.id])).rows)
+      .toEqual([{publication:5,revision:1,attachment_id:sharedFile.id}]);
+    await expect(testPool().query(`INSERT INTO customer_agreement_portal_files
+      (organization_id,customer_id,agreement_id,publication,revision,attachment_id) VALUES($1,$2,$3,5,1,$4)`,
+    [aOrg,mine,ownSummary.body.id,hiddenFile.id])).rejects.toThrow("during agreement publication");
+    expect((await testPool().query(`SELECT count(*)::int AS count FROM audit_events
+      WHERE details->>'fileId'=$1 AND action='customer_portal.agreement_document_downloaded'`,[sharedFile.id])).rows[0].count).toBe(1);
     await expect(testPool().query("UPDATE customer_agreement_publications SET summary='overwritten' WHERE agreement_id=$1",[ownSummary.body.id])).rejects.toThrow();
     expect((await testPool().query("SELECT count(*)::int AS count FROM audit_events WHERE details->>'agreementId'=$1 AND action='customer.agreement.published'",[ownSummary.body.id])).rows[0].count).toBe(3);
     expect((await call(req => customerAgreements.GET(req,{params:Promise.resolve({id:mine})}),{

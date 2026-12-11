@@ -26,9 +26,12 @@ SELECT (SELECT count(*) FROM customer_agreements agreement
          JOIN customer_agreement_attachments f
            ON (f.organization_id,f.customer_id,f.agreement_id,f.revision)
               =(a.organization_id,a.customer_id,a.id,a.approved_revision)
+         JOIN customer_agreement_portal_files pf
+           ON (pf.organization_id,pf.customer_id,pf.agreement_id,pf.publication,pf.revision,pf.attachment_id)
+              =(a.organization_id,a.customer_id,a.id,a.portal_publication,f.revision,f.id)
          JOIN audit_events event ON event.organization_id=f.organization_id AND event.entity_id=f.customer_id
            AND event.details->>'fileId'=f.id::text AND event.action='customer.agreement.attachment_added'
         WHERE a.code='RESTORE-WARRANTY' AND f.file_name='restore-warranty.txt'
           AND f.file_data=decode('B00C','hex') AND f.sha256=encode(sha256(f.file_data),'hex')) AS recovered_documents,
-       (SELECT count(*) FROM pg_class WHERE relname IN ('customer_agreements','customer_agreement_revisions','customer_agreement_coverage','customer_agreement_publications','customer_agreement_attachments')
+       (SELECT count(*) FROM pg_class WHERE relname IN ('customer_agreements','customer_agreement_revisions','customer_agreement_coverage','customer_agreement_publications','customer_agreement_attachments','customer_agreement_portal_files')
            AND relrowsecurity AND relforcerowsecurity) AS protected_tables;

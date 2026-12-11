@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { verifyPurchaseReceiptRetry } from "./purchasing-retry.mjs";
+import { verifyFieldServiceRetry } from "./field-service-retry.mjs";
 import { verifyEffectiveProjectProcedure } from "./sop-effective.mjs";
 import { verifyMonitoringHealth } from "./plc-monitoring-health.mjs";
 
@@ -168,7 +169,7 @@ async function verifyCustomerAgreementBrand(adminContext) {
       && response.request().postDataJSON()?.action === "create", { timeout: 30_000 });
     await save.click();
     const created = await draftSaved;
-    assert.equal(created.status(), 201, await created.text());
+    assert.equal(created.status(), 201, "Agreement draft request");
     console.log("Agreement draft persisted.");
     await draft.getByRole("heading", { name: /BROWSER-WARRANTY/ }).waitFor();
     assert.equal(await draft.getByRole("button", { name: "Approve agreement revision", exact: true }).count(), 0);
@@ -181,9 +182,12 @@ async function verifyCustomerAgreementBrand(adminContext) {
       && new URL(response.url()).pathname.endsWith("/revisions/1/files"), { timeout: 40_000 });
     await draft.getByRole("button", { name: "Upload agreement document", exact: true }).click();
     const uploadResponse = await uploaded;
-    assert.equal(uploadResponse.status(), 201, await uploadResponse.text());
+    assert.equal(uploadResponse.status(), 201, "Agreement attachment request");
     console.log("Agreement attachment uploaded and scanned.");
-    await draft.getByRole("link", { name: "browser warranty.txt", exact: true }).waitFor();
+    const uploadedDocument = draft.getByRole("link", { name: "browser warranty.txt", exact: true });
+    const uploadedPath = await uploadedDocument.getAttribute("href");
+    assert.match(uploadedPath, /\/revisions\/1\/files\/[0-9a-f-]{36}$/);
+    const uploadedDocumentId = new URL(uploadedPath, origin).pathname.split("/").at(-1);
 
     const approved = approver.getByRole("region", { name: "Contracts and warranties" });
     await approved.getByRole("button", { name: "Load agreements", exact: true }).click();
@@ -203,13 +207,17 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await approved.getByRole("button", { name: "Share on customer portal", exact: true }).click();
     const summary = approved.getByLabel("Customer-facing summary", { exact: true });
     await summary.fill("Synthetic scheduled inspection coverage");
+    const documentChoice = approved.getByRole("checkbox", { name: "browser warranty.txt", exact: true });
+    assert.equal(await documentChoice.isChecked(), false);
+    await documentChoice.check();
     await auditBrandControls(approver, approved);
     await captureCompactBrand(approver, "customer-agreement-publication", "Customers & CRM", summary);
     const publication = approver.waitForResponse(response => response.request().method() === "PATCH"
       && response.url().endsWith("/agreements") && response.request().postDataJSON()?.action === "publish");
     await approved.getByRole("button", { name: "Publish agreement summary", exact: true }).click();
     const published = await publication;
-    assert.equal(published.status(), 200, await published.text());
+    assert.equal(published.status(), 200, "Agreement publication request");
+    assert.deepEqual(published.request().postDataJSON().attachment_ids, [uploadedDocumentId]);
     await approved.getByText("Portal publication · Revision 1", { exact: true }).waitFor();
     approver.once("dialog", dialog => dialog.accept());
     await approved.getByRole("button", { name: "Withdraw portal summary", exact: true }).click();
@@ -600,6 +608,11 @@ try {
       if (role === "viewer") {
         await page.getByRole("heading", { name: "Material availability and shortages", exact: true }).waitFor();
         await verifyWorkspaceWidth(page, "Phase 3 operations");
+        await verifyFieldServiceRetry(page, origin, "Browser assigned field service job", async control => {
+          if (screenshots) {
+            await captureCompactBrand(page, "field-service-work-order", "Phase 3 Operations", control);
+          }
+        });
       }
       if (role === "operator") {
         const reviewer = await browser.newContext();

@@ -2036,3 +2036,88 @@ reads within one checkout. The local trials leave the latency
 objective open. Connection-pool measurements and route timings remain
 in `scoped-reads-baseline-local`, `scoped-reads-follow-up-local`,
 and `production-read-batch-local`.
+
+### Customer-facing agreement documents
+
+Migration 039 makes agreement document publication explicit. A tenant
+administrator selects documents from the approved revision. The portal
+returns only those selections to the customer whose current grant
+authorizes that publication. A download verifies the checksum, scans
+the content, then rechecks the session, license, grant and active
+publication. Replacement, withdrawal and archival close earlier links.
+
+The local follow-up to `c1833ecce34bafc94090fe5ee52121e7f2107d14`
+passed 211 PostgreSQL tests with deprecations treated as errors. The
+three real-scanner-only cases require the hosted ClamAV fixture.
+The controlled scan race verified that replacement during a download
+denied delivery and left no successful-download audit. Chromium verified
+independent approval, keyboard selection, customer MFA, an identical
+download and withdrawal. All seven viewport widths and scoped axe
+checks passed. See `portal-final-integration.log` and
+`portal-publication-browser.log`.
+
+The agreement browser smoke reproduced the hosted stall after the draft
+and attachment had persisted. It now checks the upload response status
+without reading the browser response body, correlates the rendered link
+with the explicit publication request and compares the authorized
+download with the uploaded bytes. The repaired local Chromium run
+completed draft, upload, independent approval, publication and
+withdrawal at all seven widths. See
+`hosted-agreement-browser-repaired.log`. The smoke step has an explicit
+timeout, and independent container and offline package checks run first.
+[Hosted browser timeout on c1833ec](https://github.com/mdelphia85/CloudForge/actions/runs/48767606484)
+
+In a separate local first-customer run, an encrypted PostgreSQL 18.7
+restore recovered the exact selected document and verified its bytes
+and checksum. The archive took 159 ms to create. Restoring it to an
+empty database and reading the recovered business records through
+the authenticated application took 2,654 ms. The fixture used a
+controlled scanner, synthetic telemetry and local storage.
+See `portal-publication-encrypted-restore.log`.
+
+### Field Service work-order retries
+
+Migration 040 gives technician notes, outcomes and status changes a
+durable retry key. The existing work-order lock serializes simultaneous
+requests. A retry by the same authorized technician returns the original
+update, including after completion. Reusing a key for another payload or
+actor returns a conflict. Existing update history remains readable.
+
+Chromium dropped a committed response, reloaded the workspace and
+retried the same update. The workstation showed one note, completed
+the job and showed its read-only history. Scoped axe checks and all
+seven viewport widths passed. PostgreSQL verified concurrent retry,
+assignment denials, transition validation and persisted audit counts.
+The combined migration 039 and 040 local PostgreSQL suite passed 212
+tests. Three cases require the hosted ClamAV fixture.
+The isolated first-customer exercise also replayed the quote-converted
+and portal-requested jobs and reconciled their transition histories
+after an encrypted restore to an empty PostgreSQL 18.7 database.
+See `field-service-browser.log`, `field-service-replay-integration.log`
+and `field-service-offline-restore.log`. Field Service's complete
+commercial qualification remains open.
+
+### Diagnostic authorization through a trusted TLS proxy
+
+A local production-mode standalone build behind a loopback TLS proxy
+exercised the diagnostic lifecycle in PostgreSQL 18.7. A staff session
+without MFA and a request over direct HTTP each received HTTP 403.
+An operator received HTTP 409 when replaying a pending access request.
+After a separate administrator enabled the equipment and approved the
+request, the operator exported the simulated equipment report. The
+operator received HTTP 403 immediately after revocation and again
+after the application restarted. The database retained the revoked
+read-only session and six audit events. Hardware and customer network
+qualification remain open.
+See `diagnostics-tls-browser-independent.log`.
+
+### Capacity on c1833ec
+
+Run 48767601015 tested `c1833ecce34bafc94090fe5ee52121e7f2107d14`
+using PostgreSQL 18.7 and four hosted CPUs. Single-replica P95 at 50,
+100 and 200 clients was 209 ms, 413 ms and 840 ms. The 200-client
+repeat measured 830 ms. Two replicas with five connections each
+measured 786 ms and 790 ms. Every window reconciled with zero
+unexpected errors. These results leave the 500 ms objective open
+at 200 clients. A full-duration run remains outstanding.
+[Exact-commit capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/48767601015)

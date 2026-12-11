@@ -267,6 +267,8 @@ jobs:
               VALUES(tenant,owner_id,'customer.agreement.approved','customer',customer_id,jsonb_build_object('agreementId',agreement_id,'revision',1));
             INSERT INTO customer_agreement_publications(organization_id,customer_id,agreement_id,publication,revision,summary,published_by)
               VALUES(tenant,customer_id,agreement_id,2,1,'Customer-visible recovery warranty summary',owner_id);
+            INSERT INTO customer_agreement_portal_files(organization_id,customer_id,agreement_id,publication,revision,attachment_id)
+              VALUES(tenant,customer_id,agreement_id,2,1,agreement_file_id);
             UPDATE customer_agreements SET portal_publication=2,version=2
               WHERE organization_id=tenant AND id=agreement_id;
             INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
@@ -375,7 +377,7 @@ jobs:
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
           ' < tests/onprem/customer-agreement-recovery.sql)
-          test "$agreement" = '1|1|1|5'
+          test "$agreement" = '1|1|1|6'
           materials=$(docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
@@ -513,7 +515,7 @@ jobs:
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
           ' < tests/onprem/customer-agreement-recovery.sql)
-          test "$agreement" = '1|1|1|5'
+          test "$agreement" = '1|1|1|6'
           echo "Encrypted restore validated customer agreement approval, pending revision, document bytes and checksum, equipment coverage, portal publication and audit history."
           materials=$(docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
@@ -565,55 +567,6 @@ jobs:
           second=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3102:3000 cloudforge)
           database=$(docker compose ps -q postgres)
           NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second" "$database"
-
-      - name: Seed signed browser invitation license
-        env:
-          APP_ORIGIN: http://localhost:3000
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'JS'
-          import assert from "node:assert/strict";
-          import { execFileSync } from "node:child_process";
-          import { randomUUID, sign } from "node:crypto";
-          import { readFileSync } from "node:fs";
-          assert.equal(process.env.GITHUB_ACTIONS, "true");
-          assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
-          const {user:{id:owner,organizationId}} = JSON.parse(readFileSync("/tmp/cloudforge-bootstrap.json", "utf8"));
-          assert.match(organizationId, /^[0-9a-f-]{36}$/i);
-          const now = Date.now();
-          const issuedAt = new Date(now - 2 * 86400000).toISOString();
-          const expiresAt = new Date(now + 86400000).toISOString();
-          const licenseId = randomUUID();
-          const body = Buffer.from(JSON.stringify({ version: 1, licenseId, organizationId,
-            licenseType: "air_gapped", tier: "standard", seatLimit: 10, modules: ["inventory"],
-            issuedAt, activatedAt: issuedAt, expiresAt }));
-          const signature = sign(null, body, readFileSync("/tmp/cloudforge-ci-private.pem"))
-            .toString("base64url");
-          const psql = 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; exec psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1 "$@"';
-          execFileSync("docker", ["compose", "exec", "-T", "postgres", "sh", "-ec", psql, "sh",
-            "-v", "license_id=" + licenseId, "-v", "org=" + organizationId, "-v", "owner=" + owner,
-            "-v", "payload=" + body.toString("base64url"), "-v", "signature=" + signature,
-            "-v", "issued=" + issuedAt, "-v", "expires=" + expiresAt], {
-            input: "INSERT INTO organization_licenses(license_id,organization_id,signed_payload,signature,issued_at,activated_at,expires_at,installed_by) VALUES (:'license_id',:'org',:'payload',:'signature',:'issued',:'issued',:'expires',:'owner');",
-          });
-          JS
-
-      - name: Verify browser navigation and controls by role
-        run: |
-          set -euo pipefail
-          browser_tools="$RUNNER_TEMP/cloudforge-browser"
-          npm install --prefix "$browser_tools" playwright@1.65.1 axe-core@4.10.3
-          "$browser_tools/node_modules/.bin/playwright" install chromium
-          CLOUDFORGE_BRANDING_SCREENSHOTS="$RUNNER_TEMP/cloudforge-branding" \
-            CLOUDFORGE_AXE="$browser_tools/node_modules/axe-core/axe.min.js" \
-            CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
-      - name: Upload branding screenshots
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: cloudforge-branding
-          path: ${{ runner.temp }}/cloudforge-branding
-          if-no-files-found: ignore
 
       - name: Build traceable development rollback binary
         run: |
@@ -667,6 +620,89 @@ jobs:
           echo "Loaded image configuration, platform and filesystem layers match the pre-export images."
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
           node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
+
+      - name: Scan the on-premises container images
+        run: |
+          set -euo pipefail
+          scan_dir="$(mktemp -d)"
+          trap 'rm -rf "$scan_dir"' EXIT
+          scanner="$scan_dir/trivy_0.76.2_Linux-64bit.tar.gz"
+          curl --fail --silent --show-error --location \
+            -o "$scanner" https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf "$scanner" | sha256sum -c -
+          tar -xzf "$scanner" -C "$scan_dir" trivy
+          blocking_images=0
+          for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24; do
+            docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
+            "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
+              --scanners vuln --no-progress --format json --output "$scan_dir/report.json" "$image"
+            "$scan_dir/trivy" convert --format table "$scan_dir/report.json"
+            jq -ec --arg image "$image" '
+              select(.Metadata.OS.Family != null and .Metadata.OS.Family != "unknown") |
+              {image: $image, os: .Metadata.OS,
+               findings: ([.Results[]?.Vulnerabilities[]?] | group_by(.Severity) |
+                 map({key: .[0].Severity, value: length}) | from_entries)}
+            ' "$scan_dir/report.json"
+            jq -c '.Results[]? | .Target as $target | .Vulnerabilities[]? |
+              select(.Severity == "CRITICAL" or .Severity == "HIGH") |
+              {target: $target, id: .VulnerabilityID, severity: .Severity, package: .PkgName,
+               installed: .InstalledVersion, fixed: .FixedVersion, status: .Status, advisory: .PrimaryURL}' "$scan_dir/report.json"
+            if jq -e 'any(.Results[]?.Vulnerabilities[]?; .Severity == "CRITICAL" or .Severity == "HIGH")' "$scan_dir/report.json" >/dev/null; then
+              echo "High or critical vulnerabilities were reported for $image."
+              blocking_images=$((blocking_images + 1))
+            fi
+          done
+          test "$blocking_images" -eq 0
+
+      - name: Seed signed browser invitation license
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { randomUUID, sign } from "node:crypto";
+          import { readFileSync } from "node:fs";
+          assert.equal(process.env.GITHUB_ACTIONS, "true");
+          assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+          const {user:{id:owner,organizationId}} = JSON.parse(readFileSync("/tmp/cloudforge-bootstrap.json", "utf8"));
+          assert.match(organizationId, /^[0-9a-f-]{36}$/i);
+          const now = Date.now();
+          const issuedAt = new Date(now - 2 * 86400000).toISOString();
+          const expiresAt = new Date(now + 86400000).toISOString();
+          const licenseId = randomUUID();
+          const body = Buffer.from(JSON.stringify({ version: 1, licenseId, organizationId,
+            licenseType: "air_gapped", tier: "standard", seatLimit: 10, modules: ["inventory"],
+            issuedAt, activatedAt: issuedAt, expiresAt }));
+          const signature = sign(null, body, readFileSync("/tmp/cloudforge-ci-private.pem"))
+            .toString("base64url");
+          const psql = 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; exec psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1 "$@"';
+          execFileSync("docker", ["compose", "exec", "-T", "postgres", "sh", "-ec", psql, "sh",
+            "-v", "license_id=" + licenseId, "-v", "org=" + organizationId, "-v", "owner=" + owner,
+            "-v", "payload=" + body.toString("base64url"), "-v", "signature=" + signature,
+            "-v", "issued=" + issuedAt, "-v", "expires=" + expiresAt], {
+            input: "INSERT INTO organization_licenses(license_id,organization_id,signed_payload,signature,issued_at,activated_at,expires_at,installed_by) VALUES (:'license_id',:'org',:'payload',:'signature',:'issued',:'issued',:'expires',:'owner');",
+          });
+          JS
+
+      - name: Verify browser navigation and controls by role
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          browser_tools="$RUNNER_TEMP/cloudforge-browser"
+          npm install --prefix "$browser_tools" playwright@1.65.1 axe-core@4.10.3
+          "$browser_tools/node_modules/.bin/playwright" install chromium
+          CLOUDFORGE_BRANDING_SCREENSHOTS="$RUNNER_TEMP/cloudforge-branding" \
+            CLOUDFORGE_AXE="$browser_tools/node_modules/axe-core/axe.min.js" \
+            CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
+      - name: Upload branding screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cloudforge-branding
+          path: ${{ runner.temp }}/cloudforge-branding
+          if-no-files-found: ignore
 
       - name: Verify encrypted backup retention selection
         run: |
@@ -766,39 +802,6 @@ jobs:
             })().catch(e=>{console.error(e);process.exitCode=1});
           ' < /tmp/cloudforge-ci-licenses.json
           rm -f /tmp/cloudforge-ci-private.pem /tmp/cloudforge-ci-licenses.json
-
-      - name: Scan the on-premises container images
-        run: |
-          set -euo pipefail
-          scan_dir="$(mktemp -d)"
-          trap 'rm -rf "$scan_dir"' EXIT
-          scanner="$scan_dir/trivy_0.76.2_Linux-64bit.tar.gz"
-          curl --fail --silent --show-error --location \
-            -o "$scanner" https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
-          printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf "$scanner" | sha256sum -c -
-          tar -xzf "$scanner" -C "$scan_dir" trivy
-          blocking_images=0
-          for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24; do
-            docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
-            "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
-              --scanners vuln --no-progress --format json --output "$scan_dir/report.json" "$image"
-            "$scan_dir/trivy" convert --format table "$scan_dir/report.json"
-            jq -ec --arg image "$image" '
-              select(.Metadata.OS.Family != null and .Metadata.OS.Family != "unknown") |
-              {image: $image, os: .Metadata.OS,
-               findings: ([.Results[]?.Vulnerabilities[]?] | group_by(.Severity) |
-                 map({key: .[0].Severity, value: length}) | from_entries)}
-            ' "$scan_dir/report.json"
-            jq -c '.Results[]? | .Target as $target | .Vulnerabilities[]? |
-              select(.Severity == "CRITICAL" or .Severity == "HIGH") |
-              {target: $target, id: .VulnerabilityID, severity: .Severity, package: .PkgName,
-               installed: .InstalledVersion, fixed: .FixedVersion, status: .Status, advisory: .PrimaryURL}' "$scan_dir/report.json"
-            if jq -e 'any(.Results[]?.Vulnerabilities[]?; .Severity == "CRITICAL" or .Severity == "HIGH")' "$scan_dir/report.json" >/dev/null; then
-              echo "High or critical vulnerabilities were reported for $image."
-              blocking_images=$((blocking_images + 1))
-            fi
-          done
-          test "$blocking_images" -eq 0
 
       - name: Diagnostic logs on failure
         if: failure()

@@ -766,4 +766,40 @@ describe("Phase 3 cross-department workflows", () => {
       body: { ...installBody, idempotencyKey: movementKey() + "-unauthorized" },
     })).status).toBe(403);
   });
+
+  it("replays concurrent Field Service updates once and preserves closure after a lost response", async () => {
+    const post = (body: Record<string, unknown>, cookie = actors.viewer.cookie, id = serviceJobId) =>
+      dynamicCall(serviceUpdates.POST, { id }, { method: "POST", cookie, body });
+    const note = { updateType: "note", notes: "Technician recorded synthetic inspection results.", idempotencyKey: randomUUID() };
+    const unassigned = await addResource("service", {
+      project_id: projectId, asset_id: assetId, title: "Service retry authorization fixture",
+    }, actors.admin.cookie);
+    expect(unassigned.status).toBe(201);
+    expect((await post(note, actors.viewer.cookie, unassigned.body.id)).status).toBe(403);
+    expect(await post({ ...note, idempotencyKey: "short" })).toMatchObject({ status: 400, body: { code: "INVALID_KEY" } });
+    const submissions = await Promise.all([post(note), post(note)]);
+    expect(submissions.map(result => result.status).sort()).toEqual([200, 201]);
+    const created = submissions.find(result => result.status === 201)!;
+    expect(submissions.find(result => result.status === 200)?.body).toMatchObject({ id: created.body.id, replayed: true });
+    expect(await post({ ...note, notes: "Different synthetic note" })).toMatchObject({ status: 409, body: { code: "KEY_REUSED" } });
+    expect(await post(note, actors.operator.cookie)).toMatchObject({ status: 409, body: { code: "KEY_REUSED" } });
+
+    const statusChange = (status: string) => ({ updateType: "status", status, notes: `Synthetic transition to ${status}`, idempotencyKey: randomUUID() });
+    const complete = statusChange("completed");
+    expect(await post(complete)).toMatchObject({ status: 409, body: { code: "INVALID_TRANSITION" } });
+    for (const status of ["scheduled", "in_progress"]) expect((await post(statusChange(status))).status).toBe(201);
+    const closed = await post(complete);
+    expect(closed).toMatchObject({ status: 201, body: { status: "completed", replayed: false } });
+    expect(await post(complete)).toMatchObject({ status: 200, body: { id: closed.body.id, status: "completed", replayed: true } });
+    expect(await post({ ...note, idempotencyKey: randomUUID() })).toMatchObject({ status: 409, body: { code: "JOB_CLOSED" } });
+
+    const worklog = await dynamicCall(serviceWorklog.GET, { id: serviceJobId }, { cookie: actors.viewer.cookie });
+    expect(worklog.body.job).toMatchObject({ status: "completed" });
+    expect(worklog.body.updates).toHaveLength(5);
+    const auditEvents = await testPool().query<{ action: string; count: number }>(
+      "SELECT action,count(*)::int AS count FROM audit_events WHERE entity_id=$1 AND action IN ('field_service.note','field_service.status') " +
+        "GROUP BY action ORDER BY action", [serviceJobId],
+    );
+    expect(auditEvents.rows).toEqual([{ action: "field_service.note", count: 2 }, { action: "field_service.status", count: 3 }]);
+  });
 });

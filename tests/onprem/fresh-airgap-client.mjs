@@ -93,9 +93,10 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   });
   const finishService = async id => {
     for (const status of ["scheduled", "in_progress", "completed"]) {
-      await request(`/api/operations/service/${id}/updates`, 201, {
-        updateType: "status", status, notes: "Synthetic offline acceptance fixture",
-      }, operatorCookie);
+      const transition = { updateType: "status", status, notes: "Synthetic offline acceptance fixture", idempotencyKey: `airgap-${status}` };
+      const { data: saved } = await request(`/api/operations/service/${id}/updates`, 201, transition, operatorCookie);
+      const { data: replay } = await request(`/api/operations/service/${id}/updates`, 200, transition, operatorCookie);
+      assert.deepEqual(replay, { id: saved.id, status, replayed: true });
     }
   };
   await finishService(service.serviceJobId);
@@ -115,9 +116,19 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   });
   assert.equal(uploaded.status, 201, filePath);
   const attachment = await uploaded.json();
-  await request(agreementsPath, 200, { action: "approve", id: agreement.id, version: 2 }, adminCookie, "PATCH");
+  const customerFileName = "Offline published coverage.txt";
+  const customerFileContent = "Synthetic customer-visible warranty coverage";
+  const uploadedCustomerFile = await fetch(application + filePath, {
+    method: "POST",
+    headers: { Origin: origin, Cookie: operatorCookie, "x-file-name": encodeURIComponent(customerFileName), "x-agreement-version": "2" },
+    body: customerFileContent, signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal(uploadedCustomerFile.status, 201, filePath);
+  const customerAttachment = await uploadedCustomerFile.json();
+  await request(agreementsPath, 200, { action: "approve", id: agreement.id, version: 3 }, adminCookie, "PATCH");
   await request(agreementsPath, 200, {
-    action: "publish", id: agreement.id, version: 3, revision: 1, summary: "Published equipment coverage",
+    action: "publish", id: agreement.id, version: 4, revision: 1, summary: "Published equipment coverage",
+    attachment_ids: [customerAttachment.id],
   }, adminCookie, "PATCH");
 
   const { data: otherCustomer } = await request("/api/customers", 201, {
@@ -135,6 +146,15 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   const { data: overview } = await request("/api/customer-portal", 200, undefined, portalCookie);
   assert.deepEqual(overview.equipment.map(asset => asset.id), [equipment.id]);
   assert.deepEqual(overview.agreements.map(item => item.summary), ["Published equipment coverage"]);
+  const publicationPath = "/api/customer-portal/agreements/" + agreement.id + "/publications/5/files/";
+  assert.deepEqual(overview.agreements[0].documents, [{ name: customerFileName, path: publicationPath + customerAttachment.id }]);
+  const shared = await fetch(application + publicationPath + customerAttachment.id,
+    { headers: { Cookie: portalCookie }, signal: AbortSignal.timeout(10_000) });
+  assert.equal(shared.status, 200);
+  assert.equal(await shared.text(), customerFileContent);
+  const hidden = await fetch(application + publicationPath + attachment.id,
+    { headers: { Cookie: portalCookie }, signal: AbortSignal.timeout(10_000) });
+  assert.equal(hidden.status, 404);
   assert.doesNotMatch(JSON.stringify(overview), /Staff-only replacement terms|offline-staff warranty|Unrelated fixture/);
   await request(agreementsPath + "?agreement=" + agreement.id, 401, undefined, portalCookie);
   const rejected = await fetch(application + filePath + "/" + attachment.id,
@@ -355,6 +375,8 @@ if (input.phase === "bootstrap") {
     assert.equal(savedQuote.revisions.find(revision => revision.revision === 2).total, "35.91");
     for (const id of [operational.quoteServiceId, operational.serviceRequestId]) {
       assert.equal(stored.service.find(job => job.id === id)?.status, "completed");
+      const { data: worklog } = await request(`/api/operations/service/${id}/worklog`, 200, undefined, cookie);
+      assert.deepEqual(worklog.updates.map(update => update.status).sort(), ["completed", "in_progress", "scheduled"]);
     }
     const { data: agreements } = await request(`/api/customers/${operational.customerId}/agreements`, 200, undefined, cookie);
     assert.equal(agreements.agreements.find(agreement => agreement.id === operational.agreementId)?.published_revision, 1);

@@ -1,9 +1,10 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
-import { requireRole, type AuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, requireRole, type AuthenticatedUser } from "@/server/auth";
 import { listPublishedCustomerAgreements } from "@/server/customer-agreements";
 import { inTransaction } from "@/server/db";
+import { scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 import { HttpError } from "@/server/errors";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { issueOrganizationInvitation } from "@/server/organization-invitations";
@@ -42,7 +43,7 @@ async function permittedModules(client: PoolClient, organizationId: string) {
   if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
     return (await requireValidatedOrganizationLicense(client,organizationId)).claims.modules;
   }
-  return ["equipment","field_service"];
+  return ["crm","equipment","field_service"];
 }
 
 export async function getPortal(user: AuthenticatedUser, agreementsAfter: string | null) {
@@ -65,6 +66,52 @@ export async function getPortal(user: AuthenticatedUser, agreementsAfter: string
     const publication = await listPublishedCustomerAgreements(client,scope,agreementsAfter);
     return { account,facilities,equipment,requests,serviceEnabled,...publication };
   });
+}
+
+type PublishedDocument = { agreementId: string; publication: number; fileId: string };
+const publishedDocumentScope = `
+  FROM customer_agreements a JOIN customer_agreement_portal_files pf
+    ON (pf.organization_id,pf.customer_id,pf.agreement_id,pf.publication)
+      =(a.organization_id,a.customer_id,a.id,a.portal_publication)
+  JOIN customer_agreement_attachments f ON (f.organization_id,f.customer_id,f.agreement_id,f.revision,f.id)
+    =(pf.organization_id,pf.customer_id,pf.agreement_id,pf.revision,pf.attachment_id)
+  WHERE (a.organization_id,a.customer_id,a.id,a.portal_publication,f.id)=($1,$2,$3,$4,$5)
+    AND a.archived_at IS NULL`;
+
+async function portalDocumentParameters(client: PoolClient, user: AuthenticatedUser, document: PublishedDocument) {
+  if (!(await permittedModules(client,user.organizationId)).includes("crm")) {
+    throw new HttpError(403,"MODULE_NOT_LICENSED","Agreement documents require the CRM entitlement.");
+  }
+  const account = await requirePortalGrant(client,user);
+  return [user.organizationId,account.id,document.agreementId,document.publication,document.fileId];
+}
+
+export async function getPublishedAgreementDocument(user: AuthenticatedUser, document: PublishedDocument, request: Request) {
+  const stored = await inTransaction(async client => {
+    const params = await portalDocumentParameters(client,user,document);
+    const { rows: [file] } = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number }>(
+      `SELECT f.file_name,f.file_data,f.sha256,octet_length(f.file_data) AS bytes ${publishedDocumentScope} FOR SHARE OF a`, params,
+    );
+    if (!file) throw new HttpError(404,"AGREEMENT_DOCUMENT_NOT_FOUND","Published document not found.");
+    return file;
+  });
+  validateEngineeringFileIntegrity(stored.file_data,stored.sha256,stored.bytes);
+  await scanEngineeringFile(stored.file_data);
+  const authenticated = await getAuthenticatedUser(request,"customer");
+  if (!authenticated || authenticated.id !== user.id || authenticated.organizationId !== user.organizationId) {
+    throw new HttpError(401,"UNAUTHENTICATED","Sign in to continue.");
+  }
+  await inTransaction(async client => {
+    const params = await portalDocumentParameters(client,authenticated,document);
+    const stillPublished = await client.query(
+      `SELECT f.id ${publishedDocumentScope} AND f.sha256=$6 FOR SHARE OF a`, [...params,stored.sha256],
+    );
+    if (!stillPublished.rowCount) throw new HttpError(404,"AGREEMENT_DOCUMENT_NOT_FOUND","Published document not found.");
+    await audit(client,authenticated,"customer_portal.agreement_document_downloaded","customer",String(params[1]),{
+      ...document, sha256:stored.sha256,
+    });
+  });
+  return stored;
 }
 
 export async function submitPortalRequest(user: AuthenticatedUser, body: Record<string, unknown>) {

@@ -11,7 +11,7 @@ type PortalData = {
   equipment: { id: string; asset_tag: string; name: string; status: string; customer_facility_id: string | null }[];
   requests: { id: string; title: string; status: string; asset_tag: string; created_at: string }[];
   agreements: { code: string; kind: keyof typeof agreementKinds; revision: number; summary: string; status: string;
-    effective_on: string; expires_on: string; renew_on: string | null }[];
+    effective_on: string; expires_on: string; renew_on: string | null; documents?: { name: string; path: string }[] }[];
   nextAgreement: string | null;
   serviceEnabled: boolean;
 };
@@ -185,6 +185,11 @@ export default function CustomerPortal() {
                 <p>Revision {agreement.revision} · {agreement.status}</p>
                 <p>{agreement.effective_on} through {agreement.expires_on}{agreement.renew_on && ` · Renewal ${agreement.renew_on}`}</p>
                 <p className="mt-2 whitespace-pre-wrap break-words">{agreement.summary}</p>
+                {agreement.documents && <ul className="mt-2 space-y-1" aria-label="Published agreement documents">
+                  {agreement.documents.map(document => <li key={document.path} className="break-words">
+                    <a className="text-teal-900 underline" href={document.path}>{document.name}</a>
+                  </li>)}
+                </ul>}
               </li>)}</ul> : <p>No agreements have been shared.</p>}
             <div className="flex flex-wrap gap-2">
               <button className={button} disabled={busy} onClick={() => void run(() => loadPortal(null))}>

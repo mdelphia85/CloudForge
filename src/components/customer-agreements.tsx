@@ -44,6 +44,7 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
   const [selected, setSelected] = useState<{ agreement: Agreement; detail: Revision }>();
   const [editor, setEditor] = useState<{ agreement?: Agreement; detail?: Revision }>();
   const [publishing, setPublishing] = useState<string>();
+  const [publishFiles, setPublishFiles] = useState<Revision["files"]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -129,7 +130,7 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
 
   function transition(agreement: Agreement, action: "approve" | "archive" | "withdraw") {
     const confirmation = action === "archive" ? "Archive this agreement and remove it from the customer portal?" :
-      action === "withdraw" ? "Remove this agreement summary from the customer portal?" : null;
+      action === "withdraw" ? "Remove this agreement summary and its published documents from the customer portal?" : null;
     if (confirmation && !window.confirm(confirmation)) return;
     void run(async () => {
       await request("", { action, id: agreement.id, version: agreement.version });
@@ -143,13 +144,24 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
 
   function publish(event: FormEvent<HTMLFormElement>, agreement: Agreement) {
     event.preventDefault();
-    const summary = new FormData(event.currentTarget).get("summary");
+    const fields = new FormData(event.currentTarget);
+    const summary = fields.get("summary");
+    const attachment_ids = fields.getAll("attachment_ids");
     void run(async () => {
-      await request("", { action: "publish", id: agreement.id, version: agreement.version, revision: agreement.approved_revision, summary });
+      await request("", { action: "publish", id: agreement.id, version: agreement.version,
+        revision: agreement.approved_revision, summary, attachment_ids });
       setPublishing(undefined);
       setSelected(undefined);
       await load(cursor);
       setMessage("Agreement summary published to the customer portal.");
+    });
+  }
+
+  function startPublication(agreement: Agreement) {
+    void run(async () => {
+      const { detail } = await request<{ detail: Revision }>(`?agreement=${agreement.id}&revision=${agreement.approved_revision}`);
+      setPublishFiles(detail.files);
+      setPublishing(agreement.id);
     });
   }
 
@@ -202,7 +214,7 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
         {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision !== agreement.current_revision && !agreement.contributed && <button className={button} disabled={busy} onClick={() => transition(agreement,"approve")}>Approve agreement revision</button>}
         {editable && isAdmin && agreement.status !== "archived" && <button className={button} disabled={busy} onClick={() => transition(agreement,"archive")}>Archive agreement</button>}
         {editable && isAdmin && agreement.status !== "archived" && agreement.approved_revision && publishing !== agreement.id &&
-          <button className={button} disabled={busy} onClick={() => setPublishing(agreement.id)}>{agreement.published_revision ? "Replace portal summary" : "Share on customer portal"}</button>}
+          <button className={button} disabled={busy} onClick={() => startPublication(agreement)}>{agreement.published_revision ? "Replace portal summary" : "Share on customer portal"}</button>}
         {editable && isAdmin && agreement.published_revision &&
           <button className={button} disabled={busy} onClick={() => transition(agreement,"withdraw")}>Withdraw portal summary</button>}
       </div>
@@ -210,6 +222,13 @@ export default function CustomerAgreements({ customerId, facilities, equipment, 
         <form className="space-y-3 rounded border border-slate-300 p-3 text-sm" onSubmit={event => publish(event,agreement)}>
           <p>Share a customer-facing summary of approved revision {agreement.approved_revision}. Include only terms this customer may see.</p>
           <label className="block">Customer-facing summary<textarea name="summary" rows={4} className={control} minLength={2} maxLength={2000} required /></label>
+          {publishFiles.length > 0 && <fieldset className="min-w-0 space-y-2">
+            <legend className="font-semibold">Documents to share with this customer</legend>
+            {publishFiles.map(file => <label key={file.id} className="flex items-start gap-2 break-words">
+              <input name="attachment_ids" value={file.id} type="checkbox" className="mt-1" />
+              <span className="min-w-0">{file.file_name}</span>
+            </label>)}
+          </fieldset>}
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={busy}>Publish agreement summary</button>
             <button className={button} type="button" disabled={busy} onClick={() => setPublishing(undefined)}>Cancel publication</button>

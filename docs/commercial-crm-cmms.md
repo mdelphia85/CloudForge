@@ -171,8 +171,10 @@ of 10 MiB each. An attachment remains associated with the revision on
 which it was reviewed. To include a document in a later revision, attach
 it to that draft before approval. Approval freezes the document list.
 Administrators and operators with the CRM entitlement can download these
-documents from the revision. Portal publications continue to share only
-the summary and dates explicitly published by an administrator.
+documents from the revision. A tenant administrator can also select
+customer-facing documents from the approved revision in **Share on
+customer portal**. Every document starts unselected. When replacing a
+publication, select the documents that apply to that publication.
 
 Migration 038 adds revision-bound documents with forced row-level security.
 The application scans uploads and downloads with the configured internal
@@ -181,6 +183,13 @@ uploads and downloads. If scanning is unavailable, retry after restoring
 scanner service. An identical retry on the open draft returns the existing
 file. If the agreement was revised or approved, reload and open the
 appropriate revision.
+
+Migration 039 records exactly which documents an administrator selected.
+Portal downloads require the customer's current grant and verified
+authenticator session. Downloads verify the document checksum, rescan the
+file and confirm that the publication and grant are still active before
+delivery. Replacement, withdrawal and archival close the earlier links.
+Publication and successful download remain in the audit history.
 
 ## Rollback
 

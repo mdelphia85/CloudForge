@@ -143,10 +143,18 @@ export async function getCustomerAgreements(user: AuthenticatedUser, customerId:
 }
 
 export async function listPublishedCustomerAgreements(client: PoolClient, scope: Scope, after: string | null) {
-  const { rows } = await client.query<{ code: string }>(
+  const { rows } = await client.query<{ code: string; documents: { name: string; path: string }[] | null }>(
     `SELECT a.code,a.kind,p.revision,p.summary,r.effective_on::text,r.expires_on::text,r.renew_on::text,
        CASE WHEN r.expires_on < (now() AT TIME ZONE 'UTC')::date THEN 'expired'
-         WHEN r.effective_on > (now() AT TIME ZONE 'UTC')::date THEN 'scheduled' ELSE 'active' END AS status
+         WHEN r.effective_on > (now() AT TIME ZONE 'UTC')::date THEN 'scheduled' ELSE 'active' END AS status,
+       (SELECT jsonb_agg(jsonb_build_object('name',f.file_name,'path',
+          '/api/customer-portal/agreements/'||p.agreement_id||'/publications/'||p.publication||'/files/'||f.id)
+          ORDER BY f.file_name,f.id)
+        FROM customer_agreement_portal_files pf JOIN customer_agreement_attachments f
+          ON (f.organization_id,f.customer_id,f.agreement_id,f.revision,f.id)
+            =(pf.organization_id,pf.customer_id,pf.agreement_id,pf.revision,pf.attachment_id)
+        WHERE (pf.organization_id,pf.customer_id,pf.agreement_id,pf.publication)
+          =(p.organization_id,p.customer_id,p.agreement_id,p.publication)) AS documents
      FROM customer_agreements a JOIN customer_agreement_publications p
        ON (p.organization_id,p.customer_id,p.agreement_id,p.publication)=(a.organization_id,a.customer_id,a.id,a.portal_publication)
      JOIN customer_agreement_revisions r
@@ -155,7 +163,8 @@ export async function listPublishedCustomerAgreements(client: PoolClient, scope:
        AND ($3::text IS NULL OR a.code>$3) ORDER BY a.code LIMIT 26`,
     [...scope,after === null ? null : agreementCode(after)],
   );
-  return { agreements: rows.slice(0,25), nextAgreement: rows.length > 25 ? rows[24].code : null };
+  const agreements = rows.slice(0,25).map(({ documents, ...agreement }) => documents ? { ...agreement, documents } : agreement);
+  return { agreements, nextAgreement: rows.length > 25 ? rows[24].code : null };
 }
 
 export async function changeCustomerAgreement(user: AuthenticatedUser, customerId: string, body: Body) {
@@ -218,12 +227,27 @@ export async function changeCustomerAgreement(user: AuthenticatedUser, customerI
         }
         const summary = shortText(body.summary,"Customer-facing summary",2000);
         if (summary.length < 2) throw new HttpError(400,"INVALID_AGREEMENT_SUMMARY","Enter a customer-facing summary.");
+        const attachmentIds = selection(body.attachment_ids,"document");
+        const publication = record.version + 1;
         await client.query(
           `INSERT INTO customer_agreement_publications(organization_id,customer_id,agreement_id,publication,revision,summary,published_by)
-             VALUES($1,$2,$3,$4,$5,$6,$7)`, [...params,record.version + 1,record.approved_revision,summary,user.id],
+             VALUES($1,$2,$3,$4,$5,$6,$7)`, [...params,publication,record.approved_revision,summary,user.id],
         );
+        if (attachmentIds.length) {
+          const files = await client.query(
+            `INSERT INTO customer_agreement_portal_files(organization_id,customer_id,agreement_id,publication,revision,attachment_id)
+               SELECT organization_id,customer_id,agreement_id,$4,revision,id FROM customer_agreement_attachments
+                WHERE (organization_id,customer_id,agreement_id,revision)=($1,$2,$3,$5) AND id=ANY($6::uuid[])`,
+            [...params,publication,record.approved_revision,attachmentIds],
+          );
+          if (files.rowCount !== attachmentIds.length) {
+            throw new HttpError(404,"AGREEMENT_DOCUMENT_NOT_FOUND","Choose documents attached to the approved revision.");
+          }
+        }
         await client.query("UPDATE customer_agreements SET portal_publication=version+1,version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3",params);
-        await audit(client,user,"customer.agreement.published","customer",customerId,{ agreementId:id,revision:record.approved_revision });
+        await audit(client,user,"customer.agreement.published","customer",customerId,{
+          agreementId:id, revision:record.approved_revision, attachmentIds,
+        });
         break;
       }
       case "withdraw": {

@@ -57,7 +57,7 @@ function moduleForPath(path: string): LicenseModule | null {
     return null;
   }
   if (path === "/api/customers" || path.startsWith("/api/customers/")) return "crm";
-  if (path === "/api/customer-portal") return "crm";
+  if (path === "/api/customer-portal" || path.startsWith("/api/customer-portal/agreements/")) return "crm";
   if (path === "/api/sop" || path.startsWith("/api/sop/")) return "engineering";
   if (path === "/api/diagnostics" || path.startsWith("/api/diagnostics/")) return "telemetry";
   if (path.startsWith("/api/inventory")) return "inventory";

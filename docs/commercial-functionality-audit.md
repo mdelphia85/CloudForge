@@ -368,3 +368,10 @@ Agreement documents add two API handlers and two methods. The inventory now
 contains 95 API handler files, 134 HTTP methods, 13 pages and eight gateway
 interfaces. The document operations retain partial qualification while
 broader agreement and production-equivalent workflows are outstanding.
+
+Explicitly published agreement documents add one customer-portal handler
+and HTTP method. The inventory is 96 handler files, 135 HTTP methods,
+13 pages and eight gateway interfaces. PostgreSQL fixtures check specific
+file selection, denied access to staff-only files, byte-identical download,
+atomic replacement and denial when a file is withdrawn during scanning.
+The new portal interface has partial qualification.
