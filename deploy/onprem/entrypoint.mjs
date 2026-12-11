@@ -49,6 +49,12 @@ if (process.env.CLOUDFORGE_PASSWORD_RECOVERY_ENABLED === "true" &&
   );
 }
 
+for (const prefix of ["CLOUDFORGE_SOP_DRAFT_PROVIDER", "CLOUDFORGE_MAINTENANCE_DRAFT_PROVIDER"]) {
+  const keyName = `${prefix}_KEY`;
+  const keyFile = process.env[`${keyName}_FILE`];
+  if (keyFile) env[keyName] = readSecret(keyFile, `${prefix} authorization key`);
+}
+
 // Database and licensing credentials are never printed or persisted by this entrypoint.
 async function run(args) {
   const child = spawn(process.execPath, args, { env, stdio: "inherit" });

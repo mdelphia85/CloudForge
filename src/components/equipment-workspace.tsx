@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { formatDisplayLabel } from "@/lib/display-label";
 import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, type MaintenanceAction } from "@/lib/maintenance-workflow";
 import LocalDictation from "@/components/local-dictation";
+import MaintenanceDraftAssistance from "@/components/maintenance-draft-assistance";
 
 type Row = Record<string, unknown>;
 type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
@@ -109,6 +110,10 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const [user, setUser] = useState<User | null>(null);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [plans, setPlans] = useState<Row[]>([]);
+  const [draftAssistanceAvailable, setDraftAssistanceAvailable] = useState(false);
+  const [planAssetId, setPlanAssetId] = useState("");
+  const [planChecklist, setPlanChecklist] = useState("");
+  const [planSource, setPlanSource] = useState<{ id: string; assetId: string; identifier: string; revision: number } | null>(null);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [options, setOptions] = useState<Options>({ equipment: [], users: [], items: [], projects: [] });
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
@@ -153,7 +158,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     ]);
     const gateways = role === "admin" ? (await api<{ gateways: Row[] }>("/api/gateways")).gateways : null;
     const maintenance = canManage ? await Promise.all([
-        api<{ plans: Row[] }>("/api/operations/maintenance/plans"),
+        api<{ plans: Row[]; draftAssistanceAvailable: boolean }>("/api/operations/maintenance/plans"),
         api<Options>("/api/operations/maintenance/options"),
       ]) : null;
     return { equipmentData, workOrderData, analyticsData, gateways, maintenance };
@@ -168,6 +173,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     if (data.maintenance) {
       const [plans, options] = data.maintenance;
       setPlans(plans.plans);
+      setDraftAssistanceAvailable(plans.draftAssistanceAvailable);
       setOptions(options);
     }
     const firstAssetId = data.equipmentData.equipment[0]?.id;
@@ -559,14 +565,14 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
                   <option key={provider} value={provider}>{provider === "gateway" ? "Customer gateway" : "Simulator"}</option>)}
               </select>
             </label>
-            <div className="grid grid-cols-2 gap-3">
-              <div className={`rounded-lg p-4 ${sourceConnected ? "bg-emerald-50 text-emerald-900" : "bg-rose-50 text-rose-900"}`}>
+            <div className="grid gap-3 min-[420px]:grid-cols-2">
+              <div className={`min-w-0 break-words rounded-lg p-4 ${sourceConnected ? "bg-emerald-50 text-emerald-900" : "bg-rose-50 text-rose-900"}`}>
                 <span className="text-[10px] font-bold uppercase tracking-wider">Connection</span>
                 <strong role="status" aria-label="Equipment connection state" className="mt-1 block text-lg capitalize">{sourceConnection}</strong>
                 <span className="text-[11px]">Last source heartbeat: {format(selectedTelemetry?.lastSeenAt)}</span>
                 {selectedTelemetry?.lastError && <p className="text-[11px]">{selectedTelemetry.lastError}</p>}
               </div>
-              <div className={`rounded-lg p-4 ${stateLive ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`}>
+              <div className={`min-w-0 break-words rounded-lg p-4 ${stateLive ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`}>
                 <span className="text-[10px] font-bold uppercase tracking-wider">Machine state</span>
                 <strong className="mt-1 block text-lg capitalize">{String(machineState)}</strong>
                 <span className="text-[11px]">{stateLive ? "Current reading" : "Not live"} · {freshness} · quality {statusTag?.quality ?? "missing"}</span>
@@ -800,7 +806,9 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
 
       <div className={canManage ? "grid gap-5 xl:grid-cols-2" : "grid gap-5"}>
         {canManage && <Panel title="Preventive maintenance plans">
-          <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
+          <form className="grid gap-3 md:grid-cols-2" onChange={event => {
+            if (event.target instanceof HTMLSelectElement && event.target.name === "assetId") setPlanAssetId(event.target.value);
+          }} onSubmit={submit(async (values) => {
             const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
             await api("/api/operations/maintenance/plans", {
               method: "POST", headers: { "content-type": "application/json" },
@@ -811,8 +819,13 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
                 nextDueAt: values.nextDueAt ? new Date(String(values.nextDueAt)).toISOString() : undefined,
                 intervalValue: values.intervalValue, nextDueValue: values.nextDueValue,
                 assignedTo: values.assignedTo || null, checklist,
+                ...(planSource && { sourceSopRevisionId: planSource.id, reviewed: values.sourceReviewed === "on" }),
               }),
             });
+            if (planSource) {
+              setPlanSource(null);
+              setPlanChecklist("");
+            }
           }, "Maintenance plan created.")}>
             <Select label="Equipment" name="assetId" required options={options.equipment.map((item) => ({
               value: String(item.id), label: `${String(item.assetTag)} · ${String(item.name)}`,
@@ -833,9 +846,24 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             }))}/>
             <label className="text-xs font-semibold md:col-span-2">Work description<input name="description" className="mt-1 h-10 w-full rounded-md border px-2 text-sm"/></label>
             <label className="text-xs font-semibold md:col-span-2">Checklist (one required step per line)<textarea name="checklist" rows={3}
+              value={planChecklist} onChange={event => setPlanChecklist(event.target.value)}
               className="mt-1 w-full rounded-md border px-2 py-2 text-sm"/></label>
+            {draftAssistanceAvailable && !planSource && <MaintenanceDraftAssistance key={planAssetId} assetId={planAssetId} onUse={(source, checks) => {
+              setPlanSource({ ...source, assetId: planAssetId });
+              setPlanChecklist(current => [...new Set([...current.split(/\r?\n/).map(line => line.trim()).filter(Boolean), ...checks])].join("\n"));
+            }}/>}
+            {planSource && <div className="space-y-2 md:col-span-2">
+              <Link className="text-xs font-semibold text-teal-800 underline" href={operationalSopHref("equipment", planSource.assetId, planSource.id)}>
+                Source {planSource.identifier} · Revision {planSource.revision}
+              </Link>
+              {planSource.assetId === planAssetId ? <label key={planSource.id} className="flex items-start gap-2 text-xs">
+                <input type="checkbox" name="sourceReviewed" required />
+                I reviewed the published procedure, checklist and schedule.
+              </label> : <p role="alert" className="text-xs text-red-700">Select the original equipment or clear the assisted draft.</p>}
+              <Button tone="secondary" onClick={() => { setPlanSource(null); setPlanChecklist(""); }}>Clear assisted draft and checklist</Button>
+            </div>}
             <div className="flex flex-wrap gap-2 md:col-span-2">
-              <Button type="submit" disabled={busy}>Create plan</Button>
+              <Button type="submit" disabled={busy || Boolean(planSource && planSource.assetId !== planAssetId)}>Create plan</Button>
               <Button tone="secondary" disabled={busy} onClick={() => void run(async () => {
                 const result = await api<{ workOrdersGenerated: number }>("/api/operations/maintenance/scheduler", { method: "POST" });
                 setNotice(`${result.workOrdersGenerated} due work order(s) generated.`);
@@ -850,8 +878,8 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
                 <td className="p-2">{String(plan.assetTag)} · {String(plan.name)}</td>
                 <td className="p-2">{String(plan.triggerType)} · {format(plan.intervalDays ?? plan.intervalValue)}</td>
                 <td className="p-2">{format(plan.nextDueAt ?? plan.nextDueValue)}</td>
-                <td className="p-2">{plan.isActive ? "Active" : "Paused"} · {String(plan.checklistCount)} checklist items</td>
-                <td className="p-2"><button disabled={busy} className="text-teal-800 underline" onClick={() => void run(() =>
+                <td className="p-2">{plan.sourceCurrent === false ? "Procedure review required" : plan.isActive ? "Active" : "Paused"} · {String(plan.checklistCount)} checklist items</td>
+                <td className="p-2"><button disabled={busy || (!plan.isActive && plan.sourceCurrent === false)} className="text-teal-800 underline disabled:opacity-50" onClick={() => void run(() =>
                   api(`/api/operations/maintenance/plans/${String(plan.id)}`, {
                     method: "PATCH", headers: { "content-type": "application/json" },
                     body: JSON.stringify({ isActive: !plan.isActive }),

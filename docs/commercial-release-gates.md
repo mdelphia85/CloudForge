@@ -2097,6 +2097,65 @@ See `field-service-browser.log`, `field-service-replay-integration.log`
 and `field-service-offline-restore.log`. Field Service's complete
 commercial qualification remains open.
 
+### Exact-commit hosted regression for migrations 039 and 040
+
+All five jobs succeeded on `ce75753777c064d0fe97e52b1ac7978bbe490937`.
+The archived logs record 57 application unit tests, 215 PostgreSQL
+tests using the real scanner, six gateway tests and six antivirus
+tests. All 284 passed with zero failures or skips in those suites.
+The on-premises job verified the preloaded image manifest and isolated
+installation, agreement and maintenance restore, encrypted rollback,
+wrong-key and corruption rejection, retention, restart, offline
+licensing and scanned attachment handling. The fresh encrypted rollback
+fixture took 4,746 ms to resume authenticated reads. The development
+predecessor rollback took 3,707 ms in its separate fixture. These timings
+apply to fixture data and runner resources.
+
+Four dependency audit passes and the application, PostgreSQL and
+ClamAV image scans reported zero findings in their scopes. The browser
+passed the repaired agreement and technician retry cases at the seven
+required widths. The hosted log records 246 uploaded files, including
+the screenshot index. Local Chromium screenshots were inspected for the
+changed agreement and equipment surfaces. The hosted artifact was
+confirmed from its upload log and metadata. Its ZIP download returned
+HTTP 403 here.
+[Exact-commit CI](https://github.com/mdelphia85/CloudForge/actions/runs/48771802891)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48771802891/artifacts/16517640068)
+
+The same run's four-second inventory smoke measured 88, 206 and 293 ms
+P95 at 50, 100 and 200 clients with zero unexpected errors. It used a
+smaller request mix than the longer two-tenant staged workload. The
+representative 200-client performance deficit remains open. The isolated
+historical rollback image reported seven moderate and one critical
+dependency findings in its historical build stage. It was used only for
+the reversible upgrade and rollback rehearsal.
+
+### Preventive maintenance draft assistance
+
+An operator can request cited checklist suggestions for selected
+equipment using its effective published SOP. The provider returns step
+numbers. CloudForge renders the verbatim published content and confirms
+that session, license and source remain valid after the provider call.
+The operator reviews the procedure, completes the schedule and
+explicitly confirms review. Migration 041 retains the source revision
+and equipment relationship. A superseded or archived source prevents
+new scheduled work orders from the affected plan until a new plan is
+reviewed. The current limit is 20 provider calls per user and 120 per
+organization per rolling hour.
+
+The isolated PostgreSQL regression covered provider configuration,
+same-asset and tenant checks, invalid output, provider usage limits,
+review confirmation, persisted plan and audit, successful scheduling
+and blocked scheduling after archival. Chromium verified the workflow
+using a controlled loopback HTTPS provider at all seven widths and
+with scoped axe checks. Customer approval of a live provider, eligible
+source material and allowed network paths is pending. See
+`maintenance-draft-integration.log` and `maintenance-draft-browser.log`.
+
+The review of the 320-pixel equipment screenshot found clipped connection
+text in the status cards. The cards now stack below 420 pixels and the
+browser checks that the status text stays inside its card at each width.
+
 ### Diagnostic authorization through a trusted TLS proxy
 
 A local production-mode standalone build behind a loopback TLS proxy

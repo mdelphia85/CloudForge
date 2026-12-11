@@ -202,6 +202,7 @@ describe("migrations", () => {
       "038_customer_agreement_attachments.sql",
       "039_customer_agreement_portal_files.sql",
       "040_field_service_update_retries.sql",
+      "041_maintenance_plan_source.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);

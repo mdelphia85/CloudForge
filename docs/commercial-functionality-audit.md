@@ -375,3 +375,10 @@ and HTTP method. The inventory is 96 handler files, 135 HTTP methods,
 file selection, denied access to staff-only files, byte-identical download,
 atomic replacement and denial when a file is withdrawn during scanning.
 The new portal interface has partial qualification.
+
+Migration 041 adds one preventive maintenance assistance handler. The
+matrix now matches 97 API handler files, 136 HTTP methods, 13 application
+pages and eight gateway interfaces. Six handler files, 12 methods and
+two isolated module lifecycles retain their existing qualification.
+The new route has controlled provider, PostgreSQL and browser evidence.
+Live provider and complete CMMS qualification remain open.

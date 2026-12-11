@@ -55,13 +55,14 @@ async function signIn(page, email, accountPassword) {
   return navigation;
 }
 
-async function verifyWorkspaceWidth(page, surface) {
+async function verifyWorkspaceWidth(page, surface, verifyContent) {
   const viewport = page.viewportSize();
   try {
     for (const width of [320, 375, 390, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: viewport.height });
       const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.equal(scrollWidth, width, `${surface} must fit the ${width}px viewport`);
+      await verifyContent?.(width);
     }
   } finally {
     await page.setViewportSize(viewport);
@@ -645,7 +646,14 @@ try {
         await page.getByRole("link", { name: "PLC Live Monitoring", exact: true }).click();
         await page.getByRole("heading", { name: "PLC Live Monitoring", exact: true }).waitFor();
         await page.getByRole("heading", { name: "Machine monitoring" }).waitFor();
-        await verifyWorkspaceWidth(page, "PLC Live Monitoring");
+        await verifyWorkspaceWidth(page, "PLC Live Monitoring", async width => {
+          const connection = page.getByRole("status", { name: "Equipment connection state", exact: true });
+          assert.ok(await connection.evaluate(element => {
+            const label = document.createRange();
+            label.selectNodeContents(element);
+            return label.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1;
+          }), `Connection status text must fit its panel at ${width}px`);
+        });
         if (screenshots) {
           await captureCompactBrand(page, "plc-live-monitoring", "PLC Live Monitoring", page.getByRole("link", { name: "Integrated operations", exact: true }));
           await auditBrandControls(page, page.locator("main > header"));

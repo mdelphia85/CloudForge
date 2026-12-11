@@ -9,6 +9,7 @@ import { maintenanceEvidenceEditable, maintenanceTransition, maintenanceWorkType
 import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 import { deductAvailableStock, requireReservableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
+import { maintenanceDraftAssistanceAvailable, reviewableDraftSource } from "@/server/sop-drafting";
 import {
   audit,
   idempotencyKey,
@@ -109,11 +110,14 @@ export async function listMaintenancePlans(user: AuthenticatedUser) {
       "p.trigger_type AS \"triggerType\",p.interval_days AS \"intervalDays\",p.interval_value::text AS \"intervalValue\", " +
       "p.next_due_at AS \"nextDueAt\",p.next_due_value::text AS \"nextDueValue\",p.assigned_to AS \"assignedTo\", " +
       "u.display_name AS \"assigneeName\",p.is_active AS \"isActive\",p.created_at AS \"createdAt\", " +
+      "p.source_sop_revision_id AS \"sourceSopRevisionId\", " +
+      "(p.source_sop_revision_id IS NULL OR COALESCE(r.status='published' AND (r.effective_date IS NULL OR r.effective_date<=current_date),false)) AS \"sourceCurrent\", " +
       "(SELECT count(*)::int FROM maintenance_plan_checklist c WHERE c.plan_id=p.id) AS \"checklistCount\" " +
       "FROM maintenance_plans p JOIN engineering_assets a ON a.id=p.asset_id " +
+      "LEFT JOIN sop_revisions r ON (r.organization_id,r.id)=(p.organization_id,p.source_sop_revision_id) " +
       "LEFT JOIN users u ON u.id=p.assigned_to ORDER BY p.is_active DESC,p.next_due_at NULLS LAST,a.asset_tag,p.name LIMIT 500",
   );
-  return { plans: result.rows };
+  return { plans: result.rows, draftAssistanceAvailable: maintenanceDraftAssistanceAvailable() };
 }
 
 export async function createMaintenancePlan(body: Record<string, unknown>, user: AuthenticatedUser) {
@@ -128,6 +132,10 @@ export async function createMaintenancePlan(body: Record<string, unknown>, user:
   }
   const assignedTo = parseAssignedTo(body.assignedTo);
   const checklist = parseChecklist(body.checklist);
+  const sourceId = body.sourceSopRevisionId === undefined ? null : requireUuid(body.sourceSopRevisionId, "Published source revision");
+  if (sourceId && body.reviewed !== true) {
+    throw new HttpError(400, "REVIEW_REQUIRED", "Confirm that you reviewed the procedure and the maintenance plan.");
+  }
   let intervalDays: number | null = null;
   let intervalValue: string | null = null;
   let nextDueAt: Date | null = null;
@@ -145,10 +153,18 @@ export async function createMaintenancePlan(body: Record<string, unknown>, user:
     const asset = await requireAssetAccess(client, assetId, user, true);
     if (asset.status === "retired") throw new HttpError(409, "EQUIPMENT_RETIRED", "Maintenance plans cannot be created for retired equipment.");
     if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
+    if (sourceId) {
+      if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
+        await requireLicensedModule(client, user.organizationId, "engineering");
+      }
+      if (!await reviewableDraftSource(client,user.organizationId,sourceId,assetId)) {
+        throw new HttpError(404, "SOP_SOURCE_NOT_FOUND", "Select a currently published procedure for this equipment.");
+      }
+    }
     const created = await client.query<{ id: string }>(
-      "INSERT INTO maintenance_plans(asset_id,name,description,priority,trigger_type,interval_days,interval_value,next_due_at,next_due_value,assigned_to,created_by,updated_by) " +
-        "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id",
-      [assetId,name,description,priority,triggerType,intervalDays,intervalValue,nextDueAt,nextDueValue,assignedTo,user.id],
+      "INSERT INTO maintenance_plans(asset_id,name,description,priority,trigger_type,interval_days,interval_value,next_due_at,next_due_value,assigned_to,created_by,updated_by,source_sop_revision_id) " +
+        "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12) RETURNING id",
+      [assetId,name,description,priority,triggerType,intervalDays,intervalValue,nextDueAt,nextDueValue,assignedTo,user.id,sourceId],
     );
     for (const [index, item] of checklist.entries()) {
       await client.query(
@@ -158,6 +174,7 @@ export async function createMaintenancePlan(body: Record<string, unknown>, user:
     }
     await audit(client, user, "maintenance.plan.created", "maintenance_plan", created.rows[0].id, {
       assetId, triggerType, intervalDays, intervalValue, nextDueAt, nextDueValue, checklistCount: checklist.length,
+      ...(sourceId ? { sourceSopRevisionId: sourceId, reviewed: true } : {}),
     });
     return { id: created.rows[0].id };
   });
@@ -170,12 +187,16 @@ export async function updateMaintenancePlan(planId: string, body: Record<string,
   }
   const assignedTo = body.assignedTo === undefined ? undefined : parseAssignedTo(body.assignedTo);
   return inTransaction(async (client) => {
-    const plan = await client.query<{ asset_id: string; is_active: boolean }>(
-      "SELECT asset_id,is_active FROM maintenance_plans WHERE id=$1 FOR UPDATE",
+    const plan = await client.query<{ asset_id: string; is_active: boolean; source_sop_revision_id: string | null }>(
+      "SELECT asset_id,is_active,source_sop_revision_id FROM maintenance_plans WHERE id=$1 FOR UPDATE",
       [planId],
     );
     if (!plan.rowCount) throw new HttpError(404, "PLAN_NOT_FOUND", "Maintenance plan not found.");
     await requireAssetAccess(client, plan.rows[0].asset_id, user);
+    const sourceId = plan.rows[0].source_sop_revision_id;
+    if (body.isActive === true && sourceId && !await reviewableDraftSource(client,user.organizationId,sourceId,plan.rows[0].asset_id)) {
+      throw new HttpError(409, "SOP_SOURCE_OBSOLETE", "Create a reviewed plan with a currently published procedure before resuming this schedule.");
+    }
     if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
     const nextActive = typeof body.isActive === "boolean" ? body.isActive : plan.rows[0].is_active;
     await client.query(
@@ -938,16 +959,22 @@ export async function generateDueMaintenanceWorkOrders(user: AuthenticatedUser) 
       id: string; asset_id: string; project_id: string | null; name: string; description: string; priority: string;
       trigger_type: PlanTrigger; interval_days: number | null; interval_value: string | null;
       next_due_at: Date | null; next_due_value: string | null; assigned_to: string | null;
+      source_sop_revision_id: string | null;
     }>(
       "SELECT p.id,p.asset_id,a.project_id,p.name,p.description,p.priority,p.trigger_type,p.interval_days, " +
-        "p.interval_value::text,p.next_due_at,p.next_due_value::text,p.assigned_to " +
+        "p.interval_value::text,p.next_due_at,p.next_due_value::text,p.assigned_to,p.source_sop_revision_id " +
         "FROM maintenance_plans p JOIN engineering_assets a ON a.id=p.asset_id " +
         "WHERE p.is_active AND a.status<>'retired' ORDER BY p.id FOR UPDATE OF p SKIP LOCKED",
     );
     let generated = 0;
     let scanned = 0;
+    let obsoleteSources = 0;
     const now = new Date();
     for (const plan of plans.rows) {
+      if (plan.source_sop_revision_id && !await reviewableDraftSource(client,user.organizationId,plan.source_sop_revision_id,plan.asset_id)) {
+        obsoleteSources += 1;
+        continue;
+      }
       if (plan.trigger_type === "calendar") {
         let dueAt = plan.next_due_at;
         if (!dueAt) continue;
@@ -989,9 +1016,9 @@ export async function generateDueMaintenanceWorkOrders(user: AuthenticatedUser) 
       }
     }
     await audit(client,user,"maintenance.scheduler.ran","maintenance_plan",plans.rows[0]?.id ?? user.id,{
-      plansChecked:plans.rowCount ?? 0,occurrencesScanned:scanned,workOrdersGenerated:generated,
+      plansChecked:plans.rowCount ?? 0,occurrencesScanned:scanned,workOrdersGenerated:generated,obsoleteSources,
     });
-    return { plansChecked: plans.rowCount ?? 0, occurrencesScanned: scanned, workOrdersGenerated: generated };
+    return { plansChecked: plans.rowCount ?? 0, occurrencesScanned: scanned, workOrdersGenerated: generated, obsoleteSources };
   });
 }
 

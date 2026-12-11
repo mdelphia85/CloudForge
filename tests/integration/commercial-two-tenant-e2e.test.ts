@@ -35,6 +35,8 @@ import * as releases from "@/app/api/engineering/releases/route";
 import * as organization from "@/app/api/auth/organization/route";
 import * as maintenanceOptions from "@/app/api/operations/maintenance/options/route";
 import * as maintenancePlans from "@/app/api/operations/maintenance/plans/route";
+import * as maintenanceDraft from "@/app/api/operations/maintenance/plans/assist/route";
+import * as maintenanceScheduler from "@/app/api/operations/maintenance/scheduler/route";
 import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/route";
 import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
 import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
@@ -914,10 +916,17 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await assist(a.operator.cookie)).body.code).toBe("SOP_ASSIST_UNAVAILABLE");
   let produced = 0;
   let validSelection = true;
+  let changeProviderEntitlement: (() => Promise<void>) | undefined;
   const assistProvider = createHttpServer((request, response) => {
     request.resume();
-    request.on("end", () => {
+    request.on("end", async () => {
       produced++;
+      try {
+        await changeProviderEntitlement?.();
+      } catch {
+        response.writeHead(500).end();
+        return;
+      }
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ stepNumbers: [validSelection ? 1 : 2], instruction: "This provider text is never inserted." }));
     });
@@ -927,6 +936,7 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   const previous = providerKeys.map(key=>process.env[key]);
   process.env.CLOUDFORGE_SOP_DRAFT_PROVIDER_URL = "http://127.0.0.1:"+(assistProvider.address() as AddressInfo).port;
   process.env.CLOUDFORGE_SOP_DRAFT_PROVIDER_KEY = randomUUID();
+  let replacedDuringAssistance: string | undefined;
   try {
     expect((await assist(bCookie)).status).toBe(404);
     expect((await assist(a.viewer.cookie)).status).toBe(403);
@@ -937,7 +947,20 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
     validSelection = false;
     expect((await assist(a.operator.cookie)).status).toBe(502);
     expect(produced).toBe(2);
+    validSelection = true;
+    changeProviderEntitlement = async () => {
+      replacedDuringAssistance = await license(aOrg, 3, ["equipment"], 5_500);
+    };
+    expect(await assist(a.operator.cookie)).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+    expect(produced).toBe(3);
+    const assistedAudits = await testPool().query(
+      "SELECT id FROM audit_events WHERE entity_id=$1 AND action='sop.assisted_draft'", [created.body.id],
+    );
+    expect(assistedAudits.rows).toHaveLength(1);
   } finally {
+    if (replacedDuringAssistance) {
+      await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1", [replacedDuringAssistance]);
+    }
     providerKeys.forEach((key,index)=>{ if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
     await new Promise<void>((resolve,reject)=>assistProvider.close(error=>error?reject(error):resolve()));
   }
@@ -965,6 +988,99 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   const events = await testPool().query("SELECT action FROM audit_events WHERE entity_id=$1",[created.body.id]);
   expect(events.rows.map(row=>row.action)).toEqual(expect.arrayContaining(["sop.created","sop.approve","sop.publish","sop.acknowledged","sop.reject","sop.archive"]));
   expect(events.rows.filter(row=>row.action==="sop.acknowledged")).toHaveLength(1);
+});
+
+it("previews preventive maintenance checklist suggestions from effective equipment procedures and saves only after review", async () => {
+  const createAsset = (tag: string) => call(request => resources.POST(request, { params: Promise.resolve({resource:"assets"}) }), {
+    path:"/api/operations/assets", method:"POST", cookie:a.admin.cookie,
+    body:{asset_tag:tag,name:"Draft assistance test fixture",customer_site:"Synthetic plant"},
+  });
+  const asset = await createAsset("MAINT-DRAFT-FIXTURE");
+  const other = await createAsset("MAINT-DRAFT-OTHER");
+  expect([asset.status, other.status]).toEqual([201,201]);
+  const assetId = asset.body.id;
+  const step = { instruction:"Record the fixture observation.", check:"Review the synthetic observation log." };
+  const created = await call(sop.POST, { path:"/api/sop", method:"POST", cookie:a.operator.cookie,
+    body:{ identifier:"MAINTENANCE-DRAFT-01", title:"Synthetic inspection checklist", assetId, steps:[step] },
+  });
+  expect(created.status).toBe(201);
+  const sourceId = created.body.revisionId;
+  const revise = (action: string, editVersion: number, cookie: string) => call(
+    request => sopRevision.PATCH(request,{params:Promise.resolve({id:sourceId})}), {
+      path:`/api/sop/${sourceId}`, method:"PATCH", cookie, body:{action,editVersion},
+    },
+  );
+  expect((await revise("submit",1,a.operator.cookie)).status).toBe(200);
+  expect((await revise("approve",2,a.admin.cookie)).status).toBe(200);
+  expect((await revise("publish",3,a.admin.cookie)).status).toBe(200);
+  const assist = (cookie: string, equipment = assetId) => call(maintenanceDraft.POST,{ path:"/api/operations/maintenance/plans/assist",
+    method:"POST", cookie, body:{assetId:equipment,sourceId,goal:"Select the synthetic inspection check."},
+  });
+  expect((await assist(a.operator.cookie)).status).toBe(503);
+  let providerCalls = 0;
+  let archiveBeforeResponse = false;
+  const server = createHttpServer((request, response) => {
+    request.resume();
+    request.once("end", async () => {
+      providerCalls++;
+      if (archiveBeforeResponse) {
+        const archived = await revise("archive",4,a.admin.cookie);
+        if (archived.status !== 200) { response.writeHead(500).end(); return; }
+      }
+      response.end(JSON.stringify({stepNumbers:[1], instructions:"Unexpected generation is ignored"}));
+    });
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const keys = ["CLOUDFORGE_MAINTENANCE_DRAFT_PROVIDER_URL","CLOUDFORGE_MAINTENANCE_DRAFT_PROVIDER_KEY"] as const;
+  const previous = keys.map(key=>process.env[key]);
+  process.env[keys[0]] = "http://127.0.0.1:"+(server.address() as AddressInfo).port;
+  process.env[keys[1]] = randomUUID();
+  const name = "Synthetic reviewed plan";
+  const newPlan = { assetId, name, triggerType:"calendar", intervalDays:90, nextDueAt:new Date(Date.now()-3_600_000).toISOString(),
+    sourceSopRevisionId:sourceId, checklist:[{ label:step.check, required:true }],
+  };
+  const save = (body: Record<string,unknown>) => call(maintenancePlans.POST,{ path:"/api/operations/maintenance/plans",
+    method:"POST", cookie:a.operator.cookie, body,
+  });
+  try {
+    expect((await assist(a.viewer.cookie)).status).toBe(403);
+    expect((await assist(bCookie)).status).toBe(404);
+    expect((await assist(a.operator.cookie, other.body.id)).status).toBe(404);
+    expect(providerCalls).toBe(0);
+    expect(await assist(a.operator.cookie)).toMatchObject({status:200,body:{
+      source:{id:sourceId,revision:1}, suggestions:[{...step,number:1}],
+    }});
+    expect((await testPool().query("SELECT count(*)::int AS count FROM maintenance_plans WHERE asset_id=$1",[assetId])).rows[0].count).toBe(0);
+    expect(await save(newPlan)).toMatchObject({status:400,body:{code:"REVIEW_REQUIRED"}});
+    expect(await save({...newPlan,assetId:other.body.id,reviewed:true})).toMatchObject({status:404,body:{code:"SOP_SOURCE_NOT_FOUND"}});
+    const saved = await save({...newPlan, reviewed:true});
+    expect(saved.status).toBe(201);
+    expect((await testPool().query(`SELECT mp.source_sop_revision_id,mp.is_active,c.label,a.details->'reviewed' AS reviewed
+      FROM maintenance_plans mp JOIN maintenance_plan_checklist c ON c.plan_id=mp.id
+      JOIN audit_events a ON a.entity_id=mp.id AND a.action='maintenance.plan.created' WHERE mp.id=$1`,[saved.body.id])).rows)
+      .toEqual([{source_sop_revision_id:sourceId,is_active:true,label:step.check,reviewed:true}]);
+    const runScheduler = () => call(maintenanceScheduler.POST,{ path:"/api/operations/maintenance/scheduler", method:"POST", cookie:a.operator.cookie });
+    const generated = () => testPool().query("SELECT id FROM maintenance_work_orders WHERE plan_id=$1",[saved.body.id]);
+    expect((await runScheduler()).status).toBe(200);
+    expect((await generated()).rows).toHaveLength(1);
+    await testPool().query(`INSERT INTO audit_events(actor_user_id,organization_id,action,entity_type,entity_id)
+      SELECT u.id,$1,'draft_assistance.requested','organization',$1 FROM users u
+      CROSS JOIN generate_series(1,20) WHERE u.email=$2`, [aOrg,a.admin.email]);
+    expect(await assist(a.admin.cookie)).toMatchObject({status:429,body:{code:"DRAFT_ASSISTANCE_LIMIT"}});
+    expect(providerCalls).toBe(1);
+    archiveBeforeResponse = true;
+    expect(await assist(a.operator.cookie)).toMatchObject({status:404,body:{code:"SOP_SOURCE_NOT_FOUND"}});
+    expect(await save({...newPlan,reviewed:true})).toMatchObject({status:404,body:{code:"SOP_SOURCE_NOT_FOUND"}});
+    await testPool().query("UPDATE maintenance_plans SET next_due_at=now()-interval '1 day' WHERE id=$1",[saved.body.id]);
+    expect(await runScheduler()).toMatchObject({status:200,body:{obsoleteSources:1}});
+    expect((await generated()).rows).toHaveLength(1);
+    expect(providerCalls).toBe(2);
+    expect((await testPool().query("SELECT id FROM audit_events WHERE entity_id=$1 AND action='maintenance.assisted_draft'",[created.body.id])).rows)
+      .toHaveLength(1);
+  } finally {
+    keys.forEach((key,index)=>{ if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
+    await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+  }
 });
 
 it("requires customer opt-in, MFA, a time-limited equipment grant and separate elevated approval", async () => {

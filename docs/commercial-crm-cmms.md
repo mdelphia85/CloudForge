@@ -231,3 +231,26 @@ entitlements when module enforcement is enabled. Workforce pricing, quotes,
 costs, notes, engineering files and unrelated customer records are excluded
 from the portal. Additional publication and report workflows require their
 own explicit grants and acceptance tests.
+## Preventive maintenance draft assistance
+
+Select equipment in Preventive maintenance plans, then choose **Find
+published procedures**. Select a procedure for that equipment and enter
+a draft goal. CloudForge sends the goal and the selected procedure steps
+to the configured service. Review the linked source and suggested checks,
+complete the schedule, and confirm review before creating the plan.
+
+The plan records the exact approved source revision. If that revision is
+archived or superseded, the schedule stops creating work orders. The
+plan shows **Procedure review required**. Create a replacement plan
+with the current published source and pause the earlier plan. Existing
+work orders remain in maintenance history.
+
+To enable the feature, configure the approved HTTPS endpoint in
+`CLOUDFORGE_MAINTENANCE_DRAFT_PROVIDER_URL` and inject
+`CLOUDFORGE_MAINTENANCE_DRAFT_PROVIDER_KEY` with secret management. On
+Compose, pass the endpoint and `CLOUDFORGE_MAINTENANCE_DRAFT_PROVIDER_KEY_FILE`
+in a site override and mount the authorized secret at that path. The
+provider contract returns step numbers in `stepNumbers`, for example
+`{"stepNumbers":[1]}`. CloudForge allows 20 draft requests per user and
+120 per organization per hour across SOP and maintenance assistance.
+Manual checklists and scheduling work with the provider unconfigured.
