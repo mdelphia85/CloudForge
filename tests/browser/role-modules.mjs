@@ -159,9 +159,10 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await draft.getByLabel("Agreement code", { exact: true }).fill("BROWSER-WARRANTY");
     await draft.getByRole("combobox", { name: "Agreement type", exact: true }).selectOption("warranty");
     await draft.getByLabel("Agreement title", { exact: true }).fill("Synthetic equipment warranty");
-    await draft.getByLabel("Effective date (UTC)", { exact: true }).fill("2025-01-01");
-    await draft.getByLabel("Expiry date (UTC)", { exact: true }).fill("2099-12-31");
-    await draft.getByLabel("Renewal date (UTC)", { exact: true }).fill("2099-11-01");
+    const dateAt = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0,10);
+    await draft.getByLabel("Effective date (UTC)", { exact: true }).fill(dateAt(-10));
+    await draft.getByLabel("Expiry date (UTC)", { exact: true }).fill(dateAt(20));
+    await draft.getByLabel("Renewal date (UTC)", { exact: true }).fill(dateAt(10));
     await draft.getByLabel("Coverage terms", { exact: true }).fill("Synthetic replacement-part terms");
     const save = draft.getByRole("button", { name: "Save agreement draft", exact: true });
     await auditBrandControls(writer, draft);
@@ -195,6 +196,23 @@ async function verifyCustomerAgreementBrand(adminContext) {
     await approved.getByRole("button", { name: "Load agreements", exact: true }).click();
     await approved.getByRole("button", { name: "Approve agreement revision", exact: true }).click();
     await approved.getByText(/Approved revision 1/).waitFor();
+    const deadlines = writer.getByRole("region", { name: "Agreement deadlines" });
+    await deadlines.getByRole("button", { name: "Refresh deadlines", exact: true }).click();
+    const acknowledgeRenewal = deadlines.getByRole("button", {
+      name: "Acknowledge renewal for Browser qualification customer BROWSER-WARRANTY", exact: true,
+    });
+    await acknowledgeRenewal.waitFor();
+    await auditBrandControls(writer, deadlines);
+    await captureCompactBrand(writer, "customer-agreement-deadlines", "Customers & CRM", acknowledgeRenewal);
+    await writer.keyboard.press("Tab");
+    await acknowledgeRenewal.focus();
+    await writer.keyboard.press("Enter");
+    await deadlines.getByText("Agreement deadline acknowledged.", { exact: true }).waitFor();
+    await acknowledgeRenewal.waitFor({ state: "hidden" });
+    const persistedDeadlines = await writerContext.request.get(origin + "/api/customers/agreements/deadlines");
+    assert.equal(persistedDeadlines.status(), 200);
+    assert.deepEqual((await persistedDeadlines.json()).reminders.filter(entry => entry.code === "BROWSER-WARRANTY")
+      .map(entry => [entry.kind,entry.revision]), [["expiration",1]]);
     const view = approved.getByRole("button", { name: "View latest agreement revision", exact: true });
     await view.click();
     await approved.getByText("Synthetic replacement-part terms", { exact: true }).waitFor();

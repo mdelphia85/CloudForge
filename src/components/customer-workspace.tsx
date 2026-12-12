@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import CustomerQuotes, { type CustomerQuote } from "@/components/customer-quotes";
 import CloudForgeBrand from "@/components/cloudforge-brand";
 import CustomerAgreements from "@/components/customer-agreements";
+import CustomerAgreementDeadlines from "@/components/customer-agreement-deadlines";
 
 type Option = { id: string; code?: string; name: string };
 type RecordData = { id: string; version: number; [key: string]: string | number | null };
@@ -245,6 +246,10 @@ export default function CustomerWorkspace() {
       {error && <p role="alert" className="break-words text-red-800">{error}</p>}
       {notice && <p role="status" className="text-teal-900">{notice}</p>}
       {!list && busy && <p role="status">Loading customers…</p>}
+      {list?.canEdit && <CustomerAgreementDeadlines openCustomer={async id => {
+        await open(id);
+        setNotice("Customer profile opened.");
+      }} />}
       {list && <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,3fr)]">
         <section className={panel} aria-label="Customer directory">
           <form onSubmit={event => { event.preventDefault(); void run(browse); }} className="space-y-3">

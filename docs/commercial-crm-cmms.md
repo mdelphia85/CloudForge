@@ -268,3 +268,17 @@ Administrators and operators with the Equipment entitlement can inspect
 the latest 100 entries and export up to 10,000 entries for the same asset
 and dates. The CSV includes ledger and work-order identifiers and each
 posting time. CloudForge records the export in the organization audit.
+
+## Agreement deadlines
+
+Open **Customers & CRM** and check **Agreement deadlines**. The queue
+shows unacknowledged renewal and expiration dates on approved agreement
+revisions. Choose 7, 30, 60 or 90 days to look ahead. Overdue dates
+also appear. Dates use UTC. Open the customer to review the agreement.
+
+Acknowledging a reminder clears it for your account and records an audit
+event. Other authorized staff can still see their reminders. A newly
+approved revision has its own deadlines and acknowledgements. Draft and
+archived agreements are excluded. Acknowledgement does not renew,
+modify or publish an agreement. The queue works in disconnected
+installations without email configuration.

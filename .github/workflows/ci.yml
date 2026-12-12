@@ -273,6 +273,11 @@ jobs:
               WHERE organization_id=tenant AND id=agreement_id;
             INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
               VALUES(tenant,owner_id,'customer.agreement.published','customer',customer_id,jsonb_build_object('agreementId',agreement_id,'revision',1));
+            INSERT INTO customer_agreement_deadline_acknowledgements(organization_id,customer_id,agreement_id,revision,user_id,kind)
+              VALUES(tenant,customer_id,agreement_id,1,owner_id,'renewal');
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.deadline_acknowledged','customer',customer_id,
+                jsonb_build_object('agreementId',agreement_id,'revision',1,'kind','renewal','dueOn','2099-11-01'));
             INSERT INTO maintenance_work_orders(organization_id,asset_id,work_type,title,created_by)
               VALUES(tenant,equipment_id,'corrective','Recovered inspection',owner_id) RETURNING id INTO maintenance_id;
             INSERT INTO inventory_items(organization_id,sku,name,category,unit,reorder_point,created_by)
@@ -382,6 +387,18 @@ jobs:
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
           ' < tests/onprem/customer-agreement-recovery.sql)
           test "$agreement" = '1|1|1|6'
+          deadline=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT count(*) FROM customer_agreement_deadline_acknowledgements ack
+            JOIN customer_agreements a ON (a.organization_id,a.customer_id,a.id)=(ack.organization_id,ack.customer_id,ack.agreement_id)
+            JOIN audit_events e ON (e.organization_id,e.entity_id,e.actor_user_id)=(ack.organization_id,ack.customer_id,ack.user_id)
+          WHERE a.code='RESTORE-WARRANTY' AND ack.kind='renewal' AND ack.revision=a.approved_revision
+            AND e.action='customer.agreement.deadline_acknowledged' AND e.details->>'agreementId'=ack.agreement_id::text;
+          SQL
+          )
+          test "$deadline" = '1'
           materials=$(docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1

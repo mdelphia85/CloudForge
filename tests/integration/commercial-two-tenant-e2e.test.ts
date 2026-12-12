@@ -16,6 +16,7 @@ import * as inventory from "@/app/api/inventory/route";
 import * as customers from "@/app/api/customers/route";
 import * as customerDetail from "@/app/api/customers/[id]/route";
 import * as customerAgreements from "@/app/api/customers/[id]/agreements/route";
+import * as customerDeadlines from "@/app/api/customers/agreements/deadlines/route";
 import * as agreementUpload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/route";
 import * as agreementDownload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/[fileId]/route";
 import * as customerPortal from "@/app/api/customer-portal/route";
@@ -1901,6 +1902,86 @@ it("links one controlled maintenance request to a persisted simulated equipment 
     .toEqual([{id:requests[0].body.id,status:"requested",source_alarm_id:sourceAlarmId}]);
 });
 
+it("shows approved CRM deadlines and acknowledges a revision once for the active staff member", async () => {
+  const path = "/api/customers/agreements/deadlines";
+  const read = (cookie?: string, query = "") => call(customerDeadlines.GET,{path:path+query,cookie});
+  const acknowledge = (cookie: string, body: object) => call(customerDeadlines.PATCH,{path,cookie,method:"PATCH",body});
+  const customer = await call(customers.POST,{path:"/api/customers",method:"POST",cookie:a.admin.cookie,
+    body:{code:"DEADLINE-CUSTOMER",company_name:"Deadline fixture",status:"active"}});
+  expect(customer.status).toBe(201);
+  const customerId = String(customer.body.id);
+  const change = (cookie: string, body: object) => call(
+    req => customerAgreements.PATCH(req,{params:Promise.resolve({id:customerId})}),
+    {path:`/api/customers/${customerId}/agreements`,method:"PATCH",cookie,body},
+  );
+  const { rows:[dates] } = await testPool().query(`
+    SELECT (d-20)::text AS effective_on,(d-2)::text AS renew_on,(d+12)::text AS expires_on,(d+20)::text AS replacement
+    FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS d) AS clock`);
+  const terms = { code:"WARRANTY-DEADLINE",kind:"warranty",title:"Approved coverage",coverage:"Fixture terms",
+    effective_on:dates.effective_on,renew_on:dates.renew_on,expires_on:dates.expires_on };
+  const draft = await change(a.operator.cookie,{action:"create",...terms});
+  expect(draft.status,JSON.stringify(draft.body)).toBe(201);
+  const agreementId = String(draft.body.id);
+  const matching = async (cookie: string, query = "") => {
+    const response = await read(cookie,query);
+    expect(response.status,JSON.stringify(response.body)).toBe(200);
+    expect(response.cacheControl).toBe("private, no-store");
+    return response.body.reminders.filter((row:{agreementId:string}) => row.agreementId===agreementId);
+  };
+  expect(await matching(a.operator.cookie)).toEqual([]);
+  expect((await read()).status).toBe(401);
+  expect((await read(a.viewer.cookie)).status).toBe(403);
+  expect((await read(a.admin.cookie,"?days=365")).status).toBe(400);
+  expect((await read(a.admin.cookie,"?after=invalid")).status).toBe(400);
+  expect((await change(a.admin.cookie,{action:"approve",id:agreementId,version:1})).status).toBe(200);
+  expect(await matching(bCookie)).toEqual([]);
+  expect(await matching(a.operator.cookie,"?days=7")).toEqual([expect.objectContaining({
+    customerId,agreementId,kind:"renewal",dueOn:dates.renew_on,overdue:true,revision:1,
+  })]);
+  expect(await matching(a.operator.cookie)).toEqual([
+    expect.objectContaining({kind:"renewal",overdue:true}),
+    expect.objectContaining({kind:"expiration",dueOn:dates.expires_on,overdue:false}),
+  ]);
+  const body = {customerId,agreementId,kind:"renewal",revision:1};
+  expect((await acknowledge(bCookie,body)).status).toBe(404);
+  expect((await acknowledge(a.viewer.cookie,body)).status).toBe(403);
+  expect((await acknowledge(a.operator.cookie,{...body,revision:2})).status).toBe(409);
+  const withoutCrm = await license(aOrg,6,allModules.filter(module=>module!=="crm"),60);
+  try {
+    expect((await read(a.operator.cookie)).body.code).toBe("MODULE_NOT_LICENSED");
+    expect((await acknowledge(a.operator.cookie,body)).body.code).toBe("MODULE_NOT_LICENSED");
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutCrm]);
+  }
+  const simultaneous = await Promise.all([acknowledge(a.operator.cookie,body),acknowledge(a.operator.cookie,body)]);
+  expect(simultaneous.map(response=>response.status)).toEqual([200,200]);
+  expect(await matching(a.operator.cookie)).toEqual([expect.objectContaining({kind:"expiration"})]);
+  expect(await matching(a.admin.cookie)).toHaveLength(2);
+  const records = await testPool().query(`
+    SELECT a.user_id,a.revision,a.kind
+    FROM customer_agreement_deadline_acknowledgements a JOIN users u ON u.id=a.user_id
+    WHERE a.organization_id=$1 AND a.agreement_id=$2 AND u.email=$3`,[aOrg,agreementId,a.operator.email]);
+  expect(records.rows).toEqual([{user_id:expect.any(String),revision:1,kind:"renewal"}]);
+  await expect(testPool().query(
+    "UPDATE customer_agreement_deadline_acknowledgements SET acknowledged_at=clock_timestamp() WHERE agreement_id=$1",
+    [agreementId],
+  )).rejects.toThrow();
+  expect((await testPool().query(`
+    SELECT action FROM audit_events WHERE organization_id=$1 AND entity_id=$2 AND action='customer.agreement.deadline_acknowledged'`,
+    [aOrg,customerId])).rows).toHaveLength(1);
+  expect((await change(a.operator.cookie,{...terms,action:"revise",id:agreementId,version:2,
+    expires_on:dates.replacement,title:"Replacement coverage"})).status).toBe(200);
+  expect(await matching(a.operator.cookie)).toEqual([expect.objectContaining({kind:"expiration",revision:1})]);
+  expect((await change(a.admin.cookie,{action:"approve",id:agreementId,version:3})).status).toBe(200);
+  expect((await acknowledge(a.operator.cookie,body)).status).toBe(409);
+  expect(await matching(a.operator.cookie)).toEqual([
+    expect.objectContaining({kind:"renewal",revision:2,title:"Replacement coverage"}),
+    expect.objectContaining({kind:"expiration",revision:2,dueOn:dates.replacement}),
+  ]);
+  expect((await change(a.admin.cookie,{action:"archive",id:agreementId,version:4})).status).toBe(200);
+  expect(await matching(a.operator.cookie)).toEqual([]);
+});
+
 it("keeps a customer invitation and authenticator session confined to the granted customer", async () => {
   const portalLicense = await license(aOrg,6,allModules,1_000);
   const originalKey = process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
@@ -2051,6 +2132,7 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const auth = await login(totpAt(enrolled.body.secret,counter+1));
     expect(auth.status,JSON.stringify(auth.body)).toBe(200);
     const cookie = auth.sessionCookie!;
+    expect((await call(customerDeadlines.GET,{path:"/api/customers/agreements/deadlines",cookie})).status).toBe(401);
     const portal = await read(cookie);
     expect(portal.status,JSON.stringify(portal.body)).toBe(200);
     expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});

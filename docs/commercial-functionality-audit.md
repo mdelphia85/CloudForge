@@ -401,3 +401,10 @@ The current isolated totals are seven qualified handler files, 13 methods
 and two full module lifecycles. Complete purchasing and deployment
 qualification remain open. See the current commercial release gates for
 the verification environment and exact-run evidence.
+
+The CRM deadline queue adds one handler and two HTTP methods. The matrix
+covers 99 handler files, 139 HTTP methods, 13 application pages and eight
+gateway interfaces. Seven handler files, 13 methods and two module
+lifecycles retain their isolated qualification. The deadline workflow
+has isolated PostgreSQL, Chromium and encrypted restore evidence.
+Production-equivalent qualification remains open.

@@ -46,6 +46,7 @@ const requiredMigrations = [
   "040_field_service_update_retries.sql",
   "041_maintenance_plan_source.sql",
   "042_diagnostic_customer_scope.sql",
+  "043_customer_agreement_deadline_acknowledgements.sql",
 ];
 
 function readinessResponse(ready: boolean) {

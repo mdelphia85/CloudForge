@@ -2368,3 +2368,40 @@ committed returned the same request ID after reload. A second concern
 created a separate request. The database contained exactly those two
 jobs. See `042-portal-diagnostics-browser.log` and
 `portal-diagnostics-320.png` through `portal-diagnostics-1920.png`.
+
+### CRM renewal and expiration deadlines
+
+Migration 043 and `/api/customers/agreements/deadlines` provide a staff
+queue of upcoming and overdue dates for the current approved revision.
+Authorized CRM operators and administrators can acknowledge a deadline
+for their own account. The database retains one immutable receipt and
+one audit entry per staff member, revision and deadline type. A new
+approved revision has its own queue entries. The in-product workflow
+uses UTC and works without a notification provider.
+
+The restricted two-tenant PostgreSQL 18.7 fixture checks draft and
+archive exclusion, short and extended windows, revision replacement,
+concurrent acknowledgement, and denials for a viewer, a portal
+customer, a foreign tenant and a license without CRM. Chromium
+verified the queue, keyboard acknowledgement, reload, both staff
+accounts and scoped accessibility across the seven supported widths.
+A native encrypted backup restored the exact acknowledgement and audit
+entry in a separate database. The restored standalone app showed the
+appropriate remaining deadline to the same staff member.
+See `043-deadlines-targeted.log`,
+`043-agreement-deadlines-browser-restore.log` and
+`crm-agreement-deadlines-320.png` through
+`crm-agreement-deadlines-1920.png`. This qualifies the tested
+in-product workflow in isolation. Scheduled external delivery and
+production-equivalent recovery remain open.
+
+Exact CI run 48975246496 tested the diagnostic scope and portal changes
+on `6ecf9cf0b431c2efa1400c38ee708d6405338773`. All five jobs passed.
+The principal suites passed 57 application unit, 218 PostgreSQL, six
+gateway and six signature archive tests. Scoped dependency and final
+image scans reported zero findings. The on-premises job reconciled the
+diagnostic request, customer assignment version, note and audit history
+after restoration. The exact branding artifact includes the hosted
+browser screenshots.
+[CI and job logs](https://github.com/mdelphia85/CloudForge/actions/runs/48975246496)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48975246496/artifacts/16617293071)

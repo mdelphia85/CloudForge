@@ -204,6 +204,7 @@ describe("migrations", () => {
       "040_field_service_update_retries.sql",
       "041_maintenance_plan_source.sql",
       "042_diagnostic_customer_scope.sql",
+      "043_customer_agreement_deadline_acknowledgements.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -216,7 +217,9 @@ describe("migrations", () => {
       "asset_downtime_events", "asset_telemetry_hourly_rollups", "asset_telemetry_samples",
       "asset_telemetry_sources", "asset_telemetry_tags", "audit_events", "auth_login_attempts",
       "auth_password_recovery", "auth_recovery_budget", "auth_recovery_recipients",
-      "customer_activities", "customer_agreement_attachments", "customer_agreement_coverage", "customer_agreement_portal_files", "customer_agreement_publications", "customer_agreement_revisions", "customer_agreements",
+      "customer_activities", "customer_agreement_attachments", "customer_agreement_coverage",
+      "customer_agreement_deadline_acknowledgements", "customer_agreement_portal_files",
+      "customer_agreement_publications", "customer_agreement_revisions", "customer_agreements",
       "customer_contacts", "customer_facilities", "customer_opportunities", "customer_portal_accounts",
       "customer_quote_lines", "customer_quote_revisions", "customer_quotes", "customers",
       "diagnostic_notes", "diagnostic_requests", "diagnostic_settings",
