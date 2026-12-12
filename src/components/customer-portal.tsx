@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import CloudForgeBrand from "@/components/cloudforge-brand";
+import { prepareBrowserReplay } from "@/lib/browser-operation-replay";
 
-type PortalUser = { displayName: string; customerPortal?: true; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean };
+type PortalUser = { id: string; organizationId: string; displayName: string; customerPortal?: true; mfaEnabled: boolean; mfaRecoveryAuthenticated: boolean };
 type PortalData = {
   account: { company_name: string; code: string };
   facilities: { id: string; code: string; name: string; city: string; region: string }[];
@@ -14,6 +15,8 @@ type PortalData = {
     effective_on: string; expires_on: string; renew_on: string | null; documents?: { name: string; path: string }[] }[];
   nextAgreement: string | null;
   serviceEnabled: boolean;
+  diagnosticsEnabled: boolean;
+  diagnostics: { id: string; asset_tag: string; scope: "read_only" | "elevated"; status: string; created_at: string; expires_at: string | null }[];
 };
 type Enrollment = { secret: string; otpauthUrl: string };
 
@@ -41,7 +44,8 @@ export default function CustomerPortal() {
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [agreementCursor,setAgreementCursor] = useState<string|null>(null);
-  const requestKey = useRef("");
+  const requestKeys = useRef(new Map<string, string>());
+  const serviceRequestPending = useRef(false);
 
   useEffect(() => {
     let open = true;
@@ -83,15 +87,21 @@ export default function CustomerPortal() {
 
   function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!user || serviceRequestPending.current) return;
     const form = event.currentTarget;
-    const values = Object.fromEntries(new FormData(form));
+    const data = new FormData(form);
+    const values = { assetId: String(data.get("assetId")), title: String(data.get("title")).trim(), description: String(data.get("description")).trim() };
+    const fingerprint = JSON.stringify([user.organizationId, user.id, values]);
+    serviceRequestPending.current = true;
     void run(async () => {
-      requestKey.current ||= crypto.randomUUID();
-      await request("/api/customer-portal", { ...values, idempotencyKey:requestKey.current });
-      form.reset();
-      requestKey.current = "";
-      setNotice("Service request submitted.");
+      const attempt = await prepareBrowserReplay(requestKeys.current, "cloudforge.portal-service.", fingerprint);
+      await request("/api/customer-portal", { ...values, idempotencyKey:attempt.key });
       await loadPortal(agreementCursor);
+      attempt.acknowledge();
+      form.reset();
+      setNotice("Service request submitted.");
+    }).finally(() => {
+      serviceRequestPending.current = false;
     });
   }
 
@@ -176,6 +186,18 @@ export default function CustomerPortal() {
             <h3 className="font-semibold">Your service requests</h3>
             {portal.requests.length ? <ul className="space-y-2">{portal.requests.map(item =>
               <li className="break-words" key={item.id}>{item.title} · {item.asset_tag} · {item.status.replaceAll("_"," ")}</li>)}</ul> : <p>No service requests submitted.</p>}
+          </section>}
+          {portal.diagnosticsEnabled && <section className={panel+" space-y-3"} aria-labelledby="portal-diagnostics-heading">
+            <h3 id="portal-diagnostics-heading" className="font-semibold">Remote diagnostics requests</h3>
+            {portal.diagnostics.length ? <ul className="space-y-2 text-sm">{portal.diagnostics.map(entry =>
+              <li key={entry.id} className="break-words border-t border-slate-200 pt-2">
+                <strong>{entry.asset_tag} · {entry.scope === "read_only" ? "Read-only" : "Elevated approval request"}</strong>
+                <p className="capitalize">{entry.status}</p>
+                <p>Requested {new Date(entry.created_at).toLocaleString()}</p>
+                {entry.expires_at && (entry.status === "approved" || entry.status === "expired") &&
+                  <p>{entry.status === "expired" ? "Expired" : "Access until"} {new Date(entry.expires_at).toLocaleString()}</p>}
+              </li>)}</ul> : <p className="text-sm">No remote diagnostics requests for your equipment.</p>}
+            <button className={button} disabled={busy} onClick={() => void run(() => loadPortal(agreementCursor))}>Refresh diagnostics requests</button>
           </section>}
           <section className={panel+" space-y-3 md:col-span-2"} aria-labelledby="portal-agreements-heading">
             <h3 id="portal-agreements-heading" className="font-semibold">Contracts and warranties</h3>

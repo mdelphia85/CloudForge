@@ -307,9 +307,10 @@ jobs:
               VALUES(tenant,procedure_id,1,'Recovered procedure',equipment_id,'{"details":{},"steps":[]}',owner_id) RETURNING id INTO revision_id;
             INSERT INTO sop_attachments(organization_id,revision_id,file_name,file_data,sha256)
               VALUES(tenant,revision_id,'restore-sop.txt',decode('CAFE','hex'),encode(sha256(decode('CAFE','hex')),'hex'));
-            INSERT INTO diagnostic_settings(organization_id,asset_id,enabled) VALUES(tenant,equipment_id,false);
-            INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,status,duration_minutes)
-              VALUES(tenant,equipment_id,owner_id,'read_only','Verify recovery controls','revoked',5) RETURNING id INTO request_id;
+            INSERT INTO diagnostic_settings(organization_id,asset_id,enabled,asset_scope_revision)
+              VALUES(tenant,equipment_id,false,0);
+            INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,status,duration_minutes,asset_scope_revision,customer_id_at_request)
+              VALUES(tenant,equipment_id,owner_id,'read_only','Verify recovery controls','revoked',5,0,customer_id) RETURNING id INTO request_id;
             INSERT INTO diagnostic_notes(organization_id,request_id,author_id,notes)
               VALUES(tenant,request_id,owner_id,'Isolated restore fixture');
             INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id)
@@ -361,9 +362,12 @@ jobs:
           SELECT (SELECT count(*) FROM sop_attachments f JOIN sop_revisions r ON r.organization_id=f.organization_id AND r.id=f.revision_id
                    WHERE r.title='Recovered procedure' AND f.sha256=encode(sha256(f.file_data),'hex')),
                  (SELECT count(*) FROM diagnostic_requests r JOIN diagnostic_settings s USING (organization_id,asset_id)
+                    JOIN engineering_assets e ON (e.organization_id,e.id)=(r.organization_id,r.asset_id)
                     JOIN diagnostic_notes n ON n.organization_id=r.organization_id AND n.request_id=r.id
                     JOIN audit_events a ON a.organization_id=r.organization_id AND a.entity_id=r.id
-                   WHERE r.status='revoked' AND NOT s.enabled AND a.action='diagnostics.revoked'),
+                   WHERE r.status='revoked' AND NOT s.enabled AND a.action='diagnostics.revoked'
+                     AND r.customer_id_at_request=e.customer_id AND r.asset_scope_revision=e.diagnostic_scope_revision
+                     AND s.asset_scope_revision=e.diagnostic_scope_revision AND n.notes='Isolated restore fixture'),
                  (SELECT count(*) FROM asset_telemetry_samples s JOIN gateway_allowed_tags m USING (organization_id,gateway_id,tag_id)
                    WHERE s.idempotency_key='backup:restore-test:1' AND s.numeric_value=7.125),
                  (SELECT count(*) FROM maintenance_work_order_attachments f JOIN maintenance_work_orders m

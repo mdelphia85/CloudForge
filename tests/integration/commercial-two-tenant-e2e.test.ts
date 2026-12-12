@@ -1279,6 +1279,54 @@ it("requires customer opt-in, MFA, a time-limited equipment grant and separate e
     }
     expect((await revoking)?.status).toBe(200);
     expect((await lookup(a.operator.cookie,next)).status).toBe(403);
+
+    const oldSession = String((await request("read_only")).body.id);
+    expect((await act(a.admin.cookie,"approve",{id:oldSession})).status).toBe(200);
+    expect((await lookup(a.operator.cookie,oldSession)).body.readings).not.toHaveLength(0);
+    const pendingScope = (await testPool().query<{id:string}>(
+      `INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,duration_minutes,asset_scope_revision)
+       VALUES ($1,$2,(SELECT id FROM users WHERE email=$3),'read_only','Another technician before ownership change',5,0) RETURNING id`,
+      [aOrg,assetId,a.viewer.email],
+    )).rows[0].id;
+    const account = await call(customers.POST,{path:"/api/customers",method:"POST",cookie:a.admin.cookie,
+      body:{code:"DIAGNOSTIC-CUTOVER",company_name:"Customer receiving equipment"}});
+    expect(account.status).toBe(201);
+    const accountId = String(account.body.id);
+    const linked = await call(req => customerDetail.PATCH(req,{params:Promise.resolve({id:accountId})}),
+      {path:"/api/customers/"+accountId,method:"PATCH",cookie:a.admin.cookie,body:{action:"link",resource:"equipment",id:assetId}});
+    expect(linked.status).toBe(200);
+    expect(await lookup(a.operator.cookie,oldSession)).toMatchObject({status:403,body:{code:"DIAGNOSTICS_SCOPE_CHANGED"}});
+    expect((await act(a.operator.cookie,"note",{id:oldSession,notes:"Late note"})).status).toBe(403);
+    expect(await act(a.admin.cookie,"approve",{id:pendingScope})).toMatchObject({status:409,body:{code:"DIAGNOSTICS_SCOPE_CHANGED"}});
+    expect((await request("read_only")).status).toBe(404);
+    expect((await call(diagnostics.GET,{path:"/api/diagnostics",cookie:a.operator.cookie})).body.requests)
+      .toEqual(expect.arrayContaining([expect.objectContaining({id:oldSession,scope_changed:true})]));
+    expect((await act(a.admin.cookie,"enable",{assetId})).status).toBe(200);
+    const fresh = await request("read_only");
+    expect(fresh.status).toBe(201);
+    expect((await act(a.admin.cookie,"approve",{id:fresh.body.id})).status).toBe(200);
+    const newScope = await lookup(a.operator.cookie,String(fresh.body.id));
+    expect(newScope).toMatchObject({status:200,body:{readings:[],communication:[]}});
+    // Simulation stamps readings at minute boundaries. Advance just the fixture clock across the cutover.
+    vi.useFakeTimers({toFake:["Date"]});
+    try {
+      vi.setSystemTime(Math.floor(Date.now()/60_000)*60_000 + 60_000);
+      expect((await call(simulate.POST,{path:"/api/operations/telemetry/simulate",method:"POST",cookie:a.operator.cookie,
+        body:{assetId,mode:"normal"}})).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await lookup(a.operator.cookie,String(fresh.body.id))).body.readings).not.toHaveLength(0);
+    await expect(testPool().query("UPDATE diagnostic_requests SET asset_scope_revision=1 WHERE id=$1",[oldSession]))
+      .rejects.toThrow("diagnostic approval scope is immutable");
+    // A privileged restoration to the original ownership still requires a fresh grant.
+    await testPool().query("UPDATE engineering_assets SET customer_id=NULL,customer_facility_id=NULL WHERE id=$1",[assetId]);
+    expect((await act(a.admin.cookie,"enable",{assetId})).status).toBe(200);
+    expect((await lookup(a.operator.cookie,oldSession)).status).toBe(403);
+    expect((await lookup(a.operator.cookie,String(fresh.body.id))).status).toBe(403);
+    expect((await testPool().query("SELECT diagnostic_scope_revision FROM engineering_assets WHERE id=$1",[assetId])).rows)
+      .toEqual([{diagnostic_scope_revision:"2"}]);
+
     const rejected=String((await request("read_only")).body.id);
     expect((await act(a.admin.cookie,"reject",{id:rejected})).status).toBe(200);
     expect((await act(a.admin.cookie,"disable",{assetId})).status).toBe(200);
@@ -1879,6 +1927,22 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const mineAsset = await addAsset(aOrg,mine,"PORTAL-OWN-EQUIPMENT");
     const otherAsset = await addAsset(aOrg,other,"PORTAL-OTHER-EQUIPMENT");
     const foreignAsset = await addAsset(bOrg,foreign,"PORTAL-FOREIGN-EQUIPMENT");
+    await testPool().query(
+      `INSERT INTO diagnostic_settings(organization_id,asset_id,enabled,asset_scope_revision)
+       SELECT organization_id,id,true,diagnostic_scope_revision FROM engineering_assets WHERE id=ANY($1::uuid[])`,
+      [[mineAsset,otherAsset,foreignAsset]],
+    );
+    const scopedDiagnostics = await testPool().query<{id:string;asset_id:string}>(
+      `INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,duration_minutes,asset_scope_revision,customer_id_at_request)
+       SELECT organization_id,id,CASE WHEN id=$2 THEN $4::uuid ELSE $3::uuid END,
+         'read_only','Confidential technician purpose',5,diagnostic_scope_revision,customer_id
+       FROM engineering_assets WHERE id=ANY($1::uuid[]) RETURNING id,asset_id`,[[mineAsset,otherAsset,foreignAsset],foreignAsset,a.admin.id,bUserId],
+    );
+    const portalDiagnostic = scopedDiagnostics.rows.find(row => row.asset_id===mineAsset)!.id;
+    await testPool().query(
+      `INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,duration_minutes)
+       VALUES($1,$2,$3,'read_only','Legacy fixture has no customer approval scope',5)`,[aOrg,mineAsset,a.admin.id],
+    );
     const agreementsPath = `/api/customers/${mine}/agreements`;
     const changeAgreement = (account: string, cookie: string, body: object) => call(
       req => customerAgreements.PATCH(req,{params:Promise.resolve({id:account})}),
@@ -1991,6 +2055,18 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(portal.status,JSON.stringify(portal.body)).toBe(200);
     expect(portal.body.account).toEqual({id:mine,company_name:"PORTAL-OWN-SITE",code:"PORTAL-OWN-SITE"});
     expect(portal.body.equipment.map((item:{id:string})=>item.id)).toEqual([mineAsset]);
+    expect(portal.body.diagnosticsEnabled).toBe(true);
+    expect(portal.body.diagnostics).toEqual([{id:portalDiagnostic,asset_tag:"PORTAL-OWN-EQUIPMENT",scope:"read_only",
+      status:"pending",expires_at:null,created_at:expect.any(String)}]);
+    expect(JSON.stringify(portal.body)).not.toContain("Confidential technician purpose");
+    expect((await call(req=>diagnosticSnapshot.GET(req,{params:Promise.resolve({id:portalDiagnostic})}),
+      {path:"/api/diagnostics/"+portalDiagnostic,cookie})).status).toBe(401);
+    const withoutTelemetry = await license(aOrg,6,allModules.filter(module=>module!=="telemetry"),60);
+    try {
+      expect((await read(cookie)).body).toMatchObject({diagnosticsEnabled:false,diagnostics:[]});
+    } finally {
+      await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutTelemetry]);
+    }
     expect(portal.cacheControl).toBe("private, no-store");
     expect(JSON.stringify(portal.body)).not.toMatch(/Internal account detail|Private diagnostic notes|Internal pricing reference|Staff-only warranty notes|Other customer coverage summary|PORTAL-OTHER|PORTAL-FOREIGN|PORTAL-PRIVATE-WARRANTY|staff-warranty.txt|internal-calculation.txt/);
     expect((await agreementDownload.GET(new Request(ORIGIN + privatePath + "/" + privateFile.id, {

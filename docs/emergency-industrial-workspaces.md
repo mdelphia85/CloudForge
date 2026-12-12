@@ -41,8 +41,22 @@ rolls back the successful-read audit entry.
 
 Migration 027 adds `diagnostic_settings`, `diagnostic_requests` and immutable `diagnostic_notes`. Session approval, access, export, notes, opt-in, rejection and revocation are audited. The elevation approval process records separate customer authorization with a scope note and expiry. The approved scope for this release candidate is unactioned at the gateway. Physical safety validation and explicit customer authorization are required before any industrial action could be enabled.
 
+Migration 042 ties equipment opt-in and each access request to the
+equipment's customer assignment and lifecycle. After an upgrade, an
+ownership change, or retirement and reinstatement, an administrator must
+enable diagnostics again. Technicians submit new requests for independent
+approval. Earlier requests remain in the audit history. A new session
+limits operational history to the new equipment scope after a change.
+
+Customers with portal access and a verified authenticator can review
+request scope, status and expiry for their equipment over the same
+trusted HTTPS configuration. Open **Remote diagnostics requests** and
+select **Refresh diagnostics requests** to see the current state.
+Technicians and administrators use the staff workspace for approval,
+notes and snapshots.
+
 Configure the canonical HTTPS `APP_ORIGIN`. For a TLS-terminating reverse proxy, set `CLOUDFORGE_DIAGNOSTICS_TRUST_TLS_PROXY=true` only when the upstream application listener is private. Configure the proxy to replace `Host`, `X-Forwarded-Host` and `X-Forwarded-Proto` with verified external values on every request. Keep the application listener off the public network. Without the proxy setting, the route requires a direct HTTPS URL matching `APP_ORIGIN`. Test unauthenticated, unverified-MFA and unencrypted requests before customer use. Industrial communications remain on the customer-managed gateway path.
 
 ## Migration and recovery
 
-Apply both additive migrations through the supported migrator and verify readiness, restricted-role grants and tenant isolation. Schedule a backup before upgrading. To recover, stop writes, restore a compatible encrypted backup in an isolated instance, and verify each tenant’s procedures, revision states, attachment digests, acknowledgements, diagnostic audit events, grants and gateway configuration before reopening. Use a corrective migration for a forward fix. Preserve customer-held gateway keys and replay state separately as described in the gateway runbook. This procedure defines acceptance work. Executed results and exact commits are tracked in the release evidence.
+Apply the migrations through the supported migrator and verify readiness, restricted-role grants and tenant isolation. Schedule a backup before upgrading. To recover, stop writes, restore a compatible encrypted backup in an isolated instance, and verify each tenant’s procedures, revision states, attachment digests, acknowledgements, diagnostic audit events, grants and gateway configuration before reopening. Use a corrective migration for a forward fix. Preserve customer-held gateway keys and replay state separately as described in the gateway runbook. Executed results and exact commits are tracked in the release evidence.

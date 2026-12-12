@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { getAuthenticatedUser, requireRole, type AuthenticatedUser } from "@/server/auth";
 import { listPublishedCustomerAgreements } from "@/server/customer-agreements";
 import { inTransaction } from "@/server/db";
+import { diagnosticsUsesTrustedTransport } from "@/server/diagnostics";
 import { scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 import { HttpError } from "@/server/errors";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
@@ -43,10 +44,10 @@ async function permittedModules(client: PoolClient, organizationId: string) {
   if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
     return (await requireValidatedOrganizationLicense(client,organizationId)).claims.modules;
   }
-  return ["crm","equipment","field_service"];
+  return ["crm","equipment","field_service","telemetry"];
 }
 
-export async function getPortal(user: AuthenticatedUser, agreementsAfter: string | null) {
+export async function getPortal(user: AuthenticatedUser, agreementsAfter: string | null, request: Request) {
   return inTransaction(async client => {
     const modules = await permittedModules(client,user.organizationId);
     const account = await requirePortalGrant(client,user);
@@ -63,8 +64,17 @@ export async function getPortal(user: AuthenticatedUser, agreementsAfter: string
          WHERE j.organization_id=$1 AND j.portal_customer_id=$2 AND j.created_by=$3 AND a.customer_id=$2
          ORDER BY j.created_at DESC,j.id LIMIT 100`,[...scope,user.id],
     )).rows : [];
+    const diagnosticsEnabled = modules.includes("equipment") && modules.includes("telemetry") && diagnosticsUsesTrustedTransport(request);
+    const diagnostics = diagnosticsEnabled ? (await client.query(
+      `SELECT r.id,a.asset_tag,r.scope,r.created_at,r.expires_at,
+        CASE WHEN r.status='approved' AND r.expires_at<=clock_timestamp() THEN 'expired' ELSE r.status END AS status
+       FROM diagnostic_requests r JOIN engineering_assets a ON (a.organization_id,a.id)=(r.organization_id,r.asset_id)
+       WHERE r.organization_id=$1 AND r.customer_id_at_request=$2 AND a.customer_id=$2
+         AND r.asset_scope_revision=a.diagnostic_scope_revision
+       ORDER BY r.created_at DESC,r.id LIMIT 100`, [...scope],
+    )).rows : [];
     const publication = await listPublishedCustomerAgreements(client,scope,agreementsAfter);
-    return { account,facilities,equipment,requests,serviceEnabled,...publication };
+    return { account,facilities,equipment,requests,serviceEnabled,diagnosticsEnabled,diagnostics,...publication };
   });
 }
 

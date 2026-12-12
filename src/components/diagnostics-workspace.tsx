@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 type Asset = { id: string; asset_tag: string; name: string; enabled: boolean };
 type AccessRequest = {
   id: string; asset_id: string; asset_tag: string; requester_id: string; requester: string; purpose: string;
-  scope: "read_only" | "elevated"; status: string; duration_minutes: number; expires_at: string | null; expired: boolean; decision_note: string;
+  scope: "read_only" | "elevated"; status: string; duration_minutes: number; expires_at: string | null; expired: boolean; scope_changed: boolean; decision_note: string;
 };
 type Value = string | number | boolean | null;
 type Snapshot = {
@@ -156,13 +156,13 @@ export default function DiagnosticsWorkspace() {
             <button className={button} disabled={busy} onClick={() => { void refresh().catch(reason => setError(reason.message)); }}>Refresh requests</button></div>
           {listing.requests.length === 0 && <p className="mt-2">No diagnostic requests.</p>}
           <ul className="mt-2 space-y-3">{listing.requests.map(item => <li className="min-w-0 rounded border border-slate-300 p-3" key={item.id}>
-            <p className="break-words font-semibold">{item.asset_tag} · {item.requester} · {item.scope === "read_only" ? "Read-only" : "Elevated approval"} · {item.expired ? "Expired" : item.status}</p>
+            <p className="break-words font-semibold">{item.asset_tag} · {item.requester} · {item.scope === "read_only" ? "Read-only" : "Elevated approval"} · {item.scope_changed ? "Equipment scope changed" : item.expired ? "Expired" : item.status}</p>
             <p className="whitespace-pre-wrap break-words">{item.purpose}</p>
             {item.expires_at && <p>Expires {new Date(item.expires_at).toLocaleString()}</p>}
             {item.decision_note && <p className="break-words">Decision: {item.decision_note}</p>}
-            {item.status === "approved" && !item.expired && item.scope === "read_only" && item.requester_id === listing.userId &&
+            {item.status === "approved" && !item.expired && !item.scope_changed && item.scope === "read_only" && item.requester_id === listing.userId &&
               <button className={button + " mt-2"} disabled={busy} onClick={() => { setSnapshot(undefined); setError(""); setSession(item.id); }}>Open read-only session</button>}
-            {admin && item.status === "pending" && item.requester_id !== listing.userId && <form className="mt-2 space-y-2" onSubmit={event => decide(event, item.id)}>
+            {admin && item.status === "pending" && !item.scope_changed && item.requester_id !== listing.userId && <form className="mt-2 space-y-2" onSubmit={event => decide(event, item.id)}>
               <label>Decision note <input name="note" maxLength={1200} className={control}/></label>
               {item.scope === "elevated" && <label className="flex items-center gap-2"><input name="confirmElevated" type="checkbox"/> Confirm separate elevated approval</label>}
               <div className="flex flex-wrap gap-2"><button className={button} name="decision" value="approve" disabled={busy}>Approve access</button>

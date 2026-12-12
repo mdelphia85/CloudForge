@@ -2302,3 +2302,69 @@ at 200 clients. A full-duration run remains outstanding.
 ### Hosted regression on 2026-12-11
 
 [CI run 48774110261](https://github.com/mdelphia85/CloudForge/actions/runs/48774110261) completed all five jobs successfully on `73c37a3a45879a73d1c9143e324d62f3b5e359ce`. The [PostgreSQL logs](https://github.com/mdelphia85/CloudForge/actions/runs/48774110261/job/149945425986) report 216 passing tests across 29 files, including password recovery, license enforcement, MFA recovery and upgrade/rollback. The [on-premises logs](https://github.com/mdelphia85/CloudForge/actions/runs/48774110261/job/149945425987) confirm offline HTTP activation and renewal and persistence after application restart, successful signature archive import (daily database 28196), rejection of a digest mismatch, and browser checks including SOP Builder, PLC Live Monitoring and Remote Diagnostics. These are hosted fixture results, not physical air-gap, trusted clock rollback, live industrial hardware or commercial acceptance. The representative 200-client latency and endurance requirements remain open; no managed staging deployment or independent review is implied. No release gate is closed solely by this regression. Repeat CI on the final candidate SHA.
+
+### Receipt recovery and short capacity comparison
+
+Exact CI run 48882643854 tested `beec66e4025b6649049bc668a73be8c7b8971e14`.
+Four jobs passed. The PostgreSQL job passed 218 tests and the local
+browser verified maintenance purchasing, partial receipts and retry
+behavior. The hosted on-premises job passed the encrypted restore and
+all three final-image scans before failing its browser check. The
+purchasing fixture matched both the new maintenance requisition and the
+existing project requisition. Commit `6ec6ac62a20f6845f47bc010ea406faee54cf4fa`
+selects the requested row by status. All five hosted jobs passed on the
+corrected commit, including the on-premises workflow and 218 PostgreSQL
+tests.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48882643854)
+[Corrected browser and container CI](https://github.com/mdelphia85/CloudForge/actions/runs/48965917425)
+
+Short-run capacity tests on the same SHA used two synthetic licensed
+tenants and hosted PostgreSQL 18.7 on four CPUs.
+
+| Clients | Pool and app instances | Seconds | Requests/s | P50 | P95 | P99 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | 10 connections, one instance | 30.2 | 409 | 119 ms | 168 ms | 228 ms |
+| 100 | 10 connections, one instance | 30.4 | 402 | 243 ms | 326 ms | 482 ms |
+| 200 | 10 connections, one instance | 30.7 | 407 | 485 ms | 611 ms | 784 ms |
+| 200 repeat | 10 connections, one instance | 30.7 | 384 | 492 ms | 766 ms | 915 ms |
+| 200 | 16 connections, one instance | 31.2 / 30.7 | 336 / 352 | 506 / 530 ms | 973 / 846 ms | 1191 / 993 ms |
+| 200 | 10 total connections, two instances | 30.7 / 30.9 | 424 / 426 | 456 / 464 ms | 726 / 688 ms | 912 / 900 ms |
+
+Every window reported zero unexpected errors and verified tenant,
+stock, maintenance and CRM activity reconciliation. The ten-connection
+200-client run sampled up to 190 waiting acquisitions and a 310 ms
+acquisition P95. More connections worsened those two measurements of
+overall P95. The two-instance runs supported greater throughput and left
+the 500 ms P95 objective open. Endurance and supported customer capacity
+require separate evidence.
+[Exact capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/48882636400)
+
+### Diagnostic approval scope and portal service request recovery
+
+Migration 042 binds the opt-in and access request to a version of the
+equipment's customer assignment and lifecycle. Upgraded requests
+without that scope stay in audit history. Re-enabling equipment and
+obtaining a new approval are required after a scope change. Snapshot
+history uses the start of the new scope. The authenticated customer
+portal lists request status and expiry for its equipment through trusted
+TLS, with no staff narrative or observations in that response.
+
+The restricted PostgreSQL 18.7 fixture exercised a CRM assignment while
+read access was approved and a second decision was pending. The
+superseded snapshot and note were denied, the pending approval returned
+409, and a request under a freshly authorized scope returned only
+post-change readings. Returning the asset to its original assignment
+did not reactivate either older approval. A customer portal authenticator
+saw its own scoped status and no same-tenant or foreign-tenant statuses.
+The portal omitted diagnostics when telemetry entitlement was removed.
+See `042-diagnostics-targeted.log`. These results cover the synthetic
+workflow. Physical acceptance and independent OT/IT review remain open.
+
+Chromium on the isolated standalone build signed in with a real test
+authenticator through a loopback TLS proxy. It showed the scoped
+approval at all seven supported widths and refreshed to the revoked
+state by keyboard. A response interrupted after a service request
+committed returned the same request ID after reload. A second concern
+created a separate request. The database contained exactly those two
+jobs. See `042-portal-diagnostics-browser.log` and
+`portal-diagnostics-320.png` through `portal-diagnostics-1920.png`.

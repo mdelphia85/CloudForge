@@ -211,7 +211,7 @@ describe("Phase 2 BOM migration provenance", () => {
         inventory_items: ["auto_reorder_enabled", "auto_reorder_quantity"],
         sessions: ["mfa_verified", "mfa_recovery_authenticated"],
         projects: ["customer_id"],
-        engineering_assets: ["customer_id", "customer_facility_id"],
+        engineering_assets: ["customer_id", "customer_facility_id", "diagnostic_scope_revision", "diagnostic_scope_started_at"],
         field_service_jobs: ["portal_customer_id", "portal_request_key", "portal_request_sha256"],
       };
       const rows = await testPool().query(
@@ -223,8 +223,10 @@ describe("Phase 2 BOM migration provenance", () => {
     }
     expect((await testPool().query("SELECT customer_id FROM projects WHERE id=$1", [project.rows[0].id])).rows)
       .toEqual([{ customer_id: null }]);
-    expect((await testPool().query("SELECT customer_id,customer_facility_id FROM engineering_assets WHERE id=$1", [asset.rows[0].id])).rows)
-      .toEqual([{ customer_id: null, customer_facility_id: null }]);
+    expect((await testPool().query(
+      "SELECT customer_id,customer_facility_id,diagnostic_scope_revision,diagnostic_scope_started_at FROM engineering_assets WHERE id=$1",
+      [asset.rows[0].id],
+    )).rows).toEqual([{ customer_id: null, customer_facility_id: null, diagnostic_scope_revision: "0", diagnostic_scope_started_at: null }]);
     expect((await testPool().query("SELECT portal_customer_id,portal_request_key,portal_request_sha256 FROM field_service_jobs WHERE id=$1", [service.rows[0].id])).rows)
       .toEqual([{ portal_customer_id: null, portal_request_key: null, portal_request_sha256: null }]);
     const policy = await testPool().query(
