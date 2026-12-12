@@ -500,6 +500,11 @@ try {
           hasText: fixture.text,
           ...(fixture.projectCode ? { has: page.getByRole("cell", { name: fixture.projectCode, exact: true }) } : {}),
         });
+        // The receipt retry creates another requisition for the same project and SKU.
+        // Keep the original requested fixture distinct from the received requisition.
+        const expectedFixtureRow = name === "Purchasing" && fixtureRow
+          ? fixtureRow.filter({ has: page.getByRole("cell", { name: "requested", exact: true }) })
+          : fixtureRow;
         if (role === "operator" && fixture) {
           await page.getByRole("button", { name: control, exact: true }).click();
           const save = page.getByRole("button", { name: "Save record", exact: true });
@@ -511,7 +516,7 @@ try {
             await form.locator(`select[name="${field}"]`).selectOption({ label });
           }
           await save.click();
-          const row = fixtureRow;
+          const row = expectedFixtureRow;
           await row.waitFor();
           if (name === "Projects") {
             await row.getByRole("button", { name: "Active", exact: true }).click();
@@ -556,7 +561,7 @@ try {
             await page.getByRole("row").filter({ hasText: "Browser assigned field service job" }).waitFor();
             assert.equal(await page.getByRole("row").filter({ hasText: "Browser field service job" }).count(), 0);
           } else if (fixtureRow) {
-            await fixtureRow.waitFor();
+            await expectedFixtureRow.waitFor();
           }
           if (name === "Drawing & PLC/HMI Library") {
             await page.getByRole("row").filter({ hasText: "Browser PLC program" }).waitFor();
