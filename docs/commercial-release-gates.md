@@ -2405,3 +2405,43 @@ after restoration. The exact branding artifact includes the hosted
 browser screenshots.
 [CI and job logs](https://github.com/mdelphia85/CloudForge/actions/runs/48975246496)
 [Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48975246496/artifacts/16617293071)
+
+### Equipment and production downtime recovery
+
+Migration 044 preserves the original equipment downtime request and
+closure fingerprints so that later changes to the notes and end time
+cannot invalidate a retry. The application rechecks the current staff
+authorization and equipment scope. A retry returns the persisted ID
+and end time. A different closure receives a conflict. The Production
+Floor and Equipment workspaces preserve the operation key through a
+lost response or reload and accept timestamps to the second.
+
+The isolated PostgreSQL 18.7 regression reproduced HTTP 409 when the
+original start request was replayed after closure. The corrected test
+returned the original ID, retained one row and two audit events, denied
+a viewer and reconciled concurrent closes. Chromium lost both initial
+responses after persistence, reloaded each workspace and recovered the
+original production and equipment IDs. An equipment closure committed
+between the lost response and browser retry. The browser preserved that
+closure.
+
+The native fresh-customer fixture verified a maintenance-linked
+downtime interval before backup and after restart and restoration to
+an empty PostgreSQL 18.7 database. Both replay receipts survived.
+That fixture measured 169 ms to write its encrypted archive and 2,583 ms
+to a restored authenticated business read. See
+`044-downtime-replay-before.log`, `044-downtime-replay-fixed.log`,
+`044-downtime-browser.log` and `044-offline-restore.log`.
+The workflow uses synthetic equipment and licensed business records.
+These timings cover the local fixture. Full production-equivalent
+recovery and physical acceptance remain open.
+
+Exact CI run 48976286157 passed all five jobs on
+`655ce24d33387194411bcfaae8825635dc03daae`, which includes migration 043.
+The principal suites passed 57 unit, 219 PostgreSQL, six gateway and six
+signature archive tests. The browser job checked the new deadline
+workflow and the recovery job reconciled the restored deadline
+acknowledgement with its approved revision and audit event. The three
+final container image scans reported zero findings in scope.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48976286157)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48976286157/artifacts/16617138927)

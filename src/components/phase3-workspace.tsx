@@ -322,6 +322,24 @@ export default function Phase3Workspace() {
     await submitReplayableWrite(form, url, "cloudforge.field-service.", fingerprint, url, body, success);
   }
 
+  async function submitProductionDowntime(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!user) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const body = {
+      productionJobId: String(fields.get("productionJobId")),
+      workCenterId: String(fields.get("workCenterId")),
+      reason: String(fields.get("reason")).trim(),
+      startedAt: new Date(String(fields.get("startedAt"))).toISOString(),
+      endedAt: new Date(String(fields.get("endedAt"))).toISOString(),
+      notes: String(fields.get("notes")).trim(),
+    };
+    const url = "/api/operations/production/downtime";
+    const fingerprint = JSON.stringify([user.organizationId,user.id,body]);
+    await submitReplayableWrite(form,url,"cloudforge.production-downtime.",fingerprint,url,body,"Downtime recorded.");
+  }
+
   const projectOptions = projects.map((row) => ({ value: String(row.id), label: `${value(row, "code")} · ${value(row, "name")}` }));
   const itemOptions = items.map((row) => ({ value: String(row.sku), label: `${value(row, "sku")} · ${value(row, "name")}` }));
   const userOptions = users.map((row) => ({ value: String(row.id), label: String(row.display_name ?? row.displayName ?? row.email) }));
@@ -783,16 +801,12 @@ export default function Phase3Workspace() {
             <SelectField name="shiftId" label="Shift" options={production.shifts.map((row) => ({ value: String(row.id), label: `${value(row, "code")} · ${value(row, "name")}` }))} required/>
             <div className="md:col-span-2"><Submit>Assign job</Submit></div>
           </form></Panel>
-          <Panel title="Record downtime"><form onSubmit={(event) => void sendForm(event, "/api/operations/production/downtime", "Downtime recorded.", (form) => ({
-            productionJobId: form.get("productionJobId"), workCenterId: form.get("workCenterId"), reason: form.get("reason"),
-            startedAt: new Date(String(form.get("startedAt"))).toISOString(), endedAt: new Date(String(form.get("endedAt"))).toISOString(),
-            notes: form.get("notes"), idempotencyKey: crypto.randomUUID(),
-          }))} className="grid gap-3 md:grid-cols-2">
+          <Panel title="Record downtime"><form onSubmit={event => void submitProductionDowntime(event)} className="grid gap-3 md:grid-cols-2">
             <SelectField name="productionJobId" label="Job" options={jobOptions} required/>
             <SelectField name="workCenterId" label="Work center" options={production.workCenters.map((row) => ({ value: String(row.id), label: String(row.code) }))} required/>
-            <TextField name="reason" label="Reason" required/><TextField name="startedAt" label="Started at" type="datetime-local" required/>
-            <TextField name="endedAt" label="Ended at" type="datetime-local" required/><TextField name="notes" label="Notes"/>
-            <div className="md:col-span-2"><button className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white">Record downtime</button></div>
+            <TextField name="reason" label="Reason" required/><TextField name="startedAt" label="Started at" type="datetime-local" step="1" required/>
+            <TextField name="endedAt" label="Ended at" type="datetime-local" step="1" required/><TextField name="notes" label="Notes"/>
+            <div className="md:col-span-2"><Submit disabled={busy}>Record downtime</Submit></div>
           </form></Panel>
         </div>}
         <Panel title="Current production assignments"><Table rows={production.assignments} columns={[

@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import type { AuthenticatedUser } from "@/server/auth";
 import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
@@ -66,9 +67,30 @@ export async function recordEquipmentDowntime(
   if (!productionDowntimeId && endedAt && startedAt && endedAt.getTime() <= startedAt.getTime()) {
     throw new HttpError(400,"INVALID_INTERVAL","Downtime end must be after its start.");
   }
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    user.id,assetId.toLowerCase(),productionDowntimeId?.toLowerCase() ?? null,
+    maintenanceWorkOrderId?.toLowerCase() ?? null,productionDowntimeId ? null : [reason,startedAt,endedAt],notes,
+  ])).digest("hex");
 
   return inTransaction(async (client) => {
     await requireAssetAccess(client,assetId,user,true);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[
+      JSON.stringify(["equipment-downtime-create",user.organizationId,key]),
+    ]);
+    const { rows: [previous] } = await client.query<{
+      id: string; asset_id: string; source: string; reason: string; started_at: Date; ended_at: Date | null;
+      production_downtime_id: string | null; maintenance_work_order_id: string | null; notes: string;
+      create_request_sha256: string | null;
+    }>(
+      `SELECT id,asset_id,source,reason,started_at,ended_at,production_downtime_id,maintenance_work_order_id,notes,create_request_sha256
+       FROM asset_downtime_events WHERE idempotency_key=$1 AND organization_id=$2`,[key,user.organizationId],
+    );
+    if (previous?.create_request_sha256) {
+      if (previous.create_request_sha256 !== fingerprint) {
+        throw new HttpError(409,"KEY_REUSED","The idempotency key was already used for different downtime details.");
+      }
+      return { id: previous.id, replayed: true };
+    }
     let start = startedAt;
     let end = endedAt;
     let finalReason = reason;
@@ -113,16 +135,8 @@ export async function recordEquipmentDowntime(
       }
     }
 
-    const previous = await client.query<{
-      id: string; asset_id: string; source: string; reason: string; started_at: Date; ended_at: Date | null;
-      production_downtime_id: string | null; maintenance_work_order_id: string | null; notes: string;
-    }>(
-      "SELECT id,asset_id,source,reason,started_at,ended_at,production_downtime_id,maintenance_work_order_id,notes " +
-        "FROM asset_downtime_events WHERE idempotency_key=$1 AND organization_id=$2",
-      [key,user.organizationId],
-    );
-    if (previous.rowCount) {
-      const row = previous.rows[0];
+    if (previous) {
+      const row = previous;
       if (row.asset_id !== assetId || row.source !== source || row.reason !== finalReason ||
           row.started_at.getTime() !== start!.getTime() ||
           (row.ended_at?.getTime() ?? null) !== (end?.getTime() ?? null) ||
@@ -140,9 +154,9 @@ export async function recordEquipmentDowntime(
       if (open.rowCount) throw new HttpError(409,"DOWNTIME_ALREADY_OPEN","Close the active equipment downtime before opening another.");
     }
     const created = await client.query<{ id: string }>(
-      "INSERT INTO asset_downtime_events(asset_id,production_downtime_id,maintenance_work_order_id,source,reason,started_at,ended_at,notes,idempotency_key,reported_by) " +
-        "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
-      [assetId,productionDowntimeId,maintenanceWorkOrderId,source,finalReason,start,end,notes,key,user.id],
+      `INSERT INTO asset_downtime_events(asset_id,production_downtime_id,maintenance_work_order_id,source,reason,started_at,ended_at,
+        notes,idempotency_key,reported_by,create_request_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [assetId,productionDowntimeId,maintenanceWorkOrderId,source,finalReason,start,end,notes,key,user.id,fingerprint],
     );
     await audit(client,user,"equipment.downtime.recorded","asset_downtime_event",created.rows[0].id,{
       assetId,productionDowntimeId,maintenanceWorkOrderId,source,startedAt:start,endedAt:end,reason:finalReason,
@@ -158,29 +172,36 @@ export async function closeEquipmentDowntime(
   user: AuthenticatedUser,
 ) {
   requireOperationsRole(user);
-  const endedAt = body.endedAt ? parseTimestamp(body.endedAt,"endedAt") : new Date();
+  const requestedEnd = body.endedAt ? parseTimestamp(body.endedAt,"endedAt") : null;
   const notes = body.notes === undefined || body.notes === "" ? "" : shortText(body.notes,"notes",1000);
+  const fingerprint = createHash("sha256").update(JSON.stringify([user.id,requestedEnd,notes])).digest("hex");
   return inTransaction(async (client) => {
     await requireAssetAccess(client,assetId,user,true);
-    const event = await client.query<{ started_at: Date; ended_at: Date | null; source: string }>(
-      "SELECT started_at,ended_at,source FROM asset_downtime_events WHERE id=$1 AND asset_id=$2 FOR UPDATE",
+    const { rows: [event] } = await client.query<{
+      started_at: Date; ended_at: Date | null; source: string; close_request_sha256: string | null; database_now: Date;
+    }>(
+      `SELECT started_at,ended_at,source,close_request_sha256,clock_timestamp() AS database_now
+       FROM asset_downtime_events WHERE id=$1 AND asset_id=$2 FOR UPDATE`,
       [eventId,assetId],
     );
-    if (!event.rowCount) throw new HttpError(404,"DOWNTIME_NOT_FOUND","Equipment downtime event not found.");
-    if (event.rows[0].ended_at) throw new HttpError(409,"DOWNTIME_CLOSED","Equipment downtime has already been closed.");
-    if (event.rows[0].source === "production") {
+    if (!event) throw new HttpError(404,"DOWNTIME_NOT_FOUND","Equipment downtime event not found.");
+    if (event.source === "production") {
       throw new HttpError(409,"PRODUCTION_DOWNTIME_IMMUTABLE","Production-linked downtime is closed with its original production record.");
     }
-    if (endedAt.getTime() <= event.rows[0].started_at.getTime()) {
+    if (event.ended_at) {
+      if (event.close_request_sha256 === fingerprint) return { id: eventId, endedAt: event.ended_at, replayed: true };
+      throw new HttpError(409,"DOWNTIME_CLOSED","Equipment downtime has already been closed.");
+    }
+    const endedAt = requestedEnd ?? event.database_now;
+    if (endedAt.getTime() <= event.started_at.getTime()) {
       throw new HttpError(400,"INVALID_INTERVAL","Downtime end must be after its start.");
     }
-    const now = await client.query<{ now: Date }>("SELECT now()");
-    if (endedAt.getTime() > now.rows[0].now.getTime()) throw new HttpError(400,"FUTURE_DOWNTIME","Equipment downtime cannot end in the future.");
+    if (endedAt.getTime() > event.database_now.getTime()) throw new HttpError(400,"FUTURE_DOWNTIME","Equipment downtime cannot end in the future.");
     await client.query(
-      "UPDATE asset_downtime_events SET ended_at=$2,notes=CASE WHEN $3='' THEN notes ELSE $3 END WHERE id=$1",
-      [eventId,endedAt,notes],
+      "UPDATE asset_downtime_events SET ended_at=$2,notes=CASE WHEN $3='' THEN notes ELSE $3 END,close_request_sha256=$4 WHERE id=$1",
+      [eventId,endedAt,notes,fingerprint],
     );
     await audit(client,user,"equipment.downtime.closed","asset_downtime_event",eventId,{assetId,endedAt,notes});
-    return { id: eventId, endedAt };
+    return { id: eventId, endedAt, replayed: false };
   });
 }

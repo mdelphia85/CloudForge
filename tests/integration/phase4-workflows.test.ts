@@ -409,9 +409,36 @@ describe("Phase 4 equipment, maintenance, and telemetry", () => {
       method:"POST",cookie:actors.operator.cookie,
       body,
     })).status).toBe(200);
-    const closed = await dynamicCall(downtimeEvent.PATCH,{id:assetId,eventId:String(created.body.id)},{
-      method:"PATCH",cookie:actors.operator.cookie,body:{},
-    });
+    const close = (cookie: string, notes: string) => dynamicCall(downtimeEvent.PATCH,{
+      id:assetId,eventId:String(created.body.id),
+    },{method:"PATCH",cookie,body:{notes}});
+    expect((await close(actors.viewer.cookie,"Unauthorized close")).status).toBe(403);
+    const closeNotes = "Repair completed after the interruption";
+    const closing = await Promise.all([close(actors.operator.cookie,closeNotes),close(actors.operator.cookie,closeNotes)]);
+    expect(closing.map(result=>result.status)).toEqual([200,200]);
+    expect(closing.map(result=>result.body.replayed).sort()).toEqual([false,true]);
+    const closed = closing[0];
     expect(closed.status).toBe(200);
+    const reopenedReceipt = await dynamicCall(downtime.POST,{id:assetId},{
+      method:"POST",cookie:actors.operator.cookie,body,
+    });
+    expect(reopenedReceipt).toMatchObject({status:200,body:{id:created.body.id,replayed:true}});
+    expect((await dynamicCall(downtime.POST,{id:assetId},{
+      method:"POST",cookie:actors.operator.cookie,body:{...body,reason:"Different reason"},
+    })).status).toBe(409);
+    const closeReceipt = await dynamicCall(downtimeEvent.PATCH,{id:assetId,eventId:String(created.body.id)},{
+      method:"PATCH",cookie:actors.operator.cookie,body:{notes:"Repair completed after the interruption"},
+    });
+    expect(closeReceipt).toMatchObject({status:200,body:{id:created.body.id,endedAt:closed.body.endedAt,replayed:true}});
+    expect((await dynamicCall(downtimeEvent.PATCH,{id:assetId,eventId:String(created.body.id)},{
+      method:"PATCH",cookie:actors.operator.cookie,body:{notes:"Change the earlier outcome"},
+    })).status).toBe(409);
+    const records = await testPool().query(
+      "SELECT id,notes,ended_at FROM asset_downtime_events WHERE idempotency_key=$1",[key],
+    );
+    expect(records.rows).toEqual([{id:created.body.id,notes:"Repair completed after the interruption",ended_at:new Date(closed.body.endedAt)}]);
+    expect((await testPool().query(
+      "SELECT action FROM audit_events WHERE entity_id=$1 ORDER BY occurred_at",[created.body.id],
+    )).rows).toEqual([{action:"equipment.downtime.recorded"},{action:"equipment.downtime.closed"}]);
   });
 });

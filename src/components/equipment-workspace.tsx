@@ -405,6 +405,21 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     void submitMaintenanceWrite(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}/parts`, fields,
       action === "reserve" ? "Parts reserved for this work order." : "Purchase requisition saved for this work order.");
   }
+
+  function submitEquipmentDowntime(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = formValues(form);
+    const body = {
+      reason: String(values.reason).trim(), notes: String(values.notes).trim(),
+      startedAt: values.startedAt ? new Date(String(values.startedAt)).toISOString() : undefined,
+      endedAt: values.endedAt ? new Date(String(values.endedAt)).toISOString() : undefined,
+      maintenanceWorkOrderId: values.maintenanceWorkOrderId || null,
+      productionDowntimeId: values.productionDowntimeId || null,
+    };
+    void submitMaintenanceWrite(`/api/operations/equipment/${selectedAssetId}/downtime`,body,
+      "Equipment downtime recorded or linked.").then(acknowledged => { if (acknowledged) form.reset(); });
+  }
   const selectedCosts = detail?.costs ?? [];
   const selectedEvents = detail?.events ?? [];
   const attachments = detail?.attachments ?? [];
@@ -1175,24 +1190,12 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
 
       <div className="grid gap-5 xl:grid-cols-2">
         <Panel title={`Equipment downtime · ${selectedAsset?.assetTag ?? "select equipment"}`}>
-          {canManage && selectedAsset && <form className="grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
-            await api(`/api/operations/equipment/${selectedAsset.id}/downtime`, {
-              method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                reason: values.reason, notes: values.notes,
-                startedAt: values.startedAt ? new Date(String(values.startedAt)).toISOString() : undefined,
-                endedAt: values.endedAt ? new Date(String(values.endedAt)).toISOString() : undefined,
-                maintenanceWorkOrderId: values.maintenanceWorkOrderId || null,
-                productionDowntimeId: values.productionDowntimeId || null,
-                idempotencyKey: crypto.randomUUID(),
-              }),
-            });
-          }, "Equipment downtime recorded or linked.")}>
+          {canManage && selectedAsset && <form className="grid gap-3 md:grid-cols-2" onSubmit={submitEquipmentDowntime}>
             <Field label="Reason" name="reason" required/>
             <Select label="Repair work order" name="maintenanceWorkOrderId" options={ordersForAsset.map((order) => ({ value: order.id, label: `${order.title} · ${order.status}` }))}/>
             <Field label="Existing production downtime ID (optional link)" name="productionDowntimeId"/>
-            <Field label="Started at (leave end empty for ongoing)" name="startedAt" type="datetime-local"/>
-            <Field label="Ended at" name="endedAt" type="datetime-local"/>
+            <Field label="Started at (leave end empty for ongoing)" name="startedAt" type="datetime-local" step="1"/>
+            <Field label="Ended at" name="endedAt" type="datetime-local" step="1"/>
             <label className="text-xs font-semibold md:col-span-2">Notes<input name="notes" className="mt-1 h-10 w-full rounded-md border px-2"/></label>
             <div className="md:col-span-2"><Button type="submit" disabled={busy}>Record downtime</Button></div>
           </form>}

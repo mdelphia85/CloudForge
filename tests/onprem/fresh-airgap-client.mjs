@@ -375,6 +375,14 @@ if (input.phase === "bootstrap") {
       await work.attempt(403, "verify");
       await work.change("verify", "verified", cookie);
       await work.change("close", "closed");
+      const downtimePath = `/api/operations/equipment/${equipment.id}/downtime`;
+      const downtimeOpening = {
+        reason: "Inspection after repair", startedAt: new Date(Date.now()-60_000).toISOString(),
+        maintenanceWorkOrderId: maintenance.id, idempotencyKey: "offline-equipment-downtime",
+      };
+      const { data: recordedDowntime } = await request(downtimePath,201,downtimeOpening,cookie);
+      const downtimeClosure = { notes:"Equipment returned to service." };
+      const { data: closedDowntime } = await request(downtimePath+"/"+recordedDowntime.id,200,downtimeClosure,cookie,"PATCH");
       const { data: suppliers } = await request("/api/operations/suppliers", 200, undefined, cookie);
       const savedSupplier = suppliers.suppliers.find(entry => entry.id === supplier.id);
       await request("/api/operations/suppliers/" + supplier.id, 200, {
@@ -382,6 +390,7 @@ if (input.phase === "bootstrap") {
       }, cookie, "PUT");
       operational = { customerId: customer.id, projectId: project.id, equipmentId: equipment.id, workOrderId: maintenance.id,
         orderId: order.id, supplierId: supplier.id, reservationId: reservation.id, requisitionId: requisition.id, ...industrial,
+        downtimeOpening,downtimeClosure,downtimeId:recordedDowntime.id,downtimeEndedAt:closedDowntime.endedAt,
         ...await qualifyProductionFlow(operator.cookie, equipment.id, project.id),
         ...await completeCustomerAndService(cookie, operator.cookie, customerPath, equipment) };
     }
@@ -411,6 +420,16 @@ if (input.phase === "bootstrap") {
     const { data: orderDetail } = await request("/api/operations/maintenance/work-orders/" + operational.workOrderId, 200, undefined, cookie);
     assert.equal(orderDetail.workOrder.status, "closed");
     assert.equal(orderDetail.workOrder.totalCost, "0.0000");
+    const equipmentDowntimePath = `/api/operations/equipment/${operational.equipmentId}/downtime`;
+    const { data: downtime } = await request(equipmentDowntimePath,200,undefined,cookie);
+    const repairDowntime = downtime.downtime.find(event => event.id === operational.downtimeId);
+    assert.equal(repairDowntime.maintenanceWorkOrderId,operational.workOrderId);
+    assert.equal(repairDowntime.notes,operational.downtimeClosure.notes);
+    assert.equal(repairDowntime.endedAt,operational.downtimeEndedAt);
+    const { data: openReplay } = await request(equipmentDowntimePath,200,operational.downtimeOpening,cookie);
+    assert.deepEqual(openReplay,{id:operational.downtimeId,replayed:true});
+    const { data: closeReplay } = await request(equipmentDowntimePath+"/"+operational.downtimeId,200,operational.downtimeClosure,cookie,"PATCH");
+    assert.deepEqual(closeReplay,{id:operational.downtimeId,endedAt:operational.downtimeEndedAt,replayed:true});
     assert.equal(orderDetail.reservations.find(reservation => reservation.id === operational.reservationId)?.status, "released");
     assert.equal(orderDetail.purchaseRequests.find(requisition => requisition.id === operational.requisitionId)?.status, "received");
     assert.ok(orderDetail.procedures.some(procedure => procedure.id === operational.procedureId));

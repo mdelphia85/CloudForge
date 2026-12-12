@@ -47,6 +47,7 @@ const requiredMigrations = [
   "041_maintenance_plan_source.sql",
   "042_diagnostic_customer_scope.sql",
   "043_customer_agreement_deadline_acknowledgements.sql",
+  "044_equipment_downtime_replay.sql",
 ];
 
 function readinessResponse(ready: boolean) {
