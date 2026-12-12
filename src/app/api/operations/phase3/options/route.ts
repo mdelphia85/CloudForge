@@ -1,4 +1,4 @@
-import { verifiedOverviewModules, withOrganizationRoute } from "@/server/tenant-context";
+import { verifiedRouteModules, withOrganizationRoute } from "@/server/tenant-context";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/server/auth";
 import { getPool } from "@/server/db";
@@ -7,7 +7,7 @@ import { errorResponse } from "@/server/errors";
 async function handleGET(request: Request) {
   try {
     const user=await requireUser(request);
-    const allowed = verifiedOverviewModules(request);
+    const allowed = verifiedRouteModules(request);
     const { rows: [options] } = await getPool().query(
       `SELECT COALESCE((SELECT json_agg(eligible ORDER BY eligible."displayName") FROM (
           SELECT u.id,u.display_name AS "displayName",m.role

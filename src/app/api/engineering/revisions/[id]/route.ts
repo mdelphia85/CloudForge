@@ -1,48 +1,81 @@
-import { withOrganizationRoute } from "@/server/tenant-context";
+import { licenseEnforced, withOrganizationRoute } from "@/server/tenant-context";
 import { NextResponse } from "next/server";
-import { requireRole, requireUser } from "@/server/auth";
+import type { PoolClient } from "pg";
+import { getAuthenticatedUser, requireRole, requireUser, type AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { errorResponse, HttpError, requireSameOrigin } from "@/server/errors";
 import { audit, operationsError, requireUuid } from "@/server/operations";
 import { scanEngineeringFile,validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
+import { requireLicensedModule } from "@/server/license-entitlements";
 type Context={params:Promise<{id:string}>};
+type Revision = {
+  document_id:string; file_name:string; sha256:string; kind:string;
+  project_id:string|null; asset_id:string|null; status:string; uploaded_by:string; byte_size:number;
+};
+
+const revisionMetadata = "r.document_id,r.file_name,r.sha256,d.kind,d.project_id,d.asset_id,r.status,r.uploaded_by,r.byte_size";
+const revisionScope = "FROM engineering_revisions r JOIN engineering_documents d ON d.id=r.document_id " +
+  "WHERE r.id=$1 AND r.organization_id=$2 AND d.organization_id=$2";
+
+async function authorizeRevision(row:Revision,user:AuthenticatedUser,client?:PoolClient) {
+  if (row.status !== "approved") {
+    if (user.role !== "admin" && row.uploaded_by !== user.id) {
+      throw new HttpError(403,"NOT_APPROVED","Only approved engineering releases may be downloaded.");
+    }
+    return;
+  }
+  if (user.role !== "viewer") {
+    requireRole(user,"admin","operator");
+    return;
+  }
+  const assigned = await (client ?? getPool()).query(
+    "SELECT 1 FROM field_service_jobs s WHERE s.assigned_to=$1 AND s.status<>'completed' "+
+    "AND s.organization_id=$5 AND $2 IN ('plc','hmi','electrical_schematic','mechanical_schematic') "+
+    "AND (s.asset_id=$3 OR ($3 IS NULL AND s.project_id=$4)) LIMIT 1" + (client ? " FOR SHARE" : ""),
+    [user.id,row.kind,row.asset_id,row.project_id,user.organizationId],
+  );
+  if (!assigned.rowCount) {
+    throw new HttpError(403,"FORBIDDEN","Approved programs are available only to technicians assigned to matching open service work.");
+  }
+}
 
 async function handleGET(request:Request,{params}:Context) {
   try {
     const user=await requireUser(request);
     const {id}=await params;
     const revisionId=requireUuid(id);
-    const result=await getPool().query<{
-      id:string;document_id:string;file_name:string;sha256:string;kind:string;
-      project_id:string|null;asset_id:string|null;status:string;uploaded_by:string;file_data:Buffer;byte_size:number
-    }>(
-      "SELECT r.id,r.document_id,r.file_name,r.sha256,d.kind,d.project_id,d.asset_id,"+
-      "r.status,r.uploaded_by,r.file_data,r.byte_size FROM engineering_revisions r "+
-      "JOIN engineering_documents d ON d.id=r.document_id WHERE r.id=$1 AND r.organization_id=$2 AND d.organization_id=$2",
-      [revisionId,user.organizationId],
+    const scope=[revisionId,user.organizationId];
+    const { rows:[row] }=await getPool().query<Revision&{file_data:Buffer}>(
+      `SELECT ${revisionMetadata},r.file_data ${revisionScope}`,scope,
     );
-    if(!result.rowCount) throw new HttpError(404,"NOT_FOUND","Revision not found.");
-    const row=result.rows[0];
-    if(row.status==="approved") {
-      if(user.role==="viewer") {
-        const assigned=await getPool().query(
-          "SELECT 1 FROM field_service_jobs s WHERE s.assigned_to=$1 AND s.status<>'completed' "+
-          "AND s.organization_id=$5 AND $2 IN ('plc','hmi','electrical_schematic','mechanical_schematic') " +
-          "AND (s.asset_id=$3 OR ($3 IS NULL AND s.project_id=$4)) LIMIT 1",
-          [user.id,row.kind,row.asset_id,row.project_id,user.organizationId],
-        );
-        if(!assigned.rowCount) throw new HttpError(403,"FORBIDDEN","Approved programs are available only to technicians assigned to matching open service work.");
-      } else {
-        requireRole(user,"admin","operator");
-      }
-    } else if(user.role!=="admin" && row.uploaded_by!==user.id) {
-      throw new HttpError(403,"NOT_APPROVED","Only approved engineering releases may be downloaded.");
-    }
+    if(!row) throw new HttpError(404,"NOT_FOUND","Revision not found.");
+    await authorizeRevision(row,user);
     validateEngineeringFileIntegrity(row.file_data,row.sha256,row.byte_size);
     await scanEngineeringFile(row.file_data);
+
     await inTransaction(async client=>{
-      await audit(client,user,"engineering.revision_download","engineering_document",row.document_id,
-        {revisionId,sha256:row.sha256,status:row.status});
+      if (licenseEnforced()) await requireLicensedModule(client,user.organizationId,"engineering");
+      const actor=await getAuthenticatedUser(request,"staff",client);
+      if (!actor || actor.id!==user.id || actor.organizationId!==user.organizationId ||
+          (process.env.CLOUDFORGE_MFA_REQUIRED==="true" && !actor.mfaEnabled)) {
+        throw new HttpError(401,"UNAUTHENTICATED","Sign in to continue.");
+      }
+      // Approval locks the document before the revision. Hold this order and
+      // revalidate the same file and current assignment after the scan.
+      const document=await client.query(
+        "SELECT id FROM engineering_documents WHERE id=$1 AND organization_id=$2 FOR SHARE",[row.document_id,user.organizationId],
+      );
+      if (!document.rowCount) throw new HttpError(404,"NOT_FOUND","Revision not found.");
+      const { rows:[current] }=await client.query<Revision>(
+        `SELECT ${revisionMetadata} ${revisionScope} AND r.document_id=$3 FOR SHARE OF r`,[...scope,row.document_id],
+      );
+      if (!current) throw new HttpError(404,"NOT_FOUND","Revision not found.");
+      if (current.sha256!==row.sha256 || current.file_name!==row.file_name || current.byte_size!==row.byte_size) {
+        throw new HttpError(409,"REVISION_CHANGED","The engineering file changed. Request the revision again.");
+      }
+      await authorizeRevision(current,actor,client);
+      await audit(client,actor,"engineering.revision_download","engineering_document",current.document_id,
+        {revisionId,sha256:current.sha256,status:current.status});
     });
     // Treat PLC/HMI files as opaque downloads. Never execute or render them.
     const safeName=row.file_name.replace(/["\\\r\n]/g,"_").slice(0,180);

@@ -851,7 +851,9 @@ export default function Phase3Workspace() {
               ["updateType","Type"],["status","Status"],["notes","Notes"],["actorName","Technician"],["createdAt","Recorded"],
             ]}/></div>
           </Panel>
-          <Panel title="Parts used and returned">{serviceIsOpen && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">
+          <Panel title="Parts used and returned">{serviceIsOpen && !canUseInventory &&
+            <p className="text-sm text-slate-600">Recording parts requires the Inventory entitlement.</p>}
+          {serviceIsOpen && canUseInventory && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">
             <SelectField name="action" label="Action" required options={[{ value: "used", label: "Used" }, { value: "returned", label: "Returned" }]}/>
             <SelectField name="sku" label="Inventory item" options={itemOptions} required/>
             <TextField name="quantity" label="Quantity" type="number" min="0.001" step="0.001" required/>
@@ -861,10 +863,15 @@ export default function Phase3Workspace() {
           <div className="mt-4"><Table rows={(service.parts as Row[]) ?? []} columns={[
             ["action","Action"],["sku","SKU"],["itemName","Item"],["quantity","Qty"],["location","Location"],["bin","Bin"],["actorName","Technician"],
           ]}/></div></Panel>
-          <Panel title="Approved PLC/HMI programs for this equipment"><Table rows={(service.approvedPrograms as Row[]) ?? []} columns={[
+          {service.programsEnabled !== true && <Panel title="PLC/HMI programs">
+            <p className="text-sm text-slate-600">Program references and installation history require the Engineering entitlement.</p>
+          </Panel>}
+          {service.programsEnabled === true && <Panel title="Approved PLC/HMI programs for this equipment"><Table rows={(service.approvedPrograms as Row[]) ?? []} columns={[
             ["kind","Type"],["title","Program"],["revision","Revision"],["fileName","File"],["sha256","SHA-256"],
-          ]} actions={(row) => <a className="text-teal-700 underline" href={`/api/engineering/revisions/${row.revision_id}`}>Download</a>}/></Panel>
-          {serviceIsOpen && <Panel title="Record controller installation"><form onSubmit={(event) => void submitServiceWork(event, "installs", "Installation record saved.")} className="grid gap-3 md:grid-cols-2">
+          ]} actions={(row) => (user?.role !== "viewer" || serviceIsOpen)
+            ? <a className="text-teal-700 underline" href={`/api/engineering/revisions/${row.revision_id}`}>Download</a>
+            : null}/></Panel>}
+          {serviceIsOpen && service.programsEnabled === true && <Panel title="Record controller installation"><form onSubmit={(event) => void submitServiceWork(event, "installs", "Installation record saved.")} className="grid gap-3 md:grid-cols-2">
             <SelectField name="revisionId" label="Approved release" required options={((service.approvedPrograms as Row[]) ?? []).map((row) => ({
               value: String(row.revision_id), label: `${formatDisplayLabel(value(row, "kind"))} · ${value(row, "title")} · rev ${value(row, "revision")}`,
             }))}/>
@@ -873,9 +880,9 @@ export default function Phase3Workspace() {
             ]}/>
             <TextField name="notes" label="Installation notes"/><div className="self-end"><Submit disabled={busy}>Record installation</Submit></div>
           </form></Panel>}
-          <Panel title="Installation history"><Table rows={(service.installs as Row[]) ?? []} columns={[
+          {service.programsEnabled === true && <Panel title="Installation history"><Table rows={(service.installs as Row[]) ?? []} columns={[
             ["document_title","Program"],["revision","Revision"],["result","Outcome"],["notes","Notes"],["technician","Technician"],["performed_at","Recorded"],
-          ]}/></Panel>
+          ]}/></Panel>}
         </div>}
       </div>}
     </div>

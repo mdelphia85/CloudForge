@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { PoolClient } from "pg";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { verifyLoginMfa } from "@/server/mfa";
@@ -126,12 +127,15 @@ export async function deleteSession(request: Request): Promise<void> {
   }
 }
 
-export async function getAuthenticatedUser(request: Request, access: AccountAccess = "staff"): Promise<AuthenticatedUser | null> {
+export async function getAuthenticatedUser(
+  request: Request, access: AccountAccess = "staff", client?: PoolClient,
+): Promise<AuthenticatedUser | null> {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token || token.length > 128) return null;
 
-  const result = await getPool().query<Omit<AuthenticatedUser,"customerPortal"> & { account_kind: "staff" | "customer" }>({
-    name: process.env.DATABASE_PREPARE_READS === "true" ? "cloudforge-session-by-token" : undefined,
+  const preparedName = client ? "cloudforge-session-by-token-locked" : "cloudforge-session-by-token";
+  const result = await (client ?? getPool()).query<Omit<AuthenticatedUser,"customerPortal"> & { account_kind: "staff" | "customer" }>({
+    name: process.env.DATABASE_PREPARE_READS === "true" ? preparedName : undefined,
     text: `SELECT u.id, u.email, u.display_name AS "displayName",
             m.role, m.organization_id AS "organizationId",u.mfa_enabled AS "mfaEnabled",
             s.mfa_recovery_authenticated AS "mfaRecoveryAuthenticated",
@@ -143,7 +147,7 @@ export async function getAuthenticatedUser(request: Request, access: AccountAcce
       WHERE s.token_hash = $1 AND s.expires_at > now()
         AND u.is_active = true AND o.status = 'active'
         AND ($2='self' OR COALESCE(to_jsonb(u)->>'account_kind','staff')=$2)
-        AND (NOT u.mfa_enabled OR s.mfa_verified)`,
+        AND (NOT u.mfa_enabled OR s.mfa_verified)${client ? " FOR SHARE OF s,u,m" : ""}`,
     values: [hashToken(token),access],
   });
   if (!result.rows[0]) return null;

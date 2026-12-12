@@ -2688,3 +2688,51 @@ The follow-up fixture signs both entitlements and checks the
 invitation HTTP response before looking for its one-time link.
 The corrected Chromium fixture passed locally.
 [Quote publication CI and browser failure](https://github.com/mdelphia85/CloudForge/actions/runs/49023293857)
+
+### Engineering download revalidation
+
+On `3674ef0a5d0abf9539c6f7ac178a9e440812fe5d`, a controlled scanner
+fixture returned an engineering attachment after the technician’s job
+assignment had been removed during scanning. The corrected download
+revalidates the staff session, signed Engineering entitlement, unchanged
+file metadata and current technician assignment after the scan. It locks
+the relevant records while recording the successful audit event. Denied
+responses carry no attachment and write no successful download event.
+
+The restricted PostgreSQL fixture returned HTTP 403 after reassignment,
+HTTP 401 after session expiration, and HTTP 403 after a signed license
+removed Engineering. Reassigning the technician restored the exact byte
+sequence and produced a single successful audit event. The same fixture
+proved the Field Service worklog retains its own records without exposing
+program references or install history when Engineering is unavailable.
+The standalone installation endpoints also denied reads and writes without
+Engineering, and the stored installation count stayed unchanged.
+
+The standalone Chromium fixture downloaded the approved file as the
+assigned technician. After a signed downgrade, it verified the disabled
+capability messages at seven supported widths and scoped axe contrast.
+The updated native encrypted fixture reconciled the restored engineering
+file, portal decision, and scoped operational records. Its archive took
+150 ms and a restored authenticated business read took 2,398 ms.
+See `engineering-download-revocation-before.log`,
+`field-program-entitlement-and-revocation.log`,
+`field-program-entitlement-browser.log` and `field-program-offline-restore.log`
+in the shared evidence. Independent review and physical device
+commissioning remain open.
+
+The full local suite passed 221 PostgreSQL tests. Three live ClamAV
+checks were reserved for the hosted fixture. Lint, type checking,
+production standalone build and scoped static analysis passed. The
+qualified worklog method retained its isolated authorization,
+persistence, browser, failure and restore coverage.
+
+Exact CI for `3674ef0a5d0abf9539c6f7ac178a9e440812fe5d` passed all
+five jobs. The principal suites passed 57 unit, 223 PostgreSQL, six
+gateway and six antivirus archive tests. The disposable air-gap
+container fixture verified clock rollback denial after application
+restart, app-role write rejection, and restored operational data.
+The corrected hosted portal quote flow and its seven-width branding
+check passed. The scoped application and gateway dependency audits
+and final container scans reported zero findings.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49024583044)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49024583044/artifacts/16638383491)

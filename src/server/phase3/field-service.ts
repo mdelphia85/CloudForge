@@ -26,7 +26,7 @@ async function requireServiceAccess(
   return job;
 }
 
-export async function listServiceWork(jobId: string, user: AuthenticatedUser) {
+export async function listServiceWork(jobId: string, user: AuthenticatedUser, programsEnabled: boolean) {
   return inTransaction(async client => {
     // Keep assignment stable while assembling the response. Reassignment and
     // worklog writes lock the same job, and concurrent reads can share it.
@@ -51,7 +51,7 @@ export async function listServiceWork(jobId: string, user: AuthenticatedUser) {
         "FROM field_service_updates e JOIN users u ON u.id=e.actor_id WHERE e.service_job_id=$1 ORDER BY e.created_at DESC LIMIT 200",
       [jobId],
     );
-    const programs = await client.query(
+    const programs = programsEnabled ? (await client.query(
       "SELECT r.id AS revision_id,d.id AS document_id,d.title,d.kind,r.revision,r.status, " +
         "r.file_name AS \"fileName\",r.byte_size AS \"fileSize\",r.sha256 " +
         "FROM engineering_documents d JOIN engineering_revisions r ON r.document_id=d.id " +
@@ -59,15 +59,15 @@ export async function listServiceWork(jobId: string, user: AuthenticatedUser) {
         "AND d.kind IN ('plc','hmi') AND r.status='approved' " +
         "ORDER BY d.kind,d.title,r.created_at DESC",
       [job.asset_id, job.project_id],
-    );
-    const installs = await client.query(
+    )).rows : [];
+    const installs = programsEnabled ? (await client.query(
       "SELECT i.id,i.result,i.notes,i.performed_at,u.display_name AS technician,r.revision,d.title AS document_title " +
         "FROM field_program_installs i JOIN engineering_revisions r ON r.id=i.revision_id " +
         "JOIN engineering_documents d ON d.id=r.document_id JOIN users u ON u.id=i.performed_by " +
         "WHERE i.service_job_id=$1 ORDER BY i.performed_at DESC LIMIT 100",
       [jobId],
-    );
-    return { job, parts: parts.rows, updates: updates.rows, approvedPrograms: programs.rows, installs: installs.rows };
+    )).rows : [];
+    return { job, parts: parts.rows, updates: updates.rows, programsEnabled, approvedPrograms: programs, installs };
   });
 }
 

@@ -50,7 +50,12 @@ again, including revisions that predate adoption of the scanning feature.
 Files are always returned as `application/octet-stream` attachments with
 `nosniff` and `no-store`; no browser preview or code execution is allowed.
 Existing organization, approved-release and assigned-technician authorization
-checks remain in effect.
+checks remain in effect. CloudForge revalidates the current staff session,
+Engineering license, revision metadata and assigned-technician authorization
+after scanning. A reassignment, expired session or lost entitlement
+denies delivery before CloudForge writes a successful download audit event.
+Field Service program references and installation records require both
+Field Service and Engineering entitlements.
 
 ## Limits and release prerequisites
 

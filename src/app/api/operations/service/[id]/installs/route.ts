@@ -86,5 +86,5 @@ async function handlePOST(request:Request,{params}:Context) {
   } catch(error) {return errorResponse(operationsError(error));}
 }
 
-export const GET = withOrganizationRoute(handleGET);
-export const POST = withOrganizationRoute(handlePOST);
+export const GET = withOrganizationRoute(handleGET,"staff","engineering");
+export const POST = withOrganizationRoute(handlePOST,"staff","engineering");

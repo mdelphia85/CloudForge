@@ -16,7 +16,7 @@ type VerifiedRoute = {
   request: Request;
   access: "staff" | "customer";
   user: AuthenticatedUser;
-  overviewModules?: readonly LicenseModule[];
+  licensedModules?: readonly LicenseModule[];
 };
 
 type RouteContext = { organization: OrganizationContext; verified: VerifiedRoute };
@@ -87,18 +87,18 @@ function moduleForPath(path: string): LicenseModule | null {
   return resource ? directResources[resource] ?? null : null;
 }
 
-function licenseEnforced() {
+export function licenseEnforced() {
   return process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
     process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
 }
 
-export function verifiedOverviewModules(request: Request): ReadonlySet<LicenseModule> | undefined {
+export function verifiedRouteModules(request: Request): ReadonlySet<LicenseModule> | undefined {
   if (!licenseEnforced()) return undefined;
   const verified = context.getStore()?.verified;
-  if (verified?.request !== request || !verified.overviewModules) {
+  if (verified?.request !== request || !verified.licensedModules) {
     throw new HttpError(403,"UNCLASSIFIED_OPERATION","The operation requires verified module entitlements.");
   }
-  return new Set(verified.overviewModules);
+  return new Set(verified.licensedModules);
 }
 
 async function enforceRouteLicense(organizationId: string, requestUrl: string, additionalModule?: LicenseModule): Promise<readonly LicenseModule[] | undefined> {
@@ -122,6 +122,7 @@ async function enforceRouteLicense(organizationId: string, requestUrl: string, a
   if (additionalModule && !claims.modules.includes(additionalModule)) {
     throw new HttpError(403, "MODULE_NOT_LICENSED", `The ${additionalModule} module is also required for this operation.`);
   }
+  return claims.modules;
 }
 
 export function withOrganizationRoute<Args extends unknown[]>(
@@ -137,11 +138,11 @@ export function withOrganizationRoute<Args extends unknown[]>(
           "Set up an authenticator and recovery codes before accessing commercial operations.");
       }
       await observeOfflineLicenseClock();
-      const overviewModules = licenseEnforced() ? await enforceRouteLicense(user.organizationId, request.url, additionalModule) : undefined;
+      const licensedModules = licenseEnforced() ? await enforceRouteLicense(user.organizationId, request.url, additionalModule) : undefined;
       const response = await context.run(
         {
           organization: { organizationId: user.organizationId, userId: user.id },
-          verified: { request, access: account, user, overviewModules },
+          verified: { request, access: account, user, licensedModules },
         },
         () => handler(request, ...args),
       );

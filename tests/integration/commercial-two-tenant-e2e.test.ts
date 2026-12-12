@@ -51,6 +51,7 @@ import * as workOrderAttachment from "@/app/api/operations/maintenance/work-orde
 import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/route";
 import * as fieldServiceParts from "@/app/api/operations/service/[id]/parts/route";
 import * as fieldServiceWorklog from "@/app/api/operations/service/[id]/worklog/route";
+import * as fieldServiceInstalls from "@/app/api/operations/service/[id]/installs/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
@@ -643,6 +644,119 @@ it("blocks cross-organization engineering file downloads even when IDs are known
   });
   expect(bReleases.status).toBe(200);
   expect(bReleases.body.releases).toEqual([]);
+});
+
+it("withholds scanned engineering bytes if the technician is removed during the scan",async()=>{
+  const { rows:[viewer] } = await testPool().query<{ id:string }>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
+  const asset = await call(req=>resources.POST(req,{params:Promise.resolve({resource:"assets"})}),{
+    path:"/api/operations/assets",method:"POST",cookie:a.admin.cookie,
+    body:{asset_tag:"RELEASE-WORKLOG-SCOPE",name:"Synthetic release scope",customer_site:"Isolated fixture"},
+  });
+  expect(asset.status).toBe(201);
+  const service = await call(req=>resources.POST(req,{params:Promise.resolve({resource:"service"})}),{
+    path:"/api/operations/service",method:"POST",cookie:a.admin.cookie,
+    body:{asset_id:asset.body.id,assigned_to:viewer.id,title:"Synthetic release inspection"},
+  });
+  expect(service.status,JSON.stringify(service.body)).toBe(201);
+  const file = new Uint8Array([3,219,0,17]);
+  const data = new FormData();
+  data.set("kind","plc");
+  data.set("assetId",asset.body.id);
+  data.set("title","Synthetic scoped release");
+  data.set("file",new File([file],"scope-fixture.acd"));
+  const uploaded = await uploader.POST(new Request(ORIGIN+"/api/engineering/uploads",{
+    method:"POST",headers:{origin:ORIGIN,cookie:a.operator.cookie},body:data,
+  }));
+  expect(uploaded.status).toBe(201);
+  const { revisionId:id } = await uploaded.json();
+  const path="/api/engineering/revisions/"+id;
+  const params = {params:Promise.resolve({id})};
+  const approved = await call(req=>revision.PATCH(req,params),{path,method:"PATCH",cookie:a.admin.cookie});
+  expect(approved.status).toBe(200);
+  const download = (cookie: string) => revision.GET(new Request(ORIGIN+path,{headers:{cookie}}),params);
+  async function whileScanning(act: () => Promise<void>) {
+    const scanning = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const scannerDuringDownload = createServer(socket => {
+      socket.once("data",()=>{ scanning.resolve(); void finish.promise.then(()=>socket.end("stream: OK\0")); });
+    });
+    await new Promise<void>((resolve,reject)=>scannerDuringDownload.once("error",reject).listen(0,"127.0.0.1",resolve));
+    const oldPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+    process.env.CLOUDFORGE_CLAMAV_PORT = String((scannerDuringDownload.address() as AddressInfo).port);
+    const inFlight = download(a.viewer.cookie);
+    try {
+      await Promise.race([scanning.promise,inFlight.then(result=>{
+        throw new Error("Expected an authorized fixture download to reach the scanner, got HTTP "+result.status);
+      })]);
+      await act();
+      finish.resolve();
+      return await inFlight;
+    } finally {
+      finish.resolve();
+      await inFlight.catch(()=>undefined);
+      await new Promise<void>(resolve=>scannerDuringDownload.close(()=>resolve()));
+      if (oldPort===undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
+      else process.env.CLOUDFORGE_CLAMAV_PORT=oldPort;
+    }
+  }
+  const assignmentChanged = await whileScanning(async ()=>{
+    await testPool().query("UPDATE field_service_jobs SET assigned_to=$1 WHERE organization_id=$2 AND id=$3",
+      [a.admin.id,aOrg,service.body.id]);
+  });
+  expect(assignmentChanged.status).toBe(403);
+  expect(assignmentChanged.headers.get("content-disposition")).toBeNull();
+  expect(await assignmentChanged.json()).toMatchObject({code:"FORBIDDEN"});
+  const audited = () => testPool().query(
+    "SELECT actor_user_id FROM audit_events WHERE organization_id=$1 AND action='engineering.revision_download' AND details->>'revisionId'=$2",
+    [aOrg,id],
+  );
+  expect((await audited()).rows).toEqual([]);
+  await testPool().query("UPDATE field_service_jobs SET assigned_to=$1 WHERE organization_id=$2 AND id=$3",
+    [viewer.id,aOrg,service.body.id]);
+  const token=hashToken(a.viewer.cookie.slice("cloudforge_session=".length));
+  const {rows:[session]}=await testPool().query<{expires_at:Date}>("SELECT expires_at FROM sessions WHERE token_hash=$1",[token]);
+  try {
+    const expired = await whileScanning(async ()=>{
+      await testPool().query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1",[token]);
+    });
+    expect(expired.status).toBe(401);
+    expect(expired.headers.get("content-disposition")).toBeNull();
+  } finally {
+    await testPool().query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1",[token,session.expires_at]);
+  }
+  const servicePath="/api/operations/service/"+service.body.id;
+  const worklogParams={params:Promise.resolve({id:service.body.id})};
+  const worklog=()=>call(req=>fieldServiceWorklog.GET(req,worklogParams),{path:servicePath+"/worklog",cookie:a.viewer.cookie});
+  const install=(key:string)=>call(req=>fieldServiceInstalls.POST(req,worklogParams),{
+    path:servicePath+"/installs",method:"POST",cookie:a.viewer.cookie,
+    body:{revisionId:id,result:"installed",notes:"Synthetic installation record",idempotencyKey:key},
+  });
+  expect((await install("licensed-install-record")).status).toBe(201);
+  const licensed=await worklog();
+  expect(licensed.body).toMatchObject({programsEnabled:true,approvedPrograms:[{revision_id:id}],installs:[{result:"installed"}]});
+  let withoutEngineering:string|undefined;
+  try {
+    const licenseRemoved = await whileScanning(async ()=>{
+      withoutEngineering=await license(aOrg,6,allModules.filter(module=>module!=="engineering"),0);
+    });
+    expect(licenseRemoved.status).toBe(403);
+    expect(licenseRemoved.headers.get("content-disposition")).toBeNull();
+    expect(await licenseRemoved.json()).toMatchObject({code:"MODULE_NOT_LICENSED"});
+    expect(await worklog()).toMatchObject({status:200,body:{programsEnabled:false,approvedPrograms:[],installs:[]}});
+    expect((await call(req=>fieldServiceInstalls.GET(req,worklogParams),{
+      path:servicePath+"/installs",cookie:a.viewer.cookie,
+    })).body).toMatchObject({code:"MODULE_NOT_LICENSED"});
+    expect(await install("unlicensed-install-record")).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+    expect((await testPool().query("SELECT count(*)::int AS count FROM field_program_installs WHERE service_job_id=$1",[service.body.id])).rows)
+      .toEqual([{count:1}]);
+  } finally {
+    if (withoutEngineering) await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutEngineering]);
+  }
+  expect((await audited()).rows).toEqual([]);
+  const received = await download(a.viewer.cookie);
+  expect(received.status).toBe(200);
+  expect(new Uint8Array(await received.arrayBuffer())).toEqual(file);
+  expect((await audited()).rows).toEqual([{actor_user_id:viewer.id}]);
 });
 
 it("keeps automatic replenishment requests separate under the restricted multi-company database role",async()=>{
