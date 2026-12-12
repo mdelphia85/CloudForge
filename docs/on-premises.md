@@ -56,6 +56,13 @@ commercial launch.
 Configure and test the HTTPS endpoint, database backups, disaster recovery
 and restore process before bringing real engineering records onto the system.
 
+For a direct PostgreSQL connection, set `DATABASE_PREPARE_READS=true`
+to reuse query plans for session and license reads. CloudForge still
+reads the current session, membership, signed license and active seat
+count for each applicable request. The default is `false` for
+compatibility with transaction poolers that lack named prepared
+statement support.
+
 ## Build and test on a connected staging machine
 
 ```sh

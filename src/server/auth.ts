@@ -130,8 +130,9 @@ export async function getAuthenticatedUser(request: Request, access: AccountAcce
   const token = readCookie(request, SESSION_COOKIE);
   if (!token || token.length > 128) return null;
 
-  const result = await getPool().query<Omit<AuthenticatedUser,"customerPortal"> & { account_kind: "staff" | "customer" }>(
-    `SELECT u.id, u.email, u.display_name AS "displayName",
+  const result = await getPool().query<Omit<AuthenticatedUser,"customerPortal"> & { account_kind: "staff" | "customer" }>({
+    name: process.env.DATABASE_PREPARE_READS === "true" ? "cloudforge-session-by-token" : undefined,
+    text: `SELECT u.id, u.email, u.display_name AS "displayName",
             m.role, m.organization_id AS "organizationId",u.mfa_enabled AS "mfaEnabled",
             s.mfa_recovery_authenticated AS "mfaRecoveryAuthenticated",
             COALESCE(to_jsonb(u)->>'account_kind','staff') AS account_kind
@@ -143,8 +144,8 @@ export async function getAuthenticatedUser(request: Request, access: AccountAcce
         AND u.is_active = true AND o.status = 'active'
         AND ($2='self' OR COALESCE(to_jsonb(u)->>'account_kind','staff')=$2)
         AND (NOT u.mfa_enabled OR s.mfa_verified)`,
-    [hashToken(token),access],
-  );
+    values: [hashToken(token),access],
+  });
   if (!result.rows[0]) return null;
   const { account_kind, ...user } = result.rows[0];
   return account_kind === "customer" ? { ...user, customerPortal: true } : user;

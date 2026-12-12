@@ -2492,3 +2492,46 @@ workload on two CPUs. Default application compression measured
 The local runs varied, and the uncompressed trials remained above
 500 ms. CloudForge retains its default compression. The builds and
 raw metrics are in `b21e431-local-200-compression`.
+
+### Prepared PostgreSQL authorization reads
+
+The local two-CPU study used four matched 30-second windows with 200
+clients, two licensed synthetic tenants, PostgreSQL 18.7 and a
+ten-connection pool. The build differed from
+`797ddeece5ea33ba4ce5d590c0475e39de445608` by the recorded prepared-read
+patch. Both variants used the same application build and workload.
+PostgreSQL's planning instrumentation was enabled in every window.
+
+| Setting | Requests/s | P50 | P95 | P99 |
+| --- | ---: | ---: | ---: | ---: |
+| Default A | 213.09 | 894 ms | 1,248 ms | 1,768 ms |
+| Prepared A | 244.87 | 761 ms | 1,259 ms | 1,554 ms |
+| Prepared B | 249.53 | 745 ms | 1,054 ms | 2,010 ms |
+| Default B | 213.13 | 920 ms | 1,106 ms | 1,890 ms |
+
+Every window reconciled and recorded zero unexpected errors. Session
+statement plans fell from 6,823 and 6,839 to 120 per prepared window.
+Recorded planning time for that statement fell from 6.86 and 6.91
+seconds to 0.21 and 0.19 seconds. Reading the signed license and
+active seat count showed the same pattern. The change increased
+throughput by roughly 15–17% and reduced P50 in this setup. P95 and
+P99 varied between windows, and 200 clients remained above the
+provisional 500 ms P95 objective.
+
+The optimization reuses PostgreSQL plans. CloudForge continues to
+query session and license state, check the signature, validate time
+and seats, and enforce tenant scope. The option is disabled by
+default for compatibility with poolers that lack named prepared
+statement support. The standard capacity workflow includes two
+matched prepared-read windows on the direct PostgreSQL fixture.
+See `prepared-authorization-local-200` for raw counters, the source
+patch and reconciliations.
+
+Exact CI run 48979032987 passed all five jobs on
+`797ddeece5ea33ba4ce5d590c0475e39de445608`, including the license
+grace-cutoff regression. The principal suites passed 57 unit, 220
+PostgreSQL, six gateway and six antivirus archive tests. The hosted
+fresh-installation and recovery checks passed within their isolated
+scope. The three final container scans reported zero findings.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48979032987)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48979032987/artifacts/16618873045)

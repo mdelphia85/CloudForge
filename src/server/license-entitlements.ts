@@ -13,24 +13,27 @@ export async function requireValidatedOrganizationLicense(
   organizationId: string,
   now?: Date,
 ): Promise<{ claims: LicenseClaims; status: "active" | "grace"; seats: number }> {
-  const organization = await client.query<{ status: string }>(
-    "SELECT status FROM organizations WHERE id=$1 FOR SHARE",
-    [organizationId],
-  );
+  const prepareReads = process.env.DATABASE_PREPARE_READS === "true";
+  const organization = await client.query<{ status: string }>({
+    name: prepareReads ? "cloudforge-license-organization" : undefined,
+    text: "SELECT status FROM organizations WHERE id=$1 FOR SHARE",
+    values: [organizationId],
+  });
   if (!organization.rowCount || organization.rows[0].status !== "active") {
     throw new HttpError(403, "ORGANIZATION_SUSPENDED", "This organization is not active.");
   }
 
   // Read the entitlement and seats after acquiring the organization lock.
   // This preserves a fresh snapshot if that lock waited for a renewal or enrollment.
-  const result = await client.query<{ signed_payload: string; signature: string; seats: number }>(
-    `SELECT signed_payload,signature,
+  const result = await client.query<{ signed_payload: string; signature: string; seats: number }>({
+    name: prepareReads ? "cloudforge-license-and-active-seats" : undefined,
+    text: `SELECT signed_payload,signature,
         (SELECT COUNT(*)::int FROM organization_memberships m
            JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 AND u.is_active) AS seats
        FROM organization_licenses WHERE organization_id=$1
       ORDER BY issued_at DESC, installed_at DESC LIMIT 1`,
-    [organizationId],
-  );
+    values: [organizationId],
+  });
   if (!result.rows[0]) {
     throw new HttpError(402, "LICENSE_REQUIRED", "This organization requires an active license.");
   }

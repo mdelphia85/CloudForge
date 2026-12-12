@@ -45,6 +45,7 @@ jobs:
     env:
       # Never DATABASE_URL: the integration harness refuses to fall back to it.
       TEST_DATABASE_URL: postgresql://cloudforge_test:ci_only_not_a_secret@localhost:5432/cloudforge_test
+      DATABASE_PREPARE_READS: 'true'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

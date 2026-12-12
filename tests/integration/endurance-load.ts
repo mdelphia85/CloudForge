@@ -60,6 +60,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   record("run", { sha: process.env.CANDIDATE_SHA ?? null, database: protocol.rows[0].version, clients, seconds,
     productionBuild: "Next.js standalone", postBuildDiskMiB: diskMiB(), pilot: short,
     databasePoolSize: poolTotal, poolPerReplica, replicas,
+    preparedAuthorizationReads: process.env.DATABASE_PREPARE_READS === "true",
     cpuQuota: linuxCounter("/sys/fs/cgroup/cpu.max"), memoryLimit: linuxCounter("/sys/fs/cgroup/memory.max"),
     readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true, controlledCrmActivityWrites: true });
 
