@@ -408,3 +408,14 @@ gateway interfaces. Seven handler files, 13 methods and two module
 lifecycles retain their isolated qualification. The deadline workflow
 has isolated PostgreSQL, Chromium and encrypted restore evidence.
 Production-equivalent qualification remains open.
+
+The Field Service worklog GET (CFV-API-090) qualifies in isolation.
+The database fixture proved that reassignment waits for the current read,
+the next unassigned request is denied, and a broken database connection
+returns no partial worklog. Chromium checked the assigned technician's
+controls and denial after reassignment. The restored worklog reconciled
+with its accepted quote and customer service request. The audited
+inventory remains 99 handler files, 139 methods, 13 pages and eight
+gateway interfaces. Eight handler files, 14 methods and two complete
+module lifecycles now have isolated qualification. Full Field Service
+and production-equivalent qualification remain open.

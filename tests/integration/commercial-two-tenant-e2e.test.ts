@@ -49,6 +49,7 @@ import * as workOrderAttachments from "@/app/api/operations/maintenance/work-ord
 import * as workOrderAttachment from "@/app/api/operations/maintenance/work-orders/[id]/attachments/[fileId]/route";
 import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/route";
 import * as fieldServiceParts from "@/app/api/operations/service/[id]/parts/route";
+import * as fieldServiceWorklog from "@/app/api/operations/service/[id]/worklog/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
@@ -2470,4 +2471,85 @@ it("preserves independently approved customer agreement revisions and scoped equ
   const adminDraft = await write(a.admin.cookie,{...create,code:"ADMIN-DRAFT"});
   expect(adminDraft.status).toBe(201);
   expect((await write(a.admin.cookie,{action:"approve",id:adminDraft.body.id,version:1})).body.code).toBe("INDEPENDENT_APPROVAL_REQUIRED");
+});
+
+it("keeps an interrupted worklog read private and restores access for the assigned technician", async () => {
+  const asset = await call(req => resources.POST(req,{params:Promise.resolve({resource:"assets"})}),{
+    path:"/api/operations/assets",method:"POST",cookie:a.admin.cookie,body:{
+      asset_tag:"WORKLOG-RECOVERY",name:"Field service recovery fixture",customer_site:"Synthetic facility",
+    },
+  });
+  expect(asset.status,JSON.stringify(asset.body)).toBe(201);
+  const { rows: [viewer] } = await testPool().query<{id:string}>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
+  const service = await call(req => resources.POST(req,{params:Promise.resolve({resource:"service"})}),{
+    path:"/api/operations/service",method:"POST",cookie:a.admin.cookie,body:{
+      asset_id:asset.body.id,title:"Interrupted worklog fixture",assigned_to:viewer.id,
+    },
+  });
+  expect(service.status,JSON.stringify(service.body)).toBe(201);
+  const id = String(service.body.id);
+  const path = "/api/operations/service/"+id;
+  const notes = "Synthetic worklog recovery observation";
+  expect((await call(req=>fieldServiceUpdate.POST(req,{params:Promise.resolve({id})}),{
+    path:path+"/updates",method:"POST",cookie:a.viewer.cookie,body:{updateType:"note",notes,idempotencyKey:"worklog-recovery-note"},
+  })).status).toBe(201);
+  const read = (cookie?: string, workOrder = id) => call(
+    req=>fieldServiceWorklog.GET(req,{params:Promise.resolve({id:workOrder})}),
+    {path:"/api/operations/service/"+workOrder+"/worklog",cookie},
+  );
+  expect((await read()).status).toBe(401);
+  expect((await read(bCookie)).status).toBe(404);
+  expect((await read(a.operator.cookie,"invalid-work-order")).status).toBe(400);
+  const narrowed = await license(aOrg,6,allModules.filter(module=>module!=="field_service"),0);
+  try {
+    expect(await read(a.viewer.cookie)).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[narrowed]);
+  }
+  vi.useFakeTimers({toFake:["Date"]});
+  try {
+    vi.setSystemTime(Date.now()+90*86_400_000);
+    expect(await read(a.viewer.cookie)).toMatchObject({status:402,body:{code:"LICENSE_NOT_ACTIVE"}});
+  } finally {
+    vi.useRealTimers();
+  }
+  await testPool().query("UPDATE users SET is_active=false WHERE id=$1",[viewer.id]);
+  try {
+    expect((await read(a.viewer.cookie)).status).toBe(401);
+  } finally {
+    await testPool().query("UPDATE users SET is_active=true WHERE id=$1",[viewer.id]);
+  }
+  const barrier = await testPool().connect();
+  let reading: ReturnType<typeof read> | undefined;
+  try {
+    const { rows: [{pid}] } = await barrier.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+    await barrier.query("BEGIN; LOCK TABLE field_service_updates IN ACCESS EXCLUSIVE MODE");
+    reading = read(a.viewer.cookie);
+    let leasedPid: number | undefined;
+    for (let attempt=0; attempt<60 && leasedPid===undefined; attempt++) {
+      const blocked = await testPool().query<{pid:number}>(
+        "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND usename=$2",[pid,APP_DB_ROLE],
+      );
+      leasedPid = blocked.rows[0]?.pid;
+      if (leasedPid === undefined) await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    expect(leasedPid).toBeDefined();
+    const disconnected = await testPool().query("SELECT pg_terminate_backend($1) AS disconnected",[leasedPid]);
+    expect(disconnected.rows).toEqual([{disconnected:true}]);
+    const failed = await reading;
+    expect(failed.status).toBe(500);
+    expect(failed.body).not.toHaveProperty("updates");
+    expect(JSON.stringify(failed.body)).not.toContain(notes);
+  } finally {
+    await barrier.query("ROLLBACK");
+    barrier.release();
+    await reading;
+  }
+  const recovered = await read(a.viewer.cookie);
+  expect(recovered).toMatchObject({status:200,body:{job:{id},updates:[expect.objectContaining({notes})]}});
+  expect(recovered.cacheControl).toBe("no-store");
+  expect(await read(a.operator.cookie)).toMatchObject({status:200,body:{job:{id}}});
+  expect((await testPool().query(
+    "SELECT notes FROM field_service_updates WHERE organization_id=$1 AND service_job_id=$2",[aOrg,id],
+  )).rows).toEqual([{notes}]);
 });

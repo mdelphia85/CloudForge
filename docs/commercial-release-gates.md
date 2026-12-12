@@ -2535,3 +2535,61 @@ fresh-installation and recovery checks passed within their isolated
 scope. The three final container scans reported zero findings.
 [Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48979032987)
 [Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48979032987/artifacts/16618873045)
+
+### Field Service worklog authorization during reassignment
+
+The worklog reads assignment, parts, notes, approved program references
+and install history within one tenant transaction. A shared lock on the
+job serializes reassignment with that read. The HTTP response is discarded
+if the database connection fails while loading any section.
+
+A PostgreSQL 18.7 fixture blocked the note query while a second session
+attempted reassignment. On `023df93b811e3534cf913ee2812010166c79669e`,
+reassignment could commit while the first read was still collecting
+private notes. After the correction, reassignment waited, the original
+authorized response completed and the former assignee's next request
+returned HTTP 403. A separate fixture terminated the database connection
+during note retrieval, verified a generic HTTP 500 with no worklog, and
+retrieved the original persisted record after recovery. Additional
+fixtures cover administrators, operators, assigned and unassigned viewers,
+a suspended user, a foreign tenant, an expired license and missing
+Field Service entitlement.
+
+The corrected patch passed 219 PostgreSQL tests locally with prepared
+authorization reads enabled. Three scanner tests require a live ClamAV
+fixture. Standalone Chromium passed the assigned-viewer workflow at the
+seven supported widths and checked the reassignment denial. The
+encrypted fresh-customer fixture restored a closed worklog linked to
+CRM and a customer portal service request. It took 198 ms to write its
+archive and 3,597 ms to reach the restored authenticated read. See
+`service-worklog-assignment-before.log`, `service-worklog-assignment-browser.log`,
+`service-worklog-full-postgresql.log` and `service-worklog-offline-restore.log`
+in the shared qualification evidence. The qualification covers the
+worklog GET in isolation. Full Field Service, deployment equivalence
+and physical acceptance remain open.
+
+The exact hosted prepared-read comparison ran on
+`023df93b811e3534cf913ee2812010166c79669e` with PostgreSQL 18.7,
+four hosted Linux CPUs, two licensed synthetic tenants, and
+30-second measurement windows after warmup. The workload included
+representative CRM, CMMS and inventory writes. The 50-, 100- and
+200-client default settings measured 170, 303 and 624 ms P95,
+respectively. At 200 clients the pool-10 repeat was 573 ms.
+The two matched pool-10 prepared trials reached 523 and 442 ms P95,
+with 476.50 and 551.80 requests/s, respectively. The two-replica
+windows at the same total pool size reached 547 and 642 ms P95.
+All windows had zero unexpected errors and reconciled the two tenants.
+The prepared runs improved throughput. One prepared run exceeded
+the 500 ms objective, so repeatable 200-client qualification remains
+open. The runner had more than 84 GiB free after build. These short
+windows leave the final 120 measured minutes outstanding.
+[Exact capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/48979963941)
+
+Exact CI run 48979967947 passed all five jobs on the same SHA.
+The principal suites passed 57 unit, 220 PostgreSQL, six gateway and six
+antivirus archive tests. The isolated smoke job completed TLS and
+replica recovery, fresh air-gap install, ClamAV recovery and browser
+checks. The final image scans and application and gateway dependency
+audits reported zero findings in their recorded scope.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48979967947)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48979967947/artifacts/16619299036)

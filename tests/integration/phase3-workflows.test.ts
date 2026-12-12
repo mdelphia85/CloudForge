@@ -842,10 +842,69 @@ describe("Phase 3 cross-department workflows", () => {
     const worklog = await dynamicCall(serviceWorklog.GET, { id: serviceJobId }, { cookie: actors.viewer.cookie });
     expect(worklog.body.job).toMatchObject({ status: "completed" });
     expect(worklog.body.updates).toHaveLength(5);
+    expect(worklog.body.parts).toMatchObject([
+      { action:"returned",quantity:"1.000",sku:"P3-SERVICE-1" },
+      { action:"used",quantity:"2.000",sku:"P3-SERVICE-1" },
+    ]);
+    expect(worklog.body.approvedPrograms).toContainEqual(expect.objectContaining({revision_id:revisionId,status:"approved"}));
+    expect(worklog.body.installs).toMatchObject([{result:"installed",document_title:"Press PLC",revision:1}]);
     const auditEvents = await testPool().query<{ action: string; count: number }>(
       "SELECT action,count(*)::int AS count FROM audit_events WHERE entity_id=$1 AND action IN ('field_service.note','field_service.status') " +
         "GROUP BY action ORDER BY action", [serviceJobId],
     );
     expect(auditEvents.rows).toEqual([{ action: "field_service.note", count: 2 }, { action: "field_service.status", count: 3 }]);
+  });
+
+  it("serializes Field Service reassignment with an authorized worklog read", async () => {
+    const { rows: [viewer] } = await testPool().query<{id:string}>("SELECT id FROM users WHERE email=$1",[actors.viewer.email]);
+    const created = await addResource("service",{
+      project_id:projectId,asset_id:assetId,title:"Worklog reassignment fixture",assigned_to:viewer.id,
+    },actors.admin.cookie);
+    expect(created.status).toBe(201);
+    const id = String(created.body.id);
+    const notes = "Private synthetic service history";
+    expect((await dynamicCall(serviceUpdates.POST,{id},{
+      method:"POST",cookie:actors.viewer.cookie,body:{updateType:"note",notes},
+    })).status).toBe(201);
+    const load = (cookie: string) => dynamicCall(serviceWorklog.GET,{id},{cookie});
+    const barrier = await testPool().connect();
+    const writer = await testPool().connect();
+    let reading: ReturnType<typeof load> | undefined;
+    let changing: Promise<unknown> | undefined;
+    let reassignmentWaited = false;
+    try {
+      const { rows: [{pid:barrierPid}] } = await barrier.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+      const { rows: [{pid:writerPid}] } = await writer.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+      await barrier.query("BEGIN; LOCK TABLE field_service_updates IN ACCESS EXCLUSIVE MODE");
+      reading = load(actors.viewer.cookie);
+      let readerPid: number | undefined;
+      for (let attempt=0; attempt<60 && readerPid===undefined; attempt++) {
+        const blocked = await testPool().query<{pid:number}>(
+          "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%field_service_updates%'",
+          [barrierPid],
+        );
+        readerPid = blocked.rows[0]?.pid;
+        if (readerPid === undefined) await pause(20);
+      }
+      expect(readerPid).toBeDefined();
+      let assignmentFinished = false;
+      changing = writer.query("UPDATE field_service_jobs SET assigned_to=$1 WHERE id=$2",[actors.admin.id,id])
+        .then(() => { assignmentFinished = true; });
+      for (let attempt=0; attempt<60 && !assignmentFinished && !reassignmentWaited; attempt++) {
+        reassignmentWaited = (await testPool().query<{blocked:boolean}>(
+          "SELECT $1=ANY(pg_blocking_pids($2)) AS blocked",[readerPid,writerPid],
+        )).rows[0].blocked;
+        if (!reassignmentWaited) await pause(20);
+      }
+    } finally {
+      await barrier.query("ROLLBACK");
+      barrier.release();
+      await Promise.allSettled([reading,changing]);
+      writer.release();
+    }
+    expect(reassignmentWaited).toBe(true);
+    expect(await reading).toMatchObject({status:200,body:{updates:[expect.objectContaining({notes})]}});
+    expect(await load(actors.viewer.cookie)).toMatchObject({status:403,body:{code:"FORBIDDEN"}});
+    expect(await load(actors.admin.cookie)).toMatchObject({status:200,body:{updates:[expect.objectContaining({notes})]}});
   });
 });
