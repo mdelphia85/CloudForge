@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   closeDatabases, loadHandlers, resetDatabase, seedActors, testPool,
 } from "./harness";
@@ -87,6 +87,37 @@ it("rejects over-seat usage and invalid signed license replacements", async () =
   await expect(validate("inventory")).rejects.toMatchObject({
     status: 403, code: "INVALID_LICENSE",
   } satisfies Partial<HttpError>);
+});
+
+it("evaluates the license grace cutoff after a blocked organization read", async () => {
+  await installLicense({issuedAt:"2040-01-01T00:00:00.000Z",expiresAt:"2040-03-01T00:00:00.000Z"});
+  const lease = await testPool().connect();
+  let decision: Promise<unknown> | undefined;
+  try {
+    await lease.query("BEGIN");
+    const { rows: [{ pid }] } = await lease.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+    await lease.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE",[organizationId]);
+    vi.useFakeTimers({toFake:["Date"]});
+    vi.setSystemTime(new Date("2040-03-30T23:59:59.750Z"));
+    decision = inTransaction(client => requireLicensedModule(client,organizationId,"inventory"))
+      .catch(error => ({status:error.status,code:error.code}));
+    let blocked = false;
+    for (let attempt=0; attempt<40 && !blocked; attempt++) {
+      blocked = !!(await testPool().query(
+        "SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",[pid],
+      )).rowCount;
+      if (!blocked) await new Promise(resolve => setTimeout(resolve,25));
+    }
+    expect(blocked).toBe(true);
+    vi.setSystemTime(new Date("2040-03-31T00:00:00.000Z"));
+    await lease.query("COMMIT");
+    expect(await decision).toEqual({status:402,code:"LICENSE_NOT_ACTIVE"});
+  } finally {
+    vi.useRealTimers();
+    await lease.query("ROLLBACK");
+    lease.release();
+    await decision;
+  }
 });
 
 it("rejects organization suspension irrespective of installed license", async () => {

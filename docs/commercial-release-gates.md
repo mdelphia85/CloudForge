@@ -2445,3 +2445,50 @@ acknowledgement with its approved revision and audit event. The three
 final container image scans reported zero findings in scope.
 [Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48976286157)
 [Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48976286157/artifacts/16617138927)
+
+### License grace boundary under database contention
+
+The authorization service reads the runtime clock after obtaining the
+organization lock, reading active seats and entitlement data, and
+checking the signed license. Explicit clock inputs used in validity
+tests retain their existing semantics.
+
+A PostgreSQL 18.7 regression held the organization row while a
+licensed request waited and advanced the controlled runtime clock
+across the grace cutoff. Before the change the request returned a
+grace authorization. After the change it returned HTTP 402
+`LICENSE_NOT_ACTIVE`. The targeted license, enrollment and two-tenant
+suites passed 37 tests. See `license-checkout-cutoff-before.log` and
+`license-checkout-cutoff-fixed.log`. Production clock management and
+customer-site acceptance remain separate qualification activities.
+
+### Exact-candidate CPU profile
+
+The scoped 30-second profile ran the matching two-tenant mixed workload
+on `b21e431fa00c518fb13b06bcbb87f440136c4e48` with local PostgreSQL
+18.7, two allocated CPUs and the 10-connection pool. It recorded
+6,182 requests at 196.26 requests per second, 971 ms P50, 1,442 ms P95,
+and 1,695 ms P99, with zero unexpected errors and successful
+reconciliation. The cgroup was throttled in 302 of 330 sampled periods
+and database acquisition P95 reached 653 ms. Application samples
+included socket writes, compression and Ed25519 verification.
+See `b21e431-local-200-cpu-profile`. Profiling adds measurement
+overhead. The four-CPU hosted capacity runs remain the comparison for
+the release target.
+
+Exact CI run 48977429483 passed all five jobs on
+`b21e431fa00c518fb13b06bcbb87f440136c4e48`. The principal suites passed
+57 unit, 219 PostgreSQL, six gateway and six antivirus archive tests.
+The hosted fresh air-gap workflow executed the revised restoration
+fixture. The final application, PostgreSQL and ClamAV images had zero
+findings in the scoped scans.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48977429483)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48977429483/artifacts/16618705427)
+
+A controlled local compression experiment used the same 200-client
+workload on two CPUs. Default application compression measured
+1,130 and 1,983 ms P95. The uncompressed trials measured 1,286 and
+1,088 ms. All four windows reconciled with zero unexpected errors.
+The local runs varied, and the uncompressed trials remained above
+500 ms. CloudForge retains its default compression. The builds and
+raw metrics are in `b21e431-local-200-compression`.

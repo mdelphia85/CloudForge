@@ -11,7 +11,7 @@ import {
 export async function requireValidatedOrganizationLicense(
   client: PoolClient,
   organizationId: string,
-  now = new Date(),
+  now?: Date,
 ): Promise<{ claims: LicenseClaims; status: "active" | "grace"; seats: number }> {
   const organization = await client.query<{ status: string }>(
     "SELECT status FROM organizations WHERE id=$1 FOR SHARE",
@@ -50,7 +50,9 @@ export async function requireValidatedOrganizationLicense(
     }
     throw error;
   }
-  const status = licenseTimeStatus(claims, now);
+  // Sample the runtime clock after the lock and reads so a queued request
+  // uses the license validity at the time of the authorization decision.
+  const status = licenseTimeStatus(claims, now ?? new Date());
   if (status === "not_active" || status === "expired") {
     throw new HttpError(402, "LICENSE_NOT_ACTIVE",
       "The organization's license is not active. Contact the license administrator.");
@@ -67,7 +69,7 @@ export async function requireLicensedModule(
   client: PoolClient,
   organizationId: string,
   module: LicenseModule,
-  now = new Date(),
+  now?: Date,
 ): Promise<{ claims: LicenseClaims; status: "active" | "grace" }> {
   const { claims,status } = await requireValidatedOrganizationLicense(client, organizationId, now);
   if (!claims.modules.includes(module)) {
