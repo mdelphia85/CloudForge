@@ -1,15 +1,18 @@
+import { withOrganizationRoute } from "@/server/tenant-context";
 import { NextResponse } from "next/server";
 import { requireRole, requireUser } from "@/server/auth";
 import { inTransaction, getPool } from "@/server/db";
 import { errorResponse, HttpError, readJson, requireSameOrigin } from "@/server/errors";
 import { audit, operationsError, positive, requireUuid, shortText } from "@/server/operations";
 import { deductAvailableStock } from "@/server/inventory-allocation";
+import { evaluateAutoReorder } from "@/server/auto-reorder";
+import { requireLicensedModule } from "@/server/license-entitlements";
 
 type Context = {params:Promise<{id:string}>};
 const KINDS = ["start","hold","resume","progress","scrap","complete","note","material"] as const;
 type Kind = typeof KINDS[number];
 
-export async function GET(request:Request,{params}:Context) {
+async function handleGET(request:Request,{params}:Context) {
   try {
     await requireUser(request);
     const {id}=await params;
@@ -23,7 +26,7 @@ export async function GET(request:Request,{params}:Context) {
   } catch(error) { return errorResponse(error); }
 }
 
-export async function POST(request:Request,{params}:Context) {
+async function handlePOST(request:Request,{params}:Context) {
   try {
     requireSameOrigin(request);
     const user=await requireUser(request);
@@ -44,6 +47,10 @@ export async function POST(request:Request,{params}:Context) {
     const bin=action==="material" ? shortText(body.bin,"bin",100) : null;
 
     const result=await inTransaction(async client=>{
+      if (action === "material" && (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
+          process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true")) {
+        await requireLicensedModule(client,user.organizationId,"inventory");
+      }
       // Serializes concurrent requests with the same key before stock adjustments.
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[key]);
       const previous=await client.query<{
@@ -52,7 +59,7 @@ export async function POST(request:Request,{params}:Context) {
       }>(
         "SELECT e.id,e.job_id,e.kind,e.quantity::text,e.location,e.bin,e.notes,i.sku " +
         "FROM production_events e LEFT JOIN inventory_items i ON i.id=e.item_id " +
-        "WHERE e.idempotency_key=$1",[key],
+        "WHERE e.idempotency_key=$1 AND e.organization_id=$2",[key,user.organizationId],
       );
       if(previous.rowCount) {
         const row=previous.rows[0];
@@ -98,7 +105,7 @@ export async function POST(request:Request,{params}:Context) {
       }
       if(action==="material") {
         if(!sku||!location||!bin) throw new HttpError(400,"INVALID_MATERIAL","Material issues require an SKU, location, and bin.");
-        const item=await client.query<{id:string}>("SELECT id FROM inventory_items WHERE sku=$1 AND is_active=true",[sku]);
+        const item=await client.query<{id:string}>("SELECT id FROM inventory_items WHERE sku=$1 AND organization_id=$2 AND is_active=true FOR UPDATE",[sku,user.organizationId]);
         if(!item.rowCount) throw new HttpError(404,"SKU_NOT_FOUND","Inventory SKU not found.");
         itemId=item.rows[0].id;
         await deductAvailableStock(client,itemId,location,bin,quantity,user.id,{
@@ -110,6 +117,7 @@ export async function POST(request:Request,{params}:Context) {
           [itemId,quantity,location,bin,"Production "+job.job_code,user.id,"production:"+key],
         );
         movementId=move.rows[0].id;
+        await evaluateAutoReorder(client,user.organizationId,itemId,user.id);
         await audit(client,user,"inventory.issue","inventory_item",itemId,{productionJob:jobId,sku,quantity,location,bin});
       }
       const event=await client.query<{id:string}>(
@@ -123,3 +131,6 @@ export async function POST(request:Request,{params}:Context) {
     return NextResponse.json(result,{status:result.replayed?200:201});
   } catch(error) { return errorResponse(operationsError(error)); }
 }
+
+export const GET = withOrganizationRoute(handleGET);
+export const POST = withOrganizationRoute(handlePOST);

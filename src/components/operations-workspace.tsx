@@ -1,14 +1,19 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
+
 import Link from "next/link";
+import EngineeringUploadPanel from "@/components/engineering-upload-panel";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
-import { Boxes, LayoutDashboard, FolderKanban, Wrench, Factory, Package,
+import { operationalSopHref, type SopContextKind } from "@/lib/sop-links";
+import { fetchOperationsOverview, OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
+import { LayoutDashboard, FolderKanban, Wrench, Factory, Package,
   ClipboardList, Truck, FileCode2, RefreshCcw, Plus, CheckCircle2, ChevronRight,
   ArrowLeft, AlertCircle, Download, UploadCloud, LogOut, ShieldCheck } from "lucide-react";
 
-type Resource="projects"|"tasks"|"assets"|"bom"|"documents"|"production"|"purchasing"|"service";
+type Resource=OperationsResource;
 type RecordRow=Record<string,unknown>;
 type Overview=Record<Resource,RecordRow[]>;
 type User={id:string;email:string;displayName:string;role:"admin"|"operator"|"viewer"};
@@ -64,6 +69,9 @@ const MODULES:Record<Resource,Module>={
       field("notes","Instructions",false,"textarea")]},
 };
 const ORDER:Resource[]=["projects","tasks","assets","bom","documents","production","purchasing","service"];
+const procedureContexts: Partial<Record<Resource, SopContextKind>> = {
+  projects: "project", documents: "engineering", production: "production", service: "service",
+};
 const transitions:Partial<Record<Resource,Record<string,string[]>>>={
   projects:{planned:["active","on_hold"],active:["on_hold","completed"],on_hold:["active","completed"]},
   tasks:{todo:["in_progress","blocked","done"],in_progress:["blocked","done"],blocked:["in_progress","done"]},
@@ -71,6 +79,8 @@ const transitions:Partial<Record<Resource,Record<string,string[]>>>={
   service:{open:["scheduled","in_progress"],scheduled:["in_progress","completed"],in_progress:["completed"]},
 };
 const titleize=formatDisplayLabel;
+const engineeringKindLabel=(value:unknown)=>value==="electrical_schematic"?"Electrical Schematics":
+  value==="mechanical_schematic"?"Mechanical Schematics":titleize(String(value??""));
 const display=(value:unknown)=>{
   if(value===null||value===undefined||value==="")return "—";
   if(typeof value==="string"&&/^\d{4}-\d\d-\d\dT/.test(value))return new Date(value).toLocaleDateString();
@@ -94,11 +104,16 @@ const Button=({children,disabled=false,onClick,type="button",tone="primary"}:{
 export default function OperationsWorkspace(){
   const router=useRouter();
   const [user,setUser]=useState<User|null>(null);
+  const [canOpenCustomers,setCanOpenCustomers]=useState(false);
   const [loading,setLoading]=useState(true);
   const [overview,setOverview]=useState<Overview|null>(null);
   const [stock,setStock]=useState<{sku:string;name:string}[]>([]);
   const [releases,setReleases]=useState<Release[]>([]);
-  const [active,setActive]=useState<Resource>("projects");
+  const [schematics,setSchematics]=useState<Release[]>([]);
+  const [selectedResource,setSelectedResource]=useState<Resource>("projects");
+  const [availableResources,setAvailableResources]=useState<Resource[]>([]);
+  const [inventoryLicensed,setInventoryLicensed]=useState(false);
+  const [engineeringLicensed,setEngineeringLicensed]=useState(false);
   const [showForm,setShowForm]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -112,30 +127,42 @@ export default function OperationsWorkspace(){
   const [productionAction,setProductionAction]=useState("start");
 
   const refresh=useCallback(async()=>{
-    const [data,items,approved]=await Promise.all([
-      request<Overview>("/api/operations/overview"),
-      request<{items:{sku:string;name:string}[]}>("/api/inventory"),
-      request<{releases:Release[]}>("/api/engineering/releases"),
+    const { data, hasModule } = await fetchOperationsOverview<Overview>();
+    const inventory = hasModule("inventory");
+    const engineering = hasModule("engineering");
+    const [items,approved,approvedSchematics]=await Promise.all([
+      inventory ? request<{items:{sku:string;name:string}[]}>("/api/inventory") : undefined,
+      engineering ? request<{releases:Release[]}>("/api/engineering/releases") : undefined,
+      engineering ? request<{files:Release[]}>("/api/engineering/field-schematics") : undefined,
     ]);
     setOverview(data);
-    setStock([...new Map(items.items.map(x=>[x.sku,x])).values()]);
-    setReleases(approved.releases);
+    setAvailableResources(ORDER.filter(resource => hasModule(OPERATIONS_RESOURCE_MODULES[resource])));
+    setInventoryLicensed(inventory);
+    setEngineeringLicensed(engineering);
+    setStock([...new Map((items?.items??[]).map(x=>[x.sku,x])).values()]);
+    setReleases(approved?.releases??[]);
+    setSchematics(approvedSchematics?.files??[]);
   },[]);
 
   useEffect(()=>{
     let mounted=true;
-    void request<{user:User|null}>("/api/auth/status")
+    void request<{user:User|null;canOpenCustomers?:boolean}>("/api/auth/status")
       .then(async result=>{
         if(!mounted)return;
         setUser(result.user);
+        setCanOpenCustomers(Boolean(result.canOpenCustomers));
         if(result.user)await refresh();
       }).catch(e=>{if(mounted)setError(e instanceof Error?e.message:"Unable to load workspace");})
       .finally(()=>{if(mounted)setLoading(false);});
     return ()=>{mounted=false;};
   },[refresh]);
 
+  const active=availableResources.includes(selectedResource)?selectedResource:(availableResources[0]??"projects");
+  const procedureContext = procedureContexts[active];
   const rows=overview?.[active]??[];
   const editable=user?.role==="admin"||user?.role==="operator";
+  const canCreate=editable && availableResources.length>0 &&
+    (inventoryLicensed || (active!=="bom" && active!=="purchasing"));
   const options=useMemo(()=>({
     project_id:(overview?.projects??[]).map(r=>({value:String(r.id),label:String(r.code)+" · "+String(r.name)})),
     asset_id:(overview?.assets??[]).map(r=>({value:String(r.id),label:String(r.asset_tag)+" · "+String(r.name)})),
@@ -224,10 +251,12 @@ export default function OperationsWorkspace(){
   const selectedService=overview?.service.find(x=>x.id===focusedService);
   const matchingReleases=releases.filter(r=>r.asset_id===selectedService?.asset_id ||
     (r.asset_id===null && r.project_id!==null && r.project_id===selectedService?.project_id));
+  const matchingSchematics=schematics.filter(r=>r.asset_id===selectedService?.asset_id ||
+    (r.asset_id===null && r.project_id!==null && r.project_id===selectedService?.project_id));
 
   if(loading)return <main className="min-h-screen grid place-items-center bg-slate-100 text-slate-600">Connecting to CloudForge operations…</main>;
   if(!user)return <main className="min-h-screen grid place-items-center bg-slate-100 p-5">
-    <Panel className="max-w-md p-8 text-center"><ShieldCheck size={36} className="mx-auto text-teal-700 mb-4"/>
+    <Panel className="max-w-md p-8 text-center"><div className="mb-4 flex justify-center"><CloudForgeBrand /></div>
       <h1 className="text-2xl font-bold">CloudForge Operations</h1>
       <p className="text-slate-500 mt-3 mb-6">Sign in to access your organization&apos;s protected engineering and production records.</p>
       <Link href="/" className="text-teal-700 font-semibold underline">Go to sign in</Link>
@@ -237,14 +266,14 @@ export default function OperationsWorkspace(){
 
   return <div className="min-h-screen bg-[#f4f6f5] text-slate-800 lg:flex">
     <aside className="bg-[#16272b] text-slate-200 lg:w-64 shrink-0 p-5 flex flex-col gap-3">
-      <div className="flex items-center gap-3 mb-6"><div className="p-2 bg-teal-200 text-teal-900 rounded-lg"><Boxes size={22}/></div>
-        <div><strong className="block tracking-tight text-lg">CloudForge</strong><span className="text-[11px] text-slate-400">Industrial Operations</span></div></div>
+      <div className="mb-6"><CloudForgeBrand /></div>
       <Link href="/" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Package size={17}/> Inventory (Phase 1)</Link>
       <Link href="/operations/phase3" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Factory size={17}/> Phase 3 workflows</Link>
-      <Link href="/operations/equipment" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Wrench size={17}/> Phase 4 equipment</Link>
-      <div className="text-[10px] tracking-widest uppercase text-slate-500 font-bold mt-3 mb-1">Integrated operations</div>
+      <Link href="/operations/equipment" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Wrench size={17}/> Equipment &amp; maintenance</Link>
+      {canOpenCustomers&&<Link href="/operations/customers" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700">Customers &amp; CRM</Link>}
+      <div className="text-[10px] tracking-widest uppercase text-slate-300 font-bold mt-3 mb-1">Integrated operations</div>
       <nav className="flex flex-row lg:flex-col flex-wrap gap-1" aria-label="Operations modules">
-        {ORDER.map(k=><button key={k} onClick={()=>{setActive(k);setShowForm(false);setError("");setNotice("");}}
+        {availableResources.map(k=><button key={k} onClick={()=>{setSelectedResource(k);setShowForm(false);setError("");setNotice("");}}
           className={"rounded-md p-3 text-xs font-semibold text-left flex items-center gap-2 "+
             (active===k?"bg-teal-800 text-white":"hover:bg-[#2b4144] text-slate-300")}>
           {k==="projects"?<FolderKanban size={16}/>:k==="production"?<Factory size={16}/>:
@@ -254,7 +283,7 @@ export default function OperationsWorkspace(){
           {MODULES[k].label}</button>)}
       </nav>
       <div className="mt-auto pt-6 border-t border-slate-700 text-xs text-slate-300">
-        <strong className="block">{user.displayName}</strong><span>{titleize(user.role)} · single-organization deployment</span>
+        <strong className="block">{user.displayName}</strong><span>{titleize(user.role)}</span>
         <button className="flex items-center gap-2 mt-3 text-slate-400 hover:text-white" onClick={()=>void perform(async()=>{
           await request("/api/auth/logout",{method:"POST"});
           router.push("/");
@@ -265,27 +294,35 @@ export default function OperationsWorkspace(){
     <main className="flex-1 min-w-0">
       <header className="bg-white border-b border-slate-200 px-5 lg:px-9 py-4 flex flex-wrap justify-between gap-4 items-center">
         <div><p className="text-[11px] font-bold tracking-widest text-teal-700 uppercase">CloudForge Core · Phase 2</p>
-          <h1 className="text-2xl font-bold">{MODULES[active].label}</h1>
-          <p className="text-xs text-slate-500 mt-1">{MODULES[active].description}</p></div>
+          <h1 className="text-2xl font-bold">{availableResources.length?MODULES[active].label:"Operations"}</h1>
+          {availableResources.length>0&&<p className="text-xs text-slate-500 mt-1">{MODULES[active].description}</p>}</div>
         <div className="flex gap-2"><Button tone="ghost" onClick={()=>void perform(refresh,"Workspace refreshed.")} disabled={busy}><RefreshCcw size={14}/> Refresh</Button>
-          {editable&&<Button onClick={()=>setShowForm(v=>!v)} disabled={busy}><Plus size={15}/> New record</Button>}</div>
+          {canCreate&&<Button onClick={()=>setShowForm(v=>!v)} disabled={busy}><Plus size={15}/> {active==="documents"?"Other Document Record":"New record"}</Button>}</div>
       </header>
 
       <div className="p-5 lg:p-9 max-w-[1600px] mx-auto space-y-6">
-        <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[["Projects",overview?.projects.length??0],["Engineering documents",overview?.documents.length??0],
-            ["Production jobs",overview?.production.length??0],["Service jobs",overview?.service.length??0]].map(([label,value])=>
-            <Panel className="px-5 py-4" key={String(label)}>
-              <div className="text-xs text-slate-500">{label}</div>
-              <div className="text-2xl font-bold mt-1">{value}</div></Panel>)}
-        </section>
-
         {error&&<div role="alert" className="bg-rose-50 border border-rose-200 rounded-lg p-4 flex gap-2 text-sm text-rose-800">
           <AlertCircle size={18}/>{error}</div>}
         {notice&&<div role="status" className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 flex gap-2 text-sm text-emerald-900">
           <CheckCircle2 size={18}/>{notice}</div>}
+        {overview && !availableResources.length && <p>Your license does not include modules in this workspace.</p>}
+        {availableResources.length>0&&<>
+        <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {([["projects","Projects"],["documents","Engineering documents"],
+            ["production","Production jobs"],["service","Service jobs"]] as const)
+            .filter(([resource])=>availableResources.includes(resource)).map(([resource,label])=>
+            <Panel className="px-5 py-4" key={resource}>
+              <div className="text-xs text-slate-500">{label}</div>
+              <div className="text-2xl font-bold mt-1">{overview?.[resource].length??0}</div></Panel>)}
+        </section>
 
-        {showForm&&editable&&<Panel className="p-6">
+        {active==="documents"&&editable&&<EngineeringUploadPanel
+          projects={overview?.projects??[]} assets={overview?.assets??[]}
+          onCreated={async(id)=>{await refresh();await inspectDocument(id);}}
+          onEquipmentAdded={refresh}
+        />}
+
+        {showForm&&canCreate&&<Panel className="p-6">
           <h2 className="font-bold text-lg mb-4">{titleize(`Create ${MODULES[active].label} record`)}</h2>
           <form onSubmit={event=>void create(event)} className="grid md:grid-cols-2 gap-4">
             {MODULES[active].fields.map(f=><label key={f.name} className={"text-xs font-semibold text-slate-700 "+(f.type==="textarea"?"md:col-span-2":"")}>
@@ -321,13 +358,16 @@ export default function OperationsWorkspace(){
               <tbody>
                 {!rows.length&&<tr><td colSpan={MODULES[active].columns.length+1} className="p-8 text-center text-slate-500">No records yet. Create the first item to connect this module to CloudForge.</td></tr>}
                 {rows.map(row=><tr key={String(row.id)} className="border-t border-slate-100 hover:bg-slate-50">
-                  {MODULES[active].columns.map(x=><td key={x} className="px-4 py-3 whitespace-nowrap max-w-[220px] truncate">{active==="documents"&&x==="kind"?titleize(display(row[x])):display(row[x])}</td>)}
+                  {MODULES[active].columns.map(x=><td key={x} className="px-4 py-3 whitespace-nowrap max-w-[220px] truncate">{active==="documents"&&x==="kind"?engineeringKindLabel(row[x]):display(row[x])}</td>)}
                   <td className="px-4 py-3 whitespace-nowrap">
+                    {engineeringLicensed && procedureContext && <Link className="mr-3 inline-block font-semibold text-teal-800 underline"
+                      href={operationalSopHref(procedureContext, String(row.id))}>Published procedures</Link>}
                     {active==="documents"?<button onClick={()=>void inspectDocument(String(row.id))} className="text-teal-700 font-semibold hover:underline">Revisions <ChevronRight className="inline" size={13}/></button>:
                     active==="production"?<button onClick={()=>void inspectProduction(String(row.id))} className="text-teal-700 font-semibold hover:underline">Track job <ChevronRight className="inline" size={13}/></button>:
                     active==="service"?<button onClick={()=>void inspectService(String(row.id))} className="text-teal-700 font-semibold hover:underline">Service log <ChevronRight className="inline" size={13}/></button>:
+                    active==="purchasing"&&row.linked_po_number?<Link href="/operations/phase3" className="text-teal-700 font-semibold underline">PO {display(row.linked_po_number)}</Link>:
                     editable&&transitions[active]?.[String(row.status)]?.length?<div className="flex gap-1">
-                      {transitions[active]?.[String(row.status)].map(next=>
+                      {transitions[active]?.[String(row.status)].filter(next=>active!=="purchasing"||!row.maintenance_work_order_id||next==="cancelled").map(next=>
                         <button disabled={busy} key={next} onClick={()=>void changeStatus(active,String(row.id),next)}
                           className="border border-teal-200 text-teal-800 px-2 py-1 rounded text-[10px] hover:bg-teal-50">{titleize(next)}</button>)}
                     </div>:<span className="text-slate-300">—</span>}
@@ -345,7 +385,7 @@ export default function OperationsWorkspace(){
             <button aria-label="Close revisions" onClick={()=>setFocusedDoc(null)} className="text-slate-500"><ArrowLeft size={18}/></button>
           </div>
           {editable&&<form onSubmit={event=>void upload(event)} className="border border-dashed border-teal-200 bg-teal-50/50 rounded-lg p-4 flex flex-wrap items-end gap-3">
-            <label className="text-xs font-semibold flex-1 min-w-[200px]">Revision file (15 MB max)
+            <label className="text-xs font-semibold flex-1 min-w-[200px]">Revision file (50 MB max)
               <input type="file" name="file" required className="block w-full mt-2 text-xs"/></label>
             <label className="text-xs font-semibold flex-1 min-w-[180px]">Change notes
               <input name="notes" placeholder="What changed?" className="block w-full mt-2 p-2 border rounded-md"/></label>
@@ -372,7 +412,8 @@ export default function OperationsWorkspace(){
           {editable&&<form onSubmit={event=>void addProductionEvent(event)} className="grid md:grid-cols-4 gap-3 bg-slate-50 rounded-lg p-4">
             <label className="text-xs font-semibold">Action<select value={productionAction} onChange={e=>setProductionAction(e.target.value)}
               className="mt-1 block w-full p-2 border rounded-md bg-white">
-              {["start","hold","resume","progress","scrap","material","complete","note"].map(x=><option key={x} value={x}>{titleize(x)}</option>)}
+              {["start","hold","resume","progress","scrap","material","complete","note"]
+                .filter(x=>x!=="material"||inventoryLicensed).map(x=><option key={x} value={x}>{titleize(x)}</option>)}
             </select></label>
             {["progress","scrap","material"].includes(productionAction)&&<label className="text-xs font-semibold">Quantity
               <input type="number" name="quantity" min="0.001" step="0.001" required className="mt-1 block w-full p-2 border rounded-md"/></label>}
@@ -396,7 +437,7 @@ export default function OperationsWorkspace(){
           <div className="flex justify-between items-center"><div><h2 className="font-bold text-lg">Customer field service · {display(selectedService?.asset_tag)}</h2>
             <p className="text-xs text-slate-500">Only approved programs mapped to this equipment or project are available.</p></div>
             <button onClick={()=>setFocusedService(null)} aria-label="Close service log"><ArrowLeft size={18}/></button></div>
-          {editable&&<form onSubmit={event=>void recordInstall(event)} className="grid md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-lg">
+          {editable&&engineeringLicensed&&<form onSubmit={event=>void recordInstall(event)} className="grid md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-lg">
             <label className="text-xs font-semibold md:col-span-2">Approved PLC/HMI revision
               <select name="revisionId" required defaultValue="" className="mt-1 block w-full p-2 border rounded-md bg-white">
                 <option value="">Choose approved revision</option>
@@ -411,6 +452,14 @@ export default function OperationsWorkspace(){
             <span><b>{titleize(r.kind)}</b> · {r.title} · rev {r.revision}</span>
             {(user.role==="admin"||user.role==="operator")&&<a className="text-teal-700 font-semibold flex items-center gap-1" href={"/api/engineering/revisions/"+r.id}><Download size={13}/> Download</a>}
           </div>)}</div>
+          {engineeringLicensed&&<>
+          <h3 className="font-bold text-sm">Approved Electrical & Mechanical Schematics</h3>
+          {!matchingSchematics.length&&<p className="text-xs text-slate-500">No approved schematics are associated with this service work.</p>}
+          {matchingSchematics.map(r=><div key={r.id} className="flex flex-wrap justify-between gap-3 border rounded-lg p-3 text-xs">
+            <span><b>{engineeringKindLabel(r.kind)}</b> · {r.title} · revision {r.revision}</span>
+            <a href={"/api/engineering/revisions/"+r.id} className="text-teal-700 font-semibold flex gap-1 items-center"><Download size={13}/> Download Approved Drawing</a>
+          </div>)}
+          </>}
           <h3 className="font-bold text-sm">Recorded field installations</h3>
           {!installs.length&&<p className="text-xs text-slate-500">No installed revisions recorded yet.</p>}
           {installs.map(i=><p className="text-xs border-b py-2" key={i.id}><b>{titleize(i.result)}</b> · {i.document_title} rev {i.revision} · {i.technician} · {new Date(i.performed_at).toLocaleString()} {i.notes?" · "+i.notes:""}</p>)}
@@ -419,6 +468,7 @@ export default function OperationsWorkspace(){
         <p className="text-xs text-slate-500 flex items-start gap-2"><ShieldCheck size={14}/>
           Project data and engineering releases are access-controlled and audited within this installation. PLC/HMI programming and machine safety procedures remain customer/site controlled.
         </p>
+        </>}
       </div>
     </main>
   </div>;

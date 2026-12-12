@@ -1,6 +1,6 @@
 import "server-only";
 import type { AuthenticatedUser } from "@/server/auth";
-import { getPool, inTransaction } from "@/server/db";
+import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { audit, optionalText, requireUuid, shortText } from "./shared";
 
@@ -21,27 +21,27 @@ function parseTimestamp(value: unknown, name: string): string {
 }
 
 export async function listProductionResources() {
-  const [workCenters, shifts, assignments, downtime] = await Promise.all([
-    getPool().query("SELECT * FROM production_work_centers ORDER BY code"),
-    getPool().query("SELECT * FROM production_shifts ORDER BY starts_at"),
-    getPool().query(
+  return inTransaction(async client => {
+    const workCenters = await client.query("SELECT * FROM production_work_centers ORDER BY code");
+    const shifts = await client.query("SELECT * FROM production_shifts ORDER BY starts_at");
+    const assignments = await client.query(
       "SELECT a.id,a.production_job_id AS \"productionJobId\",j.job_code AS \"jobCode\",j.title AS \"jobTitle\", " +
         "a.work_center_id AS \"workCenterId\",w.code AS \"workCenterCode\",a.shift_id AS \"shiftId\",sh.code AS \"shiftCode\", " +
         "a.operator_id AS \"operatorId\",u.display_name AS \"operatorName\",a.assigned_at AS \"assignedAt\" " +
         "FROM production_job_assignments a JOIN production_jobs j ON j.id=a.production_job_id " +
         "JOIN production_work_centers w ON w.id=a.work_center_id JOIN production_shifts sh ON sh.id=a.shift_id " +
         "JOIN users u ON u.id=a.operator_id WHERE a.is_active ORDER BY a.assigned_at DESC",
-    ),
-    getPool().query(
+    );
+    const downtime = await client.query(
       "SELECT d.id,d.production_job_id AS \"productionJobId\",j.job_code AS \"jobCode\", " +
         "d.work_center_id AS \"workCenterId\",w.code AS \"workCenterCode\",d.reason,d.started_at AS \"startedAt\", " +
         "d.ended_at AS \"endedAt\",d.duration_seconds AS \"durationSeconds\",d.notes,u.display_name AS \"operatorName\" " +
         "FROM production_downtime d JOIN production_jobs j ON j.id=d.production_job_id " +
         "JOIN production_work_centers w ON w.id=d.work_center_id JOIN users u ON u.id=d.operator_id " +
         "ORDER BY d.started_at DESC LIMIT 200",
-    ),
-  ]);
-  return { workCenters: workCenters.rows, shifts: shifts.rows, assignments: assignments.rows, downtime: downtime.rows };
+    );
+    return { workCenters: workCenters.rows, shifts: shifts.rows, assignments: assignments.rows, downtime: downtime.rows };
+  });
 }
 
 export async function createWorkCenter(body: Record<string, unknown>, user: AuthenticatedUser) {
@@ -145,8 +145,8 @@ export async function recordDowntime(body: Record<string, unknown>, user: Authen
       throw new HttpError(403, "FORBIDDEN", "Only the assigned operator can record downtime.");
     }
     const previous = await client.query<{ id: string; production_job_id: string; work_center_id: string; reason: string; started_at: string; ended_at: string; notes: string }>(
-      "SELECT id,production_job_id,work_center_id,reason,started_at::text,ended_at::text,notes FROM production_downtime WHERE idempotency_key=$1",
-      [key],
+      "SELECT id,production_job_id,work_center_id,reason,started_at::text,ended_at::text,notes FROM production_downtime WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];

@@ -1,26 +1,43 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { fetchOperationsOverview } from "@/lib/operations-overview";
+import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
+import { normalizeOperationDecimal, prepareBrowserReplay } from "@/lib/browser-operation-replay";
+import type { LicenseModule } from "@/server/licensing";
 
 type Row = Record<string, unknown>;
-type User = { id: string; displayName: string; role: "admin" | "operator" | "viewer" };
+type User = { id: string; organizationId: string; displayName: string; role: "admin" | "operator" | "viewer" };
 type Tab = "purchasing" | "engineering" | "projects" | "production" | "service";
+type OrderFilter = { number: string; status: string; cursors: string[] };
+type OrderPage = { purchaseOrders: Row[]; nextCursor: string | null };
 
-const tabs: { id: Tab; label: string }[] = [
-  { id: "purchasing", label: "Inventory & Purchasing" },
-  { id: "engineering", label: "Engineering Control" },
-  { id: "projects", label: "Project Planning" },
-  { id: "production", label: "Production Floor" },
-  { id: "service", label: "Field Service" },
+const tabs: { id: Tab; label: string; modules: LicenseModule[] }[] = [
+  { id: "purchasing", label: "Inventory & Purchasing", modules: ["inventory", "purchasing"] },
+  { id: "engineering", label: "Engineering Control", modules: ["engineering"] },
+  { id: "projects", label: "Project Planning", modules: ["projects"] },
+  { id: "production", label: "Production Floor", modules: ["production"] },
+  { id: "service", label: "Field Service", modules: ["field_service"] },
 ];
+const emptyProduction = { workCenters: [], shifts: [], assignments: [], downtime: [] };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
   const result = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(result.error ?? "The request could not be completed.");
   return result;
+}
+
+function fetchOrderPage({ number, status, cursors }: OrderFilter) {
+  const search = new URLSearchParams({ limit: "20" });
+  if (number) search.set("number", number);
+  if (status) search.set("status", status);
+  const cursor = cursors.at(-1);
+  if (cursor) search.set("before", cursor);
+  return api<OrderPage>("/api/operations/purchase-orders?" + search);
 }
 
 function value(row: Row, key: string): string {
@@ -31,7 +48,7 @@ function value(row: Row, key: string): string {
 }
 
 function Panel({ children, title }: { children: ReactNode; title: string }) {
-  return <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
     <h2 className="mb-4 text-base font-bold text-slate-800">{title}</h2>{children}
   </section>;
 }
@@ -60,8 +77,19 @@ function SelectField({ label, name, options, required = false, defaultValue = ""
   </label>;
 }
 
-function Submit({ children = "Save" }: { children?: ReactNode }) {
-  return <button className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">
+function SupplierFields({ supplier }: { supplier?: Row }) {
+  return <>
+    <TextField name="name" label="Supplier name" defaultValue={String(supplier?.name ?? "")} required/>
+    <TextField name="contactName" label="Contact name" defaultValue={String(supplier?.contactName ?? "")}/>
+    <TextField name="email" label="Email" type="email" defaultValue={String(supplier?.email ?? "")}/>
+    <TextField name="phone" label="Phone" defaultValue={String(supplier?.phone ?? "")}/>
+    <TextField name="leadTimeDays" label="Lead time (days)" type="number" min="0" max="3650"
+      defaultValue={String(supplier?.leadTimeDays ?? 0)}/>
+  </>;
+}
+
+function Submit({ children = "Save", disabled = false }: { children?: ReactNode; disabled?: boolean }) {
+  return <button disabled={disabled} className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
     {children}
   </button>;
 }
@@ -69,11 +97,11 @@ function Submit({ children = "Save" }: { children?: ReactNode }) {
 function Table({ rows, columns, actions }: {
   rows: Row[]; columns: [string, string][]; actions?: (row: Row) => ReactNode;
 }) {
-  return <div className="overflow-x-auto">
-    <table className="w-full text-left text-xs">
-      <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
-        {columns.map(([key, label]) => <th key={key} className="whitespace-nowrap px-3 py-2">{label}</th>)}
-        {actions && <th className="px-3 py-2">Actions</th>}
+  return <div tabIndex={0} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-teal-700">
+    <table className="phase3-table w-full text-left text-xs">
+      <thead><tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide">
+        {columns.map(([key, label]) => <th key={key} scope="col" className="whitespace-nowrap px-3 py-2">{label}</th>)}
+        {actions && <th scope="col" className="px-3 py-2">Actions</th>}
       </tr></thead>
       <tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)} className="border-b border-slate-100">
         {columns.map(([key]) => <td key={key} className="whitespace-nowrap px-3 py-2">{key === "kind" || key === "linkType" ? formatDisplayLabel(value(row, key)) : value(row, key)}</td>)}
@@ -91,53 +119,70 @@ export default function Phase3Workspace() {
   const [inventory, setInventory] = useState<Row[]>([]);
   const [team, setTeam] = useState<Row[]>([]);
   const [suppliers, setSuppliers] = useState<Row[]>([]);
+  const [editingSupplier, setEditingSupplier] = useState<Row | null>(null);
   const [orders, setOrders] = useState<Row[]>([]);
+  const [nextOrderCursor, setNextOrderCursor] = useState<string | null>(null);
+  const [orderPageNumber, setOrderPageNumber] = useState(1);
+  const orderFilter = useRef<OrderFilter>({ number: "", status: "", cursors: [] });
   const [reservations, setReservations] = useState<Row[]>([]);
   const [shortages, setShortages] = useState<Row[]>([]);
   const [boms, setBoms] = useState<Row[]>([]);
   const [changes, setChanges] = useState<Row[]>([]);
   const [approvedRevisions, setApprovedRevisions] = useState<Row[]>([]);
-  const [production, setProduction] = useState<{ workCenters: Row[]; shifts: Row[]; assignments: Row[]; downtime: Row[] }>({
-    workCenters: [], shifts: [], assignments: [], downtime: [],
-  });
+  const [production, setProduction] = useState<{ workCenters: Row[]; shifts: Row[]; assignments: Row[]; downtime: Row[] }>(emptyProduction);
   const [projectId, setProjectId] = useState("");
   const [planning, setPlanning] = useState<Record<string, unknown> | null>(null);
   const [serviceId, setServiceId] = useState("");
   const [service, setService] = useState<Record<string, unknown> | null>(null);
-  const [tab, setTab] = useState<Tab>("purchasing");
+  const [selectedTab, setSelectedTab] = useState<Tab>("purchasing");
+  const [availableTabs, setAvailableTabs] = useState<typeof tabs>([]);
+  const [canUseInventory, setCanUseInventory] = useState(false);
+  const [canUsePurchasing, setCanUsePurchasing] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [lineCount, setLineCount] = useState(1);
   const [bomLineCount, setBomLineCount] = useState(1);
   const [changeLinkType, setChangeLinkType] = useState<"bomRevision" | "document" | "asset" | "productionJob">("bomRevision");
   const [dependencyType, setDependencyType] = useState<"task" | "milestone">("task");
   const [reservationKind, setReservationKind] = useState<"project" | "production_job" | "field_service_job">("project");
   const [busy, setBusy] = useState(false);
+  const replayKeys = useRef(new Map<string, string>());
+  const pendingWrites = useRef(new Set<string>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const refresh = useCallback(async () => {
-    const [data, optionData, supplierData, orderData, reserveData, shortageData, bomData, changeData, revisionData, floorData] = await Promise.all([
-      api<Record<string, Row[]>>("/api/operations/overview"),
+    const { data, hasModule } = await fetchOperationsOverview<Record<string, Row[]>>();
+    const inventoryLicensed = hasModule("inventory");
+    const purchasingLicensed = hasModule("purchasing");
+    const engineeringLicensed = hasModule("engineering");
+    const [optionData, supplierData, orderData, reserveData, shortageData, bomData, changeData, revisionData, floorData] = await Promise.all([
       api<{ users: Row[]; items: Row[] }>("/api/operations/phase3/options"),
-      api<{ suppliers: Row[] }>("/api/operations/suppliers"),
-      api<{ purchaseOrders: Row[] }>("/api/operations/purchase-orders"),
-      api<{ reservations: Row[] }>("/api/operations/reservations"),
-      api<{ shortages: Row[] }>("/api/operations/material-shortages"),
-      api<{ revisions: Row[] }>("/api/operations/engineering/bom-revisions"),
-      api<{ changeOrders: Row[] }>("/api/operations/engineering/change-orders"),
-      api<{ revisions: Row[] }>("/api/operations/engineering/approved-revisions"),
-      api<typeof production>("/api/operations/production/resources"),
+      purchasingLicensed ? api<{ suppliers: Row[] }>("/api/operations/suppliers") : undefined,
+      purchasingLicensed ? fetchOrderPage(orderFilter.current) : undefined,
+      inventoryLicensed ? api<{ reservations: Row[] }>("/api/operations/reservations") : undefined,
+      inventoryLicensed ? api<{ shortages: Row[] }>("/api/operations/material-shortages") : undefined,
+      engineeringLicensed ? api<{ revisions: Row[] }>("/api/operations/engineering/bom-revisions") : undefined,
+      engineeringLicensed ? api<{ changeOrders: Row[] }>("/api/operations/engineering/change-orders") : undefined,
+      engineeringLicensed ? api<{ revisions: Row[] }>("/api/operations/engineering/approved-revisions") : undefined,
+      hasModule("production") ? api<typeof production>("/api/operations/production/resources") : undefined,
     ]);
     setOverview(data);
+    setAvailableTabs(tabs.filter(item => item.modules.some(hasModule)));
+    setCanUseInventory(inventoryLicensed);
+    setCanUsePurchasing(purchasingLicensed);
+    setLoaded(true);
     setInventory(optionData.items);
     setTeam(optionData.users);
-    setSuppliers(supplierData.suppliers);
-    setOrders(orderData.purchaseOrders);
-    setReservations(reserveData.reservations);
-    setShortages(shortageData.shortages);
-    setBoms(bomData.revisions);
-    setChanges(changeData.changeOrders);
-    setApprovedRevisions(revisionData.revisions);
-    setProduction(floorData);
+    setSuppliers(supplierData?.suppliers ?? []);
+    setOrders(orderData?.purchaseOrders ?? []);
+    setNextOrderCursor(orderData?.nextCursor ?? null);
+    setReservations(reserveData?.reservations ?? []);
+    setShortages(shortageData?.shortages ?? []);
+    setBoms(bomData?.revisions ?? []);
+    setChanges(changeData?.changeOrders ?? []);
+    setApprovedRevisions(revisionData?.revisions ?? []);
+    setProduction(floorData ?? emptyProduction);
+    return hasModule;
   }, []);
 
   useEffect(() => {
@@ -173,22 +218,26 @@ export default function Phase3Workspace() {
   }, [serviceId]);
 
   const projects = overview.projects ?? [];
+  const purchaseRequests = overview.purchasing ?? [];
+  const openRequisitions = purchaseRequests.filter(row => row.status === "requested" && !row.linked_po_number);
   const items = inventory;
   const jobs = overview.production ?? [];
   const serviceJobs = (overview.service ?? []).filter((row) => user?.role !== "viewer" || row.assigned_to === user.id);
+  const serviceIsOpen = service && (service.job as Row).status !== "completed";
   const users = team;
   const assets = overview.assets ?? [];
   const canEdit = user?.role === "admin" || user?.role === "operator";
+  const tab = availableTabs.find(item => item.id === selectedTab)?.id ?? availableTabs[0]?.id;
 
   async function mutate<T>(url: string, body: Record<string, unknown>, success: string, method = "POST"): Promise<T | undefined> {
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await api<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      await refresh();
-      if (projectId) {
+      const hasModule = await refresh();
+      if (projectId && hasModule("projects")) {
         setPlanning(await api<Record<string, unknown>>(`/api/operations/projects/${projectId}/planning`));
       }
-      if (serviceId) {
+      if (serviceId && hasModule("field_service")) {
         setService(await api<Record<string, unknown>>(`/api/operations/service/${serviceId}/worklog`));
       }
       setNotice(success);
@@ -208,14 +257,99 @@ export default function Phase3Workspace() {
     if (result) formElement.reset();
   }
 
+  async function changeOrderPage(filter: OrderFilter) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await fetchOrderPage(filter);
+      orderFilter.current = filter;
+      setOrders(result.purchaseOrders);
+      setNextOrderCursor(result.nextCursor);
+      setOrderPageNumber(filter.cursors.length + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to load purchase orders.");
+    } finally { setBusy(false); }
+  }
+
+  async function submitReplayableWrite(
+    form: HTMLFormElement, operation: string, namespace: string, fingerprint: string,
+    url: string, body: Row, success: string,
+  ) {
+    if (pendingWrites.current.has(operation)) return;
+    pendingWrites.current.add(operation);
+    try {
+      const attempt = await prepareBrowserReplay(replayKeys.current, namespace, fingerprint);
+      const result = await mutate(url, { ...body, idempotencyKey: attempt.key }, success);
+      if (result) {
+        attempt.acknowledge();
+        form.reset();
+      }
+    } finally {
+      pendingWrites.current.delete(operation);
+    }
+  }
+
+  async function receiveOrderLine(event: FormEvent<HTMLFormElement>, orderId: string, lineId: string) {
+    event.preventDefault();
+    if (!user) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const receipt = {
+      lineId, quantity: String(fields.get("quantity") ?? ""),
+      location: String(fields.get("location") ?? "").trim(), bin: String(fields.get("bin") ?? "").trim(),
+      authorizeOverage: fields.get("authorizeOverage") === "on",
+    };
+    const quantity = normalizeOperationDecimal(receipt.quantity, 3);
+    const fingerprint = JSON.stringify([user.organizationId, user.id, orderId, { ...receipt, quantity }]);
+    await submitReplayableWrite(form, lineId, "cloudforge.purchase-receipt.", fingerprint,
+      `/api/operations/purchase-orders/${orderId}/receive`, receipt, "Receipt posted to inventory.");
+  }
+
+  async function submitServiceWork(event: FormEvent<HTMLFormElement>,
+    endpoint: "updates" | "parts" | "installs", success: string) {
+    event.preventDefault();
+    if (!user || !serviceId) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const body = Object.fromEntries(Array.from(fields, ([name, entry]) => [name, String(entry).trim()]));
+    if (endpoint === "updates" && !body.status) delete body.status;
+    if (endpoint === "parts") {
+      body.quantity = normalizeOperationDecimal(body.quantity, 3);
+    }
+    const url = `/api/operations/service/${serviceId}/${endpoint}`;
+    const fingerprint = JSON.stringify([user.organizationId, user.id, url, body]);
+    await submitReplayableWrite(form, url, "cloudforge.field-service.", fingerprint, url, body, success);
+  }
+
+  async function submitProductionDowntime(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!user) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const body = {
+      productionJobId: String(fields.get("productionJobId")),
+      workCenterId: String(fields.get("workCenterId")),
+      reason: String(fields.get("reason")).trim(),
+      startedAt: new Date(String(fields.get("startedAt"))).toISOString(),
+      endedAt: new Date(String(fields.get("endedAt"))).toISOString(),
+      notes: String(fields.get("notes")).trim(),
+    };
+    const url = "/api/operations/production/downtime";
+    const fingerprint = JSON.stringify([user.organizationId,user.id,body]);
+    await submitReplayableWrite(form,url,"cloudforge.production-downtime.",fingerprint,url,body,"Downtime recorded.");
+  }
+
   const projectOptions = projects.map((row) => ({ value: String(row.id), label: `${value(row, "code")} · ${value(row, "name")}` }));
   const itemOptions = items.map((row) => ({ value: String(row.sku), label: `${value(row, "sku")} · ${value(row, "name")}` }));
   const userOptions = users.map((row) => ({ value: String(row.id), label: String(row.display_name ?? row.displayName ?? row.email) }));
   const jobOptions = jobs.map((row) => ({ value: String(row.id), label: `${value(row, "job_code")} · ${value(row, "title")}` }));
   const serviceOptions = serviceJobs.map((row) => ({ value: String(row.id), label: `${value(row, "asset_tag")} · ${value(row, "title")}` }));
+  const supplierOptions = suppliers.filter(row => row.isActive).map(row => ({ value: String(row.id), label: String(row.name) }));
 
   if (!user) return <main className="min-h-screen bg-slate-100 p-8 text-slate-800">
     <section className="mx-auto max-w-lg rounded-xl bg-white p-8 text-center shadow">
+      <div className="mb-4 flex justify-center"><CloudForgeBrand /></div>
       <h1 className="text-xl font-bold">CloudForge Phase 3</h1>
       <p className="my-4 text-sm text-slate-600">{error || "Sign in to access integrated manufacturing workflows."}</p>
       <Link href="/" className="text-teal-700 underline">Go to sign in</Link>
@@ -224,31 +358,37 @@ export default function Phase3Workspace() {
 
   return <main className="min-h-screen bg-[#f4f6f5] text-slate-800">
     <header className="flex flex-wrap items-center justify-between gap-4 border-b bg-white px-5 py-5 lg:px-10">
-      <div><p className="text-[10px] font-bold uppercase tracking-widest text-teal-700">CloudForge · Manufacturing Change Control</p>
+      <div><div className="mb-3"><CloudForgeBrand /></div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-teal-700">Manufacturing Change Control</p>
         <h1 className="text-2xl font-bold">Phase 3 Operations</h1>
         <p className="mt-1 text-xs text-slate-500">Live shared records · {user.displayName} · {user.role}</p></div>
-      <div className="flex gap-3"><Link href="/operations" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 1/2 workspace</Link>
+      <div className="flex flex-wrap gap-3"><Link href="/operations" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 1/2 workspace</Link>
         <Link href="/operations/equipment" className="rounded-md border px-3 py-2 text-xs font-semibold">Phase 4 equipment</Link>
-        <button disabled={busy} onClick={() => void refresh()} className="rounded-md bg-slate-800 px-3 py-2 text-xs font-semibold text-white">Refresh data</button></div>
+        <button disabled={busy} onClick={() => {
+          setError("");
+          setBusy(true);
+          void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Unable to load the workspace."))
+            .finally(() => setBusy(false));
+        }} className="rounded-md bg-slate-800 px-3 py-2 text-xs font-semibold text-white">Refresh data</button></div>
     </header>
     <div className="mx-auto max-w-[1600px] space-y-5 p-5 lg:p-8">
       <nav className="flex flex-wrap gap-2" aria-label="Phase 3 areas">
-        {tabs.map((item) => <button key={item.id} onClick={() => { setTab(item.id); setError(""); setNotice(""); }}
+        {availableTabs.map((item) => <button key={item.id} onClick={() => { setSelectedTab(item.id); setError(""); setNotice(""); }}
           className={`rounded-md px-4 py-2 text-xs font-semibold ${tab === item.id ? "bg-teal-800 text-white" : "border bg-white text-slate-700"}`}>
           {item.label}</button>)}
       </nav>
       {error && <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
       {notice && <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+      {loaded && !tab && <p>Your license does not include modules in this workspace.</p>}
 
       {tab === "purchasing" && <div className="space-y-5">
+        {canUsePurchasing && <>
         <div className="grid gap-5 xl:grid-cols-2">
           {canEdit && <Panel title="Add supplier"><form onSubmit={(event) => void sendForm(event, "/api/operations/suppliers", "Supplier added.")} className="grid gap-3 md:grid-cols-2">
-            <TextField name="code" label="Supplier code" required/><TextField name="name" label="Supplier name" required/>
-            <TextField name="contactName" label="Contact name"/><TextField name="email" label="Email" type="email"/>
-            <TextField name="phone" label="Phone"/><TextField name="leadTimeDays" label="Lead time (days)" type="number" min="0" defaultValue="0"/>
+            <TextField name="code" label="Supplier code" required/><SupplierFields/>
             <div className="md:col-span-2"><Submit>Add supplier</Submit></div>
           </form></Panel>}
-          {canEdit && <Panel title="Create purchase order"><form onSubmit={(event) => void sendForm(event, "/api/operations/purchase-orders", "Purchase order created.", (form) => ({
+          {canEdit && canUseInventory && <Panel title="Create purchase order"><form onSubmit={(event) => void sendForm(event, "/api/operations/purchase-orders", "Purchase order created.", (form) => ({
             poNumber: form.get("poNumber"), supplierId: form.get("supplierId"), projectId: form.get("projectId"),
             orderDate: form.get("orderDate"), expectedDelivery: form.get("expectedDelivery"), notes: form.get("notes"),
             lines: Array.from({ length: lineCount }, (_, index) => ({
@@ -257,7 +397,7 @@ export default function Phase3Workspace() {
             })),
           }))} className="space-y-3">
             <div className="grid gap-3 md:grid-cols-2"><TextField name="poNumber" label="PO number" required/>
-              <SelectField name="supplierId" label="Supplier" options={suppliers.map((row) => ({ value: String(row.id), label: String(row.name) }))} required/>
+              <SelectField name="supplierId" label="Supplier" options={supplierOptions} required/>
               <SelectField name="projectId" label="Project" options={projectOptions}/>
               <TextField name="expectedDelivery" label="Expected delivery" type="date"/>
             </div>
@@ -271,34 +411,98 @@ export default function Phase3Workspace() {
               <Submit>Create purchase order</Submit></div>
           </form></Panel>}
         </div>
-        <Panel title="Suppliers"><Table rows={suppliers} columns={[["code","Code"],["name","Name"],["email","Email"],["phone","Phone"],["leadTimeDays","Lead time"],["isActive","Active"]]}/></Panel>
-        <Panel title="Purchase orders and receiving"><div className="space-y-5">{orders.map((order) => {
+        <Panel title="Suppliers">
+          <Table rows={suppliers} columns={[["code","Code"],["name","Name"],["email","Email"],["phone","Phone"],["leadTimeDays","Lead time"],["isActive","Active"]]}
+            actions={canEdit ? row => <button type="button" disabled={busy} className="text-teal-800 underline"
+              aria-label={`Edit supplier ${row.code}`} onClick={() => { setError(""); setEditingSupplier(row); }}>Edit</button> : undefined}/>
+          {canEdit && editingSupplier && <form key={`${editingSupplier.id}:${editingSupplier.revision}`} className="mt-4 grid gap-3 md:grid-cols-2"
+            aria-label={`Edit supplier ${editingSupplier.code}`} onSubmit={async event => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              const saved = await mutate(`/api/operations/suppliers/${editingSupplier.id}`,
+                { ...Object.fromEntries(fields), isActive: fields.get("isActive") === "on", revision: editingSupplier.revision },
+                "Supplier updated.", "PUT");
+              if (saved) setEditingSupplier(null);
+            }}>
+            <SupplierFields supplier={editingSupplier}/>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="isActive" defaultChecked={editingSupplier.isActive === true}/> Available for new orders
+            </label>
+            <div className="flex gap-3 md:col-span-2">
+              <Submit disabled={busy}>Save supplier</Submit>
+              <button type="button" disabled={busy} className="rounded border px-3 py-2 text-xs" onClick={() => setEditingSupplier(null)}>Discard edits</button>
+            </div>
+          </form>}
+        </Panel>
+        <Panel title="Purchase requisitions">
+          {openRequisitions.length > 0 && canEdit && canUseInventory && <form onSubmit={(event) => void sendForm(
+            event,"/api/operations/purchase-orders","Purchase order created from requisition.",
+          )} className="mb-4 grid gap-3 md:grid-cols-2">
+            <SelectField name="purchaseRequestId" label="Pending requisition" required options={openRequisitions.map(row => ({
+              value: String(row.id), label: [row.sku,row.quantity,row.project_code,row.maintenance_work_order_id ? "Maintenance" : null].filter(Boolean).join(" · "),
+            }))}/>
+            <TextField name="poNumber" label="Requisition PO number" required/>
+            <SelectField name="supplierId" label="Requisition supplier" options={supplierOptions} required/>
+            <TextField name="unitPrice" label="Requisition unit price" type="number" min="0" step="0.0001" required/>
+            <TextField name="expectedDelivery" label="Requisition expected delivery" type="date"/>
+            <div className="self-end"><Submit>Create order from requisition</Submit></div>
+          </form>}
+          <Table rows={purchaseRequests} columns={[["sku","SKU"],["quantity","Requested"],["status","Status"],["needed_by","Needed by"],["linked_po_number","Linked PO"]]}/>
+        </Panel>
+        <Panel title="Purchase orders and receiving">
+          <form className="mb-4 grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={event => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            void changeOrderPage({ number: String(fields.get("number")).trim(), status: String(fields.get("status")), cursors: [] });
+          }}>
+            <TextField name="number" label="Find by purchase-order number" max="60"/>
+            <SelectField name="status" label="Filter order status" options={purchaseOrderStatuses.map(status => ({
+              value: status, label: formatDisplayLabel(status),
+            }))}/>
+            <div><Submit disabled={busy}>Find purchase orders</Submit></div>
+          </form>
+          <div className="space-y-5">{orders.map((order) => {
           const lines = Array.isArray(order.lines) ? order.lines as Row[] : [];
           const status = String(order.status);
           return <div key={String(order.id)} className="rounded-lg border border-slate-200 p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
               <strong>{value(order, "poNumber")} · {value(order, "supplierName")}</strong><span className="rounded bg-slate-100 px-2 py-1 text-xs">{status}</span>
               <span className="text-xs text-slate-500">{value(order, "projectCode")} · ETA {value(order, "expectedDelivery")}</span>
-              {canEdit && status === "draft" && <button onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "submitted" }, "Order submitted.")} className="text-teal-700 underline">Submit</button>}
-              {canEdit && status === "submitted" && <button onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "ordered" }, "Order marked ordered.")} className="text-teal-700 underline">Mark ordered</button>}
+              {canEdit && status === "draft" && <button disabled={busy} onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "submitted" }, "Order submitted.")} className="text-teal-700 underline">Submit</button>}
+              {canEdit && status === "submitted" && <button disabled={busy} onClick={() => void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "ordered" }, "Order marked ordered.")} className="text-teal-700 underline">Mark ordered</button>}
+              {canEdit && ["draft", "submitted", "ordered"].includes(status) &&
+                <button type="button" disabled={busy} className="text-rose-700 underline disabled:opacity-50" onClick={() => {
+                  if (window.confirm(`Cancel purchase order ${value(order, "poNumber")}?`)) {
+                    void mutate(`/api/operations/purchase-orders/${order.id}/status`, { status: "cancelled" }, "Order cancelled.");
+                  }
+                }}>Cancel order</button>}
             </div>
             {lines.map((line) => <div key={String(line.id)} className="grid gap-3 border-t py-3 text-xs md:grid-cols-6">
               <span>{value(line, "sku")} · {value(line, "itemName")}</span>
               <span>Ordered {value(line, "orderedQty")}</span><span>Received {value(line, "receivedQty")}</span>
-              {canEdit && ["submitted", "ordered", "partially_received"].includes(status) &&
-                <form onSubmit={(event) => void sendForm(event, `/api/operations/purchase-orders/${order.id}/receive`, "Receipt posted to inventory.", (form) => ({
-                  lineId: line.id, quantity: form.get("quantity"), location: form.get("location"), bin: form.get("bin"),
-                    idempotencyKey: crypto.randomUUID(), authorizeOverage: form.get("authorizeOverage") === "on",
-                }))} className="grid gap-2 md:col-span-3 md:grid-cols-4">
-                  <input name="quantity" type="number" step="0.001" min="0.001" required placeholder="Receive qty" className="rounded border px-2 py-1"/>
-                  <input name="location" required placeholder="Location" className="rounded border px-2 py-1"/>
-                  <input name="bin" required placeholder="Bin" className="rounded border px-2 py-1"/>
+              {canEdit && canUseInventory && ["submitted", "ordered", "partially_received"].includes(status) &&
+                <form onSubmit={(event) => void receiveOrderLine(event, String(order.id), String(line.id))}
+                  className="grid gap-2 md:col-span-3 md:grid-cols-4">
+                  <input name="quantity" type="number" step="0.001" min="0.001" required aria-label="Received quantity" placeholder="Receive qty" className="rounded border px-2 py-1"/>
+                  <input name="location" required aria-label="Receiving location" placeholder="Location" className="rounded border px-2 py-1"/>
+                  <input name="bin" required aria-label="Receiving bin" placeholder="Bin" className="rounded border px-2 py-1"/>
                     {user.role === "admin" && <label className="flex items-center gap-1"><input name="authorizeOverage" type="checkbox"/>Authorize overage</label>}
-                  <Submit>Receive</Submit>
+                  <Submit disabled={busy}>Receive</Submit>
                 </form>}
             </div>)}
           </div>;
-        })}{!orders.length && <p className="text-sm text-slate-500">No purchase orders recorded.</p>}</div></Panel>
+          })}{!orders.length && <p className="text-sm text-slate-500">No matching purchase orders.</p>}</div>
+          {(orderPageNumber > 1 || nextOrderCursor) && <nav aria-label="Purchase order pages" className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+            <button type="button" disabled={busy || orderPageNumber === 1} className="rounded border px-3 py-2 disabled:text-slate-500"
+              onClick={() => void changeOrderPage({ ...orderFilter.current, cursors: orderFilter.current.cursors.slice(0, -1) })}>Previous</button>
+            <span aria-live="polite">Page {orderPageNumber}</span>
+            <button type="button" disabled={busy || !nextOrderCursor} className="rounded border px-3 py-2 disabled:text-slate-500" onClick={() => {
+              if (nextOrderCursor) void changeOrderPage({ ...orderFilter.current, cursors: [...orderFilter.current.cursors, nextOrderCursor] });
+            }}>Next</button>
+          </nav>}
+        </Panel>
+        </>}
+        {canUseInventory && <>
         <div className="grid gap-5 xl:grid-cols-2">
           {canEdit && <Panel title="Reserve inventory"><form onSubmit={(event) => void sendForm(event, "/api/operations/reservations", "Inventory reserved.", (form) => ({
             sku: form.get("sku"), quantity: form.get("quantity"), location: form.get("location"), bin: form.get("bin"),
@@ -328,11 +532,12 @@ export default function Phase3Workspace() {
           ["sku","SKU"],["itemName","Item"],["quantity","Qty"],["consumedQty","Consumed"],["location","Location"],["bin","Bin"],
           ["projectCode","Project"],["jobCode","Production job"],["serviceTitle","Service job"],
         ]} actions={canEdit ? (row) => <button onClick={() => void mutate(`/api/operations/reservations/${row.id}`, {}, "Reservation released.", "DELETE")} className="text-rose-700 underline">Release</button> : undefined}/></Panel>
+        </>}
       </div>}
 
       {tab === "engineering" && <div className="space-y-5">
         {canEdit && <div className="grid gap-5 xl:grid-cols-2">
-          <Panel title="Create BOM revision"><form onSubmit={(event) => void sendForm(event, "/api/operations/engineering/bom-revisions", "BOM revision drafted.", (form) => ({
+          {canUseInventory && <Panel title="Create BOM revision"><form onSubmit={(event) => void sendForm(event, "/api/operations/engineering/bom-revisions", "BOM revision drafted.", (form) => ({
             projectId: form.get("projectId"), revisionCode: form.get("revisionCode"), changeNotes: form.get("changeNotes"),
             lines: Array.from({ length: bomLineCount }, (_, index) => ({
               itemId: form.get(`bomItem${index}`), requiredQty: form.get(`bomQty${index}`), notes: form.get(`bomNotes${index}`),
@@ -349,7 +554,7 @@ export default function Phase3Workspace() {
             </div>)}
             <div className="flex gap-2"><button type="button" onClick={() => setBomLineCount((count) => Math.min(count + 1, 100))} className="rounded border px-3 py-2 text-xs">Add line</button>
               <Submit>Create draft</Submit></div>
-          </form></Panel>
+          </form></Panel>}
           <Panel title="Create engineering change order"><form onSubmit={(event) => void sendForm(event, "/api/operations/engineering/change-orders", "Change order created.", (form) => {
             const type = form.get("linkType");
             const linkedId = form.get("linkId");
@@ -596,16 +801,12 @@ export default function Phase3Workspace() {
             <SelectField name="shiftId" label="Shift" options={production.shifts.map((row) => ({ value: String(row.id), label: `${value(row, "code")} · ${value(row, "name")}` }))} required/>
             <div className="md:col-span-2"><Submit>Assign job</Submit></div>
           </form></Panel>
-          <Panel title="Record downtime"><form onSubmit={(event) => void sendForm(event, "/api/operations/production/downtime", "Downtime recorded.", (form) => ({
-            productionJobId: form.get("productionJobId"), workCenterId: form.get("workCenterId"), reason: form.get("reason"),
-            startedAt: new Date(String(form.get("startedAt"))).toISOString(), endedAt: new Date(String(form.get("endedAt"))).toISOString(),
-            notes: form.get("notes"), idempotencyKey: crypto.randomUUID(),
-          }))} className="grid gap-3 md:grid-cols-2">
+          <Panel title="Record downtime"><form onSubmit={event => void submitProductionDowntime(event)} className="grid gap-3 md:grid-cols-2">
             <SelectField name="productionJobId" label="Job" options={jobOptions} required/>
             <SelectField name="workCenterId" label="Work center" options={production.workCenters.map((row) => ({ value: String(row.id), label: String(row.code) }))} required/>
-            <TextField name="reason" label="Reason" required/><TextField name="startedAt" label="Started at" type="datetime-local" required/>
-            <TextField name="endedAt" label="Ended at" type="datetime-local" required/><TextField name="notes" label="Notes"/>
-            <div className="md:col-span-2"><button className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white">Record downtime</button></div>
+            <TextField name="reason" label="Reason" required/><TextField name="startedAt" label="Started at" type="datetime-local" step="1" required/>
+            <TextField name="endedAt" label="Ended at" type="datetime-local" step="1" required/><TextField name="notes" label="Notes"/>
+            <div className="md:col-span-2"><Submit disabled={busy}>Record downtime</Submit></div>
           </form></Panel>
         </div>}
         <Panel title="Current production assignments"><Table rows={production.assignments} columns={[
@@ -631,54 +832,47 @@ export default function Phase3Workspace() {
           <TextField name="notes" label="Work instructions"/>
           <div className="md:col-span-2"><Submit>Create work order</Submit></div>
         </form></Panel>}
-        <Panel title="Select field-service work order"><select value={serviceId} onChange={(event) => { setService(null); setServiceId(event.target.value); }} className="h-10 w-full rounded-md border bg-white px-2 text-sm">
+        <Panel title="Select field-service work order"><select aria-label="Field-service work order" value={serviceId} onChange={(event) => { setService(null); setServiceId(event.target.value); }} className="h-10 w-full rounded-md border bg-white px-2 text-sm">
           <option value="">Select a service job…</option>{serviceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select></Panel>
         {serviceId && service && <div className="grid gap-5 xl:grid-cols-2">
           <Panel title="Work order and updates"><div className="mb-3 text-sm font-semibold">{value(service.job as Row, "title")} · {value(service.job as Row, "status")}</div>
             <p className="mb-3 text-xs text-slate-500">{value(service.job as Row, "asset_tag")} · {value(service.job as Row, "asset_name")} · {value(service.job as Row, "customer_site")} · Assigned to {value(service.job as Row, "technician_name")}</p>
-            <form onSubmit={(event) => void sendForm(event, `/api/operations/service/${serviceId}/updates`, "Service update recorded.", (form) => ({
-              updateType: form.get("updateType"), ...(form.get("status") ? { status: form.get("status") } : {}), notes: form.get("notes"),
-            }))} className="grid gap-3 md:grid-cols-2">
+            {serviceIsOpen && <form onSubmit={(event) => void submitServiceWork(event, "updates", "Service update recorded.")} className="grid gap-3 md:grid-cols-2">
               <SelectField name="updateType" label="Update type" required options={[
                 { value: "note", label: "Note" }, { value: "outcome", label: "Outcome" }, { value: "status", label: "Status" },
               ]}/>
               <SelectField name="status" label="New status" options={[
                 { value: "scheduled", label: "Scheduled" }, { value: "in_progress", label: "In progress" }, { value: "completed", label: "Completed" },
               ]}/>
-              <TextField name="notes" label="Work notes" required/><div className="self-end"><Submit>Add update</Submit></div>
-            </form>
+              <TextField name="notes" label="Work notes" required/><div className="self-end"><Submit disabled={busy}>Add update</Submit></div>
+            </form>}
             <div className="mt-4"><Table rows={(service.updates as Row[]) ?? []} columns={[
               ["updateType","Type"],["status","Status"],["notes","Notes"],["actorName","Technician"],["createdAt","Recorded"],
             ]}/></div>
           </Panel>
-          <Panel title="Parts used and returned"><form onSubmit={(event) => void sendForm(event, `/api/operations/service/${serviceId}/parts`, "Part transaction posted to inventory.", (form) => ({
-            action: form.get("action"), sku: form.get("sku"), quantity: form.get("quantity"), location: form.get("location"), bin: form.get("bin"),
-            notes: form.get("notes"), idempotencyKey: crypto.randomUUID(),
-          }))} className="grid gap-3 md:grid-cols-2">
+          <Panel title="Parts used and returned">{serviceIsOpen && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">
             <SelectField name="action" label="Action" required options={[{ value: "used", label: "Used" }, { value: "returned", label: "Returned" }]}/>
             <SelectField name="sku" label="Inventory item" options={itemOptions} required/>
             <TextField name="quantity" label="Quantity" type="number" min="0.001" step="0.001" required/>
             <TextField name="location" label="Location" required/><TextField name="bin" label="Bin" required/><TextField name="notes" label="Notes"/>
-            <div className="md:col-span-2"><Submit>Record part transaction</Submit></div>
-          </form>
+            <div className="md:col-span-2"><Submit disabled={busy}>Record part transaction</Submit></div>
+          </form>}
           <div className="mt-4"><Table rows={(service.parts as Row[]) ?? []} columns={[
             ["action","Action"],["sku","SKU"],["itemName","Item"],["quantity","Qty"],["location","Location"],["bin","Bin"],["actorName","Technician"],
           ]}/></div></Panel>
           <Panel title="Approved PLC/HMI programs for this equipment"><Table rows={(service.approvedPrograms as Row[]) ?? []} columns={[
             ["kind","Type"],["title","Program"],["revision","Revision"],["fileName","File"],["sha256","SHA-256"],
           ]} actions={(row) => <a className="text-teal-700 underline" href={`/api/engineering/revisions/${row.revision_id}`}>Download</a>}/></Panel>
-          <Panel title="Record controller installation"><form onSubmit={(event) => void sendForm(event, `/api/operations/service/${serviceId}/installs`, "Installation record saved.", (form) => ({
-            revisionId: form.get("revisionId"), result: form.get("result"), notes: form.get("notes"), idempotencyKey: crypto.randomUUID(),
-          }))} className="grid gap-3 md:grid-cols-2">
+          {serviceIsOpen && <Panel title="Record controller installation"><form onSubmit={(event) => void submitServiceWork(event, "installs", "Installation record saved.")} className="grid gap-3 md:grid-cols-2">
             <SelectField name="revisionId" label="Approved release" required options={((service.approvedPrograms as Row[]) ?? []).map((row) => ({
               value: String(row.revision_id), label: `${formatDisplayLabel(value(row, "kind"))} · ${value(row, "title")} · rev ${value(row, "revision")}`,
             }))}/>
             <SelectField name="result" label="Installation outcome" required options={[
               { value: "installed", label: "Installed" }, { value: "failed", label: "Failed" }, { value: "rolled_back", label: "Rolled back" },
             ]}/>
-            <TextField name="notes" label="Installation notes"/><div className="self-end"><Submit>Record installation</Submit></div>
-          </form></Panel>
+            <TextField name="notes" label="Installation notes"/><div className="self-end"><Submit disabled={busy}>Record installation</Submit></div>
+          </form></Panel>}
           <Panel title="Installation history"><Table rows={(service.installs as Row[]) ?? []} columns={[
             ["document_title","Program"],["revision","Revision"],["result","Outcome"],["notes","Notes"],["technician","Technician"],["performed_at","Recorded"],
           ]}/></Panel>

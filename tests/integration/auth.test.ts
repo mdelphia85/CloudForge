@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   call, closeDatabases, hashToken, loadHandlers, resetDatabase, STRONG_PASSWORD, TEST_BOOTSTRAP_TOKEN, testPool,
@@ -31,6 +32,39 @@ describe("first-admin bootstrap", () => {
     const res = await call(h.ready.GET);
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("ready");
+    expect(res.cacheControl).toBe("no-store");
+  });
+
+  it("fails readiness when any shipped migration is missing from the journal", async () => {
+    const migrations = readdirSync(new URL("../../migrations", import.meta.url))
+      .filter(name => name.endsWith(".sql"));
+    expect(migrations.length).toBeGreaterThan(0);
+    for (const name of migrations) {
+      const removed = await testPool().query("DELETE FROM schema_migrations WHERE name = $1", [name]);
+      try {
+        expect(removed.rowCount, name).toBe(1);
+        expect(await call(h.ready.GET), name).toMatchObject({
+          status: 503,
+          cacheControl: "no-store",
+          body: { status: "not_ready", service: "cloud-forge" },
+        });
+      } finally {
+        await testPool().query("INSERT INTO schema_migrations (name) VALUES ($1)", [name]);
+      }
+    }
+    expect(await call(h.ready.GET)).toMatchObject({ status: 200, body: { status: "ready" } });
+  });
+
+  it("reports a single-organization installation as unavailable when a required scanner is offline", async () => {
+    vi.stubEnv("CLOUDFORGE_MULTI_ORGANIZATION_ENABLED", "false");
+    vi.stubEnv("CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED", "true");
+    vi.stubEnv("CLOUDFORGE_CLAMAV_HOST", "127.0.0.1");
+    vi.stubEnv("CLOUDFORGE_CLAMAV_PORT", "1");
+    try {
+      expect(await call(h.ready.GET)).toMatchObject({ status: 503, body: { status: "not_ready" } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("rejects requests without a same-origin Origin header", async () => {
@@ -175,6 +209,7 @@ describe("login and logout", () => {
     const signedIn = await login({ email: "owner@example.test", password: STRONG_PASSWORD });
     const before = await call(h.status.GET, { cookie: signedIn.sessionCookie });
     expect(before.body.user?.email).toBe("owner@example.test");
+    expect(before.cacheControl).toBe("private, no-store");
 
     const out = await call(h.logout.POST, { method: "POST", cookie: signedIn.sessionCookie });
     expect(out.status).toBe(200);
@@ -182,6 +217,7 @@ describe("login and logout", () => {
 
     const after = await call(h.status.GET, { cookie: signedIn.sessionCookie });
     expect(after.body.user).toBeNull();
+    expect(after.cacheControl).toBe("private, no-store");
     const token = signedIn.sessionCookie!.split("=")[1];
     const rows = await testPool().query("SELECT 1 FROM sessions WHERE token_hash = $1", [hashToken(token)]);
     expect(rows.rowCount).toBe(0);

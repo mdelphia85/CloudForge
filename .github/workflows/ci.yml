@@ -14,6 +14,7 @@ concurrency:
 
 env:
   NODE_VERSION: "24"
+  CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   quality:
@@ -21,8 +22,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+      - name: Verify tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -37,41 +42,70 @@ jobs:
     name: PostgreSQL integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          # Throwaway database that exists only for this job; it holds no real data.
-          POSTGRES_USER: cloudforge_test
-          POSTGRES_PASSWORD: ci_only_not_a_secret
-          POSTGRES_DB: cloudforge_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U cloudforge_test -d cloudforge_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       # Never DATABASE_URL: the integration harness refuses to fall back to it.
       TEST_DATABASE_URL: postgresql://cloudforge_test:ci_only_not_a_secret@localhost:5432/cloudforge_test
+      DATABASE_PREPARE_READS: 'true'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+      - name: Verify tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
       - run: npm ci --prefix gateway
+      - name: Start the candidate PostgreSQL image
+        run: |
+          set -euo pipefail
+          docker build -f deploy/onprem/postgres.Dockerfile -t cloudforge-postgres:integration deploy/onprem
+          docker run -d --name cloudforge-ci-postgres -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=cloudforge_test -e POSTGRES_PASSWORD=ci_only_not_a_secret \
+            -e POSTGRES_DB=cloudforge_test cloudforge-postgres:integration
+          for attempt in $(seq 1 30); do
+            if docker exec cloudforge-ci-postgres pg_isready -h 127.0.0.1 -U cloudforge_test -d cloudforge_test; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs cloudforge-ci-postgres
+          exit 1
+      - name: Start real ClamAV scanner with bundled signatures
+        run: |
+          set -euo pipefail
+          docker build -f deploy/onprem/clamav.Dockerfile -t cloudforge-clamav:1.5.5-alpine3.24 deploy/onprem
+          docker run -d --name cloudforge-ci-clamav -p 127.0.0.1:3310:3310 \
+            --entrypoint clamd cloudforge-clamav:1.5.5-alpine3.24 --foreground
+          for attempt in $(seq 1 90); do
+            if docker exec cloudforge-ci-clamav clamdscan --ping 1 >/dev/null 2>&1; then
+              docker exec cloudforge-ci-clamav clamdscan --version
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs cloudforge-ci-clamav
+          exit 1
       - run: npm run test:integration
+        env:
+          CLOUDFORGE_CI_REAL_SCANNER: "true"
+      - name: Remove disposable database and scanner
+        if: always()
+        run: docker rm -fv cloudforge-ci-postgres cloudforge-ci-clamav || true
 
   build:
     name: Production build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+      - name: Verify tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -81,14 +115,723 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
 
   audit:
-    name: Production dependency audit
+    name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+      - name: Verify tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - run: npm audit --audit-level=high
       - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --prefix gateway --audit-level=high
       - run: npm audit --prefix gateway --omit=dev --audit-level=high
+
+  onprem:
+    name: On-premises container and database-role smoke test
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_IMAGE_UNDER_TEST: cloudforge-postgres:18.7-alpine3.24
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+      - name: Verify tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - name: Prepare ephemeral test secrets
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p secrets
+          openssl rand -hex 32 > secrets/postgres-admin-password.txt
+          openssl rand -hex 32 > secrets/postgres-app-password.txt
+          openssl rand -hex 32 > secrets/bootstrap-admin-token.txt
+          openssl rand -hex 32 > secrets/mfa-encryption-key.txt
+          openssl genpkey -algorithm Ed25519 -out /tmp/cloudforge-ci-private.pem
+          openssl pkey -in /tmp/cloudforge-ci-private.pem -pubout -out secrets/license-public-key.pem
+      - name: Build and launch disposable on-premises stack
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          docker compose build postgres
+          test "$(docker compose config --images postgres)" = "$POSTGRES_IMAGE_UNDER_TEST"
+          test "$(CLOUDFORGE_POSTGRES_IMAGE=postgres:18 docker compose config --images postgres)" = "$POSTGRES_IMAGE_UNDER_TEST"
+          docker run --rm --entrypoint sh "$POSTGRES_IMAGE_UNDER_TEST" -ec '
+            test ! -e /usr/local/bin/gosu
+            test "$(su-exec postgres id -un)" = postgres
+            apk info -e libxml2=2.13.9-r5
+            apk info -e su-exec=0.3-r0
+            postgres --version
+          '
+          legacy="$(mktemp -d)"
+          trap 'rm -rf "$legacy"' EXIT
+          printf '18\n' > "$legacy/PG_VERSION"
+          if docker run --rm --network none -v "$legacy:$legacy:ro" -e PGDATA="$legacy" "$POSTGRES_IMAGE_UNDER_TEST" > "$legacy.log" 2>&1; then
+            echo "Unmarked cluster was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Existing data directory has no CloudForge Alpine storage marker. Use a logical restore into a fresh volume.' "$legacy.log"
+          rm "$legacy.log"
+          docker compose build \
+            --build-arg "CLOUDFORGE_SOURCE_COMMIT=$CANDIDATE_SHA" \
+            --build-arg "CLOUDFORGE_PACKAGE_VERSION=$(node -p 'require("./package.json").version')" \
+            cloudforge-migrate
+          docker compose up -d --no-build --pull missing
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health/ready >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --show-error --silent http://127.0.0.1:3000/api/health/ready
+      - name: Verify restricted app database role and first administrator
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          role_flags=$(docker compose exec -T postgres sh -c \
+            'PGPASSWORD=$(cat /run/secrets/postgres_admin_password) psql -U cloudforge_admin -d cloudforge -Atc "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname='\''cloudforge_app'\''"')
+          test "$role_flags" = "f|f"
+          token=$(cat secrets/bootstrap-admin-token.txt)
+          status=$(curl --silent --show-error -o /tmp/cloudforge-bootstrap.json -w '%{http_code}' \
+            -H 'Origin: http://localhost:3000' \
+            -H 'Content-Type: application/json' \
+            --data "{\"bootstrapToken\":\"$token\",\"email\":\"ci-owner@example.test\",\"displayName\":\"CI Owner\",\"password\":\"Strong-CI-Account-2026!\"}" \
+            http://127.0.0.1:3000/api/auth/bootstrap)
+          test "$status" = "201"
+          grep -q '"role":"admin"' /tmp/cloudforge-bootstrap.json
+      - name: Verify database backup and full restore, including industrial workspaces
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          trap 'rm -f /tmp/cloudforge-restore-ci.dump' EXIT
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1
+          ' <<'SQL'
+          INSERT INTO inventory_items(sku,name,category,unit,reorder_point,created_by)
+            SELECT 'RESTORE-BOLT','Backed-up fastener','Mechanical','ea',20,id FROM users
+            WHERE email='ci-owner@example.test';
+          INSERT INTO inventory_stock(organization_id,item_id,location,bin,on_hand,updated_by)
+            SELECT organization_id,id,'Warehouse','A01',0,created_by FROM inventory_items
+            WHERE sku='RESTORE-BOLT';
+          INSERT INTO projects(code,name,customer,created_by)
+            SELECT 'RESTORE-TEST','Recovery test project','CI Manufacturer',id FROM users
+            WHERE email='ci-owner@example.test';
+          INSERT INTO engineering_documents(project_id,title,kind,created_by)
+            SELECT p.id,'Recovered PLC program','plc',u.id
+              FROM projects p CROSS JOIN users u
+             WHERE p.code='RESTORE-TEST' AND u.email='ci-owner@example.test';
+          INSERT INTO engineering_revisions(document_id,revision,file_name,content_type,
+            byte_size,sha256,file_data,uploaded_by)
+            SELECT d.id,1,'backup-verify.bin','application/octet-stream',4,
+              encode(sha256(decode('DEADBEEF','hex')),'hex'),decode('DEADBEEF','hex'),u.id
+              FROM engineering_documents d CROSS JOIN users u
+             WHERE d.title='Recovered PLC program' AND u.email='ci-owner@example.test';
+          DO $$
+          DECLARE
+            tenant uuid; owner_id uuid; equipment_id uuid; procedure_id uuid; revision_id uuid;
+            request_id uuid; tag_id uuid; source_id uuid; gateway_id uuid; maintenance_id uuid;
+            customer_id uuid; agreement_id uuid; agreement_file_id uuid;
+            spare_id uuid; requisition_id uuid; spare_supplier_id uuid; spare_order_id uuid;
+          BEGIN
+            SELECT p.organization_id,p.created_by INTO STRICT tenant,owner_id FROM projects p WHERE p.code='RESTORE-TEST';
+            INSERT INTO customers(organization_id,code,company_name,status,created_by)
+              VALUES(tenant,'RESTORE-CUSTOMER','Synthetic recovery customer','active',owner_id) RETURNING id INTO customer_id;
+            INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,created_by)
+              VALUES(tenant,customer_id,'RESTORE-ASSET','Backup test asset','Synthetic staging',owner_id) RETURNING id INTO equipment_id;
+            INSERT INTO customer_agreements(organization_id,customer_id,code,kind)
+              VALUES(tenant,customer_id,'RESTORE-WARRANTY','warranty') RETURNING id INTO agreement_id;
+            INSERT INTO customer_agreement_revisions(organization_id,customer_id,agreement_id,revision,title,effective_on,expires_on,renew_on,coverage,response_commitment,created_by)
+              VALUES(tenant,customer_id,agreement_id,1,'Approved warranty','2024-01-01','2099-12-31','2099-11-01','Original coverage','Next business day',owner_id),
+                    (tenant,customer_id,agreement_id,2,'Warranty renewal draft','2024-01-01','2099-12-31','2099-11-01','Pending coverage','Two business days',owner_id);
+            INSERT INTO customer_agreement_attachments(organization_id,customer_id,agreement_id,revision,file_name,file_data,sha256,uploaded_by)
+              VALUES(tenant,customer_id,agreement_id,1,'restore-warranty.txt',decode('B00C','hex'),encode(sha256(decode('B00C','hex')),'hex'),owner_id)
+              RETURNING id INTO agreement_file_id;
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.attachment_added','customer',customer_id,
+                jsonb_build_object('agreementId',agreement_id,'revision',1,'fileId',agreement_file_id));
+            UPDATE customer_agreements SET current_revision=2,approved_revision=1
+              WHERE organization_id=tenant AND id=agreement_id;
+            INSERT INTO customer_agreement_coverage(organization_id,customer_id,agreement_id,revision,asset_id)
+              VALUES(tenant,customer_id,agreement_id,1,equipment_id);
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.approved','customer',customer_id,jsonb_build_object('agreementId',agreement_id,'revision',1));
+            INSERT INTO customer_agreement_publications(organization_id,customer_id,agreement_id,publication,revision,summary,published_by)
+              VALUES(tenant,customer_id,agreement_id,2,1,'Customer-visible recovery warranty summary',owner_id);
+            INSERT INTO customer_agreement_portal_files(organization_id,customer_id,agreement_id,publication,revision,attachment_id)
+              VALUES(tenant,customer_id,agreement_id,2,1,agreement_file_id);
+            UPDATE customer_agreements SET portal_publication=2,version=2
+              WHERE organization_id=tenant AND id=agreement_id;
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.published','customer',customer_id,jsonb_build_object('agreementId',agreement_id,'revision',1));
+            INSERT INTO customer_agreement_deadline_acknowledgements(organization_id,customer_id,agreement_id,revision,user_id,kind)
+              VALUES(tenant,customer_id,agreement_id,1,owner_id,'renewal');
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id,details)
+              VALUES(tenant,owner_id,'customer.agreement.deadline_acknowledged','customer',customer_id,
+                jsonb_build_object('agreementId',agreement_id,'revision',1,'kind','renewal','dueOn','2099-11-01'));
+            INSERT INTO maintenance_work_orders(organization_id,asset_id,work_type,title,created_by)
+              VALUES(tenant,equipment_id,'corrective','Recovered inspection',owner_id) RETURNING id INTO maintenance_id;
+            INSERT INTO inventory_items(organization_id,sku,name,category,unit,reorder_point,created_by)
+              VALUES(tenant,'RESTORE-SPARE','Recovered maintenance spare','Mechanical','ea',0,owner_id) RETURNING id INTO spare_id;
+            INSERT INTO inventory_stock(organization_id,item_id,location,bin,on_hand,updated_by)
+              VALUES(tenant,spare_id,'Warehouse','C01',7.125,owner_id);
+            INSERT INTO inventory_reservations(organization_id,item_id,location,bin,maintenance_work_order_id,quantity,idempotency_key,created_by,updated_by)
+              VALUES(tenant,spare_id,'Warehouse','C01',maintenance_id,2,'restore-reserved-spare',owner_id,owner_id);
+            INSERT INTO purchase_requests(organization_id,item_id,quantity,status,created_by,maintenance_work_order_id,maintenance_request_key)
+              VALUES(tenant,spare_id,3,'ordered',owner_id,maintenance_id,'restore-parts-request') RETURNING id INTO requisition_id;
+            INSERT INTO suppliers(organization_id,code,name,created_by)
+              VALUES(tenant,'RESTORE-SPARE-SUP','Recovered spare supplier',owner_id) RETURNING id INTO spare_supplier_id;
+            INSERT INTO purchase_orders(organization_id,po_number,supplier_id,status,created_by,purchase_request_id,purchase_request_order_sha256)
+              VALUES(tenant,'RESTORE-SPARE-PO',spare_supplier_id,'ordered',owner_id,requisition_id,repeat('0',64)) RETURNING id INTO spare_order_id;
+            INSERT INTO purchase_order_lines(organization_id,purchase_order_id,line_number,item_id,ordered_qty,unit_price)
+              VALUES(tenant,spare_order_id,1,spare_id,3,2.1250);
+            INSERT INTO maintenance_work_order_attachments(organization_id,work_order_id,file_name,file_data,sha256,uploaded_by)
+              VALUES(tenant,maintenance_id,'restore-maintenance.txt',decode('B00C','hex'),encode(sha256(decode('B00C','hex')),'hex'),owner_id);
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id)
+              VALUES(tenant,owner_id,'maintenance.attachment_added','maintenance_work_order',maintenance_id);
+            INSERT INTO industrial_gateways(organization_id,name,public_key,expires_at,created_by)
+              VALUES(tenant,'Restore fixture gateway','restore-fixture-public-key',now()+interval '1 day',owner_id) RETURNING id INTO gateway_id;
+            INSERT INTO asset_telemetry_sources(organization_id,asset_id,provider,gateway_id)
+              VALUES(tenant,equipment_id,'gateway',gateway_id) RETURNING id INTO source_id;
+            INSERT INTO asset_telemetry_tags(organization_id,asset_id,tag_name,label,data_type,semantic_type)
+              VALUES(tenant,equipment_id,'restore_test','Restore test signal','number','metric') RETURNING id INTO tag_id;
+            INSERT INTO gateway_allowed_tags(organization_id,gateway_id,tag_id) VALUES(tenant,gateway_id,tag_id);
+            INSERT INTO asset_telemetry_samples(organization_id,tag_id,source_id,value,numeric_value,quality,observed_at,idempotency_key,gateway_id)
+              VALUES(tenant,tag_id,source_id,'7.125',7.125,'good',now(),'backup:restore-test:1',gateway_id);
+            INSERT INTO sop_procedures(organization_id,identifier) VALUES(tenant,'RESTORE-SOP') RETURNING id INTO procedure_id;
+            INSERT INTO sop_revisions(organization_id,procedure_id,revision,title,asset_id,content,author_id)
+              VALUES(tenant,procedure_id,1,'Recovered procedure',equipment_id,'{"details":{},"steps":[]}',owner_id) RETURNING id INTO revision_id;
+            INSERT INTO sop_attachments(organization_id,revision_id,file_name,file_data,sha256)
+              VALUES(tenant,revision_id,'restore-sop.txt',decode('CAFE','hex'),encode(sha256(decode('CAFE','hex')),'hex'));
+            INSERT INTO diagnostic_settings(organization_id,asset_id,enabled,asset_scope_revision)
+              VALUES(tenant,equipment_id,false,0);
+            INSERT INTO diagnostic_requests(organization_id,asset_id,requester_id,scope,purpose,status,duration_minutes,asset_scope_revision,customer_id_at_request)
+              VALUES(tenant,equipment_id,owner_id,'read_only','Verify recovery controls','revoked',5,0,customer_id) RETURNING id INTO request_id;
+            INSERT INTO diagnostic_notes(organization_id,request_id,author_id,notes)
+              VALUES(tenant,request_id,owner_id,'Isolated restore fixture');
+            INSERT INTO audit_events(organization_id,actor_user_id,action,entity_type,entity_id)
+              VALUES(tenant,owner_id,'diagnostics.revoked','diagnostic_request',request_id);
+          END;
+          $$;
+          SQL
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            pg_dump -U cloudforge_admin -d cloudforge -Fc --no-owner --no-acl
+          ' > /tmp/cloudforge-restore-ci.dump
+          test -s /tmp/cloudforge-restore-ci.dump
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            createdb -U cloudforge_admin cloudforge_restore_ci
+          '
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            pg_restore -U cloudforge_admin -d cloudforge_restore_ci --no-owner --no-acl
+          ' < /tmp/cloudforge-restore-ci.dump
+          inventory=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atc               "SELECT sku FROM inventory_items ORDER BY sku LIMIT 1"
+          ')
+          test "$inventory" = "RESTORE-BOLT"
+          program=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atc               "SELECT encode(file_data,chr(104)||chr(101)||chr(120)) FROM engineering_revisions LIMIT 1"
+          ')
+          test "$program" = "deadbeef"
+          integrity=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atc "SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),chr(104)||chr(101)||chr(120)) AND byte_size=octet_length(file_data)"
+          ')
+          test "$integrity" = "1"
+          original=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge -Atc               "SELECT count(*) FROM schema_migrations"
+          ')
+          restored=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atc               "SELECT count(*) FROM schema_migrations"
+          ')
+          test "$original" = "$restored"
+          industrial=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT (SELECT count(*) FROM sop_attachments f JOIN sop_revisions r ON r.organization_id=f.organization_id AND r.id=f.revision_id
+                   WHERE r.title='Recovered procedure' AND f.sha256=encode(sha256(f.file_data),'hex')),
+                 (SELECT count(*) FROM diagnostic_requests r JOIN diagnostic_settings s USING (organization_id,asset_id)
+                    JOIN engineering_assets e ON (e.organization_id,e.id)=(r.organization_id,r.asset_id)
+                    JOIN diagnostic_notes n ON n.organization_id=r.organization_id AND n.request_id=r.id
+                    JOIN audit_events a ON a.organization_id=r.organization_id AND a.entity_id=r.id
+                   WHERE r.status='revoked' AND NOT s.enabled AND a.action='diagnostics.revoked'
+                     AND r.customer_id_at_request=e.customer_id AND r.asset_scope_revision=e.diagnostic_scope_revision
+                     AND s.asset_scope_revision=e.diagnostic_scope_revision AND n.notes='Isolated restore fixture'),
+                 (SELECT count(*) FROM asset_telemetry_samples s JOIN gateway_allowed_tags m USING (organization_id,gateway_id,tag_id)
+                   WHERE s.idempotency_key='backup:restore-test:1' AND s.numeric_value=7.125),
+                 (SELECT count(*) FROM maintenance_work_order_attachments f JOIN maintenance_work_orders m
+                    ON m.organization_id=f.organization_id AND m.id=f.work_order_id
+                   WHERE m.title='Recovered inspection' AND f.file_data=decode('B00C','hex') AND f.sha256=encode(sha256(f.file_data),'hex')),
+                 (SELECT count(*) FROM pg_class WHERE relname IN ('sop_attachments','diagnostic_requests','maintenance_work_order_attachments') AND relrowsecurity AND relforcerowsecurity);
+          SQL
+          )
+          test "$industrial" = '1|1|1|1|3'
+          agreement=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' < tests/onprem/customer-agreement-recovery.sql)
+          test "$agreement" = '1|1|1|6'
+          deadline=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT count(*) FROM customer_agreement_deadline_acknowledgements ack
+            JOIN customer_agreements a ON (a.organization_id,a.customer_id,a.id)=(ack.organization_id,ack.customer_id,ack.agreement_id)
+            JOIN audit_events e ON (e.organization_id,e.entity_id,e.actor_user_id)=(ack.organization_id,ack.customer_id,ack.user_id)
+          WHERE a.code='RESTORE-WARRANTY' AND ack.kind='renewal' AND ack.revision=a.approved_revision
+            AND e.action='customer.agreement.deadline_acknowledged' AND e.details->>'agreementId'=ack.agreement_id::text;
+          SQL
+          )
+          test "$deadline" = '1'
+          materials=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_ci -Atv ON_ERROR_STOP=1
+          ' < tests/onprem/maintenance-material-recovery.sql)
+          test "$materials" = '1'
+          echo "Disposable PostgreSQL restore validated: inventory, engineering, SOP and maintenance files, diagnostic audit and revocation, telemetry, gateway mapping, customer agreement history and attachments, equipment coverage, row-level security, and schema versions."
+      - name: Measure mixed inventory concurrency and resource use
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          app=$(docker compose ps -q cloudforge)
+          database=$(docker compose ps -q postgres)
+          node tests/onprem/inventory-load.mjs &
+          load_pid=$!
+          while kill -0 "$load_pid" 2>/dev/null; do
+            docker stats --no-stream --format '{{json .}}' "$app" "$database"
+            docker compose exec -T postgres sh -ec '
+              export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+              psql -U cloudforge_admin -d cloudforge -Atc "SELECT json_build_object(\$\$appPoolConnections\$\$, count(*), \$\$active\$\$, count(*) FILTER (WHERE state = \$\$active\$\$)) FROM pg_stat_activity WHERE usename = \$\$cloudforge_app\$\$;"
+            '
+            sleep 2
+          done
+          wait "$load_pid"
+      - name: Verify PostgreSQL distribution transfer using logical backups
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: bash tests/onprem/postgres-distribution-transfer.sh
+      - name: Verify age-encrypted customer backup and isolated recovery
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          age_dir="$RUNNER_TEMP/cloudforge-age"
+          mkdir -p "$age_dir"
+          age_archive="$age_dir/age-v1.4.0-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$age_archive" https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          printf '%s  %s\n' 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd "$age_archive" | sha256sum -c -
+          tar -xzf "$age_archive" -C "$age_dir" --strip-components=1 age/age age/age-keygen
+          export PATH="$age_dir:$PATH"
+          age --version
+          umask 077
+          age-keygen -pq=false -o /tmp/cloudforge-ci-recovery.key
+          recipient="$(age-keygen -y /tmp/cloudforge-ci-recovery.key)"
+          mkdir -p /tmp/cloudforge-ci-encrypted
+          CLOUDFORGE_BACKUP_DIR=/tmp/cloudforge-ci-encrypted \
+          CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+          CLOUDFORGE_BACKUP_MAX_AGE_DAYS=1 CLOUDFORGE_BACKUP_KEEP_AT_LEAST=2 \
+            bash deploy/onprem/scheduled-backup.sh
+          archive="$(find /tmp/cloudforge-ci-encrypted -maxdepth 1 -type f -name '*.pgdump.age' -print -quit)"
+          test -s "$archive"
+          test -s "${archive}.sha256"
+          aged=/tmp/cloudforge-ci-encrypted/cloudforge-20000101T000000Z-1.pgdump.age
+          cp -- "$archive" "$aged"
+          cp -- "${archive}.sha256" "${aged}.sha256"
+          cp -- "$archive" /tmp/cloudforge-ci-encrypted/unrelated.age
+          CLOUDFORGE_BACKUP_DIR=/tmp/cloudforge-ci-encrypted \
+          CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+          CLOUDFORGE_BACKUP_MAX_AGE_DAYS=1 CLOUDFORGE_BACKUP_KEEP_AT_LEAST=2 \
+          CLOUDFORGE_BACKUP_RETENTION_APPLY=true \
+            bash deploy/onprem/scheduled-backup.sh
+          test ! -e "$aged"
+          test ! -e "${aged}.sha256"
+          test -s "$archive"
+          test -s /tmp/cloudforge-ci-encrypted/unrelated.age
+          test "$(find /tmp/cloudforge-ci-encrypted -maxdepth 1 -type f -name '*.pgdump.age' | wc -l)" -eq 2
+          echo 'Scheduled retention pruned the expired encrypted pair and retained the source for restoration.'
+          corrupted="${archive}.corrupted"
+          cp -- "$archive" "$corrupted"
+          cp -- "${archive}.sha256" "${corrupted}.sha256"
+          printf 'x' >> "$corrupted"
+          if bash deploy/onprem/restore-encrypted.sh \
+            "$corrupted" cloudforge_restore_corrupt_ci /tmp/cloudforge-ci-recovery.key 2> "${corrupted}.log"; then
+            echo "Corrupted backup was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Encrypted backup checksum mismatch.' "${corrupted}.log"
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            test "$(psql -U cloudforge_admin -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname=\$\$cloudforge_restore_corrupt_ci\$\$")" = 0
+          '
+          age-keygen -pq=false -o /tmp/cloudforge-ci-wrong-recovery.key
+          if bash deploy/onprem/restore-encrypted.sh \
+            "$archive" cloudforge_restore_wrong_key_ci /tmp/cloudforge-ci-wrong-recovery.key 2> /tmp/cloudforge-ci-wrong-key.log; then
+            echo "Wrong recovery key was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Encrypted backup authentication failed.' /tmp/cloudforge-ci-wrong-key.log
+          rm /tmp/cloudforge-ci-wrong-recovery.key
+          legacy_corrupt="${archive}.legacy-corrupted"
+          cp -- "$archive" "$legacy_corrupt"
+          truncate -s -1 "$legacy_corrupt"
+          if bash deploy/onprem/restore-encrypted.sh \
+            "$legacy_corrupt" cloudforge_restore_legacy_corrupt_ci /tmp/cloudforge-ci-recovery.key 2> /tmp/cloudforge-ci-legacy-corrupt.log; then
+            echo "Corrupted legacy archive was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Encrypted backup authentication failed.' /tmp/cloudforge-ci-legacy-corrupt.log
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            test "$(psql -U cloudforge_admin -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname IN (\$\$cloudforge_restore_wrong_key_ci\$\$,\$\$cloudforge_restore_legacy_corrupt_ci\$\$)")" = 0
+          '
+          if grep -a -q 'RESTORE-BOLT' "$archive"; then
+            echo 'Backup unexpectedly contained plaintext records' >&2
+            exit 1
+          fi
+          bash deploy/onprem/restore-encrypted.sh \
+            "$archive" cloudforge_restore_secure_ci /tmp/cloudforge-ci-recovery.key
+          actual="$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atc \
+              "SELECT encode(file_data,chr(104)||chr(101)||chr(120)) FROM engineering_revisions LIMIT 1"
+          ')"
+          test "$actual" = "deadbeef"
+          integrity=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atc "SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),chr(104)||chr(101)||chr(120)) AND byte_size=octet_length(file_data)"
+          ')
+          test "$integrity" = "1"
+          maintenance=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT count(*) FROM maintenance_work_order_attachments f
+            JOIN maintenance_work_orders m ON m.organization_id=f.organization_id AND m.id=f.work_order_id
+            JOIN audit_events a ON a.organization_id=m.organization_id AND a.entity_id=m.id
+           WHERE m.title='Recovered inspection' AND f.file_data=decode('B00C','hex') AND f.sha256=encode(sha256(f.file_data),'hex')
+             AND a.action='maintenance.attachment_added';
+          SQL
+          )
+          test "$maintenance" = "1"
+          agreement=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
+          ' < tests/onprem/customer-agreement-recovery.sql)
+          test "$agreement" = '1|1|1|6'
+          echo "Encrypted restore validated customer agreement approval, pending revision, document bytes and checksum, equipment coverage, portal publication and audit history."
+          materials=$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
+          ' < tests/onprem/maintenance-material-recovery.sql)
+          test "$materials" = '1'
+          echo "Encrypted restore validated the maintenance work-order reservation, requisition, linked order and exact stock quantity."
+          database=$(docker compose ps -q postgres)
+          faildir=$(mktemp -d)
+          trap 'docker start "$database" >/dev/null; rm -rf "$faildir"' EXIT
+          docker stop --time 8 "$database" >/dev/null
+          if CLOUDFORGE_BACKUP_DIR="$faildir" CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+            bash deploy/onprem/backup-encrypted.sh > /tmp/cloudforge-ci-failed-backup.log 2>&1; then
+            echo "Backup reported success while PostgreSQL was stopped" >&2
+            exit 1
+          fi
+          test -z "$(find "$faildir" -type f -print)"
+          docker start "$database" >/dev/null
+          trap 'rm -rf "$faildir"' EXIT
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T postgres pg_isready -h 127.0.0.1 -U cloudforge_admin -d cloudforge; then
+              break
+            fi
+            sleep 1
+          done
+          CLOUDFORGE_BACKUP_DIR="$faildir" CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
+            bash deploy/onprem/backup-encrypted.sh
+          test "$(find "$faildir" -type f -name '*.pgdump.age' | wc -l)" -eq 1
+          echo "Backup failure left no artifact, and retry succeeded after PostgreSQL recovery."
+          rm -rf -- /tmp/cloudforge-ci-encrypted /tmp/cloudforge-ci-recovery.key
+          echo "Encrypted backup and clean-room restore accepted."
+      - name: Exercise TLS load balancing and application instance failure
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          first=
+          second=
+          cleanup() {
+            if [ -n "$first" ]; then docker rm -f "$first" >/dev/null; fi
+            if [ -n "$second" ]; then docker rm -f "$second" >/dev/null; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout "$scratch/key.pem" -out "$scratch/cert.pem"
+          first=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3101:3000 cloudforge)
+          second=$(docker compose run -d --no-deps --pull never -e APP_ORIGIN=https://localhost:3443 -p 127.0.0.1:3102:3000 cloudforge)
+          database=$(docker compose ps -q postgres)
+          NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/onprem/staging-proxy.mjs "$scratch/key.pem" "$scratch/cert.pem" "$second" "$database"
+
+      - name: Build traceable development rollback binary
+        run: |
+          set -euo pipefail
+          baseline=6f5ff949139a45f853d13beffdd4e8c4091c8ad3
+          git fetch --no-tags --depth=1 origin "$baseline"
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          git archive "$baseline" | tar -x -C "$source_dir"
+          docker build --label "org.opencontainers.image.revision=$baseline" -t cloudforge-rollback-fixture:development "$source_dir"
+          test "$(docker image inspect --format '{{.Id}}' cloudforge-rollback-fixture:development)" != "$(docker image inspect --format '{{.Id}}' cloudforge-onprem:local)"
+      - name: Verify fresh air-gapped installation from preloaded images
+        run: |
+          set -euo pipefail
+          docker build -f deploy/onprem/clamav.Dockerfile -t cloudforge-clamav:1.5.5-alpine3.24 deploy/onprem
+          release_dir=$(mktemp -d /tmp/cloudforge-images-XXXXXX)
+          trap 'rm -rf "$release_dir"' EXIT
+          archive="$release_dir/cloudforge-images.tar"
+          manifest="$release_dir/cloudforge-image-manifest.json"
+          images=(cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24)
+          docker image save -o "$archive" "${images[@]}"
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/airgap-image-manifest.test.py
+          version=$(node -p 'require("./package.json").version')
+          digest=$(python3 deploy/onprem/airgap-image-manifest.py create "$archive" "$manifest" --commit "$CANDIDATE_SHA" --version "$version")
+          python3 deploy/onprem/airgap-image-manifest.py verify "$archive" "$manifest" --commit "$CANDIDATE_SHA" --manifest-sha256 "$digest"
+          printf 'CloudForge image manifest SHA-256 %s\n' "$digest"
+          cat "$manifest"
+          image_fingerprint() {
+            docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .Config}} {{json .RootFS.Layers}}' "$1" | sha256sum | cut -d' ' -f1
+          }
+          declare -a expected
+          for index in "${!images[@]}"; do
+            image="${images[$index]}"
+            expected[$index]=$(image_fingerprint "$image")
+            docker image tag "$image" "cloudforge-airgap-ci-retain:$index"
+            docker image rm "$image"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              echo "Test tag is still present: $image" >&2
+              exit 1
+            fi
+          done
+          docker image load -i "$archive"
+          for index in "${!images[@]}"; do
+            image="${images[$index]}"
+            if test "$(image_fingerprint "$image")" != "${expected[$index]}"; then
+              echo "Loaded image fingerprint did not match: $image" >&2
+              exit 1
+            fi
+            docker image rm "cloudforge-airgap-ci-retain:$index"
+          done
+          echo "Loaded image configuration, platform and filesystem layers match the pre-export images."
+          node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem
+          node tests/onprem/fresh-airgap-install.mjs /tmp/cloudforge-ci-private.pem cloudforge-rollback-fixture:development
+
+      - name: Scan the on-premises container images
+        run: |
+          set -euo pipefail
+          scan_dir="$(mktemp -d)"
+          trap 'rm -rf "$scan_dir"' EXIT
+          scanner="$scan_dir/trivy_0.76.2_Linux-64bit.tar.gz"
+          curl --fail --silent --show-error --location \
+            -o "$scanner" https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf "$scanner" | sha256sum -c -
+          tar -xzf "$scanner" -C "$scan_dir" trivy
+          blocking_images=0
+          for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24; do
+            docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
+            "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
+              --scanners vuln --no-progress --format json --output "$scan_dir/report.json" "$image"
+            "$scan_dir/trivy" convert --format table "$scan_dir/report.json"
+            jq -ec --arg image "$image" '
+              select(.Metadata.OS.Family != null and .Metadata.OS.Family != "unknown") |
+              {image: $image, os: .Metadata.OS,
+               findings: ([.Results[]?.Vulnerabilities[]?] | group_by(.Severity) |
+                 map({key: .[0].Severity, value: length}) | from_entries)}
+            ' "$scan_dir/report.json"
+            jq -c '.Results[]? | .Target as $target | .Vulnerabilities[]? |
+              select(.Severity == "CRITICAL" or .Severity == "HIGH") |
+              {target: $target, id: .VulnerabilityID, severity: .Severity, package: .PkgName,
+               installed: .InstalledVersion, fixed: .FixedVersion, status: .Status, advisory: .PrimaryURL}' "$scan_dir/report.json"
+            if jq -e 'any(.Results[]?.Vulnerabilities[]?; .Severity == "CRITICAL" or .Severity == "HIGH")' "$scan_dir/report.json" >/dev/null; then
+              echo "High or critical vulnerabilities were reported for $image."
+              blocking_images=$((blocking_images + 1))
+            fi
+          done
+          test "$blocking_images" -eq 0
+
+      - name: Seed signed browser invitation license
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { randomUUID, sign } from "node:crypto";
+          import { readFileSync } from "node:fs";
+          assert.equal(process.env.GITHUB_ACTIONS, "true");
+          assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+          const {user:{id:owner,organizationId}} = JSON.parse(readFileSync("/tmp/cloudforge-bootstrap.json", "utf8"));
+          assert.match(organizationId, /^[0-9a-f-]{36}$/i);
+          const now = Date.now();
+          const issuedAt = new Date(now - 2 * 86400000).toISOString();
+          const expiresAt = new Date(now + 86400000).toISOString();
+          const licenseId = randomUUID();
+          const body = Buffer.from(JSON.stringify({ version: 1, licenseId, organizationId,
+            licenseType: "air_gapped", tier: "standard", seatLimit: 10, modules: ["inventory"],
+            issuedAt, activatedAt: issuedAt, expiresAt }));
+          const signature = sign(null, body, readFileSync("/tmp/cloudforge-ci-private.pem"))
+            .toString("base64url");
+          const psql = 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; exec psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1 "$@"';
+          execFileSync("docker", ["compose", "exec", "-T", "postgres", "sh", "-ec", psql, "sh",
+            "-v", "license_id=" + licenseId, "-v", "org=" + organizationId, "-v", "owner=" + owner,
+            "-v", "payload=" + body.toString("base64url"), "-v", "signature=" + signature,
+            "-v", "issued=" + issuedAt, "-v", "expires=" + expiresAt], {
+            input: "INSERT INTO organization_licenses(license_id,organization_id,signed_payload,signature,issued_at,activated_at,expires_at,installed_by) VALUES (:'license_id',:'org',:'payload',:'signature',:'issued',:'issued',:'expires',:'owner');",
+          });
+          JS
+
+      - name: Verify browser navigation and controls by role
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          browser_tools="$RUNNER_TEMP/cloudforge-browser"
+          npm install --prefix "$browser_tools" playwright@1.65.1 axe-core@4.10.3
+          "$browser_tools/node_modules/.bin/playwright" install chromium
+          CLOUDFORGE_BRANDING_SCREENSHOTS="$RUNNER_TEMP/cloudforge-branding" \
+            CLOUDFORGE_AXE="$browser_tools/node_modules/axe-core/axe.min.js" \
+            CLOUDFORGE_PLAYWRIGHT="$browser_tools/node_modules/playwright/index.mjs" node tests/browser/role-modules.mjs
+      - name: Upload branding screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cloudforge-branding
+          path: ${{ runner.temp }}/cloudforge-branding
+          if-no-files-found: ignore
+
+      - name: Verify encrypted backup retention selection
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/backup-retention.test.py
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/scheduled-backup.test.py
+
+      - name: Verify offline signature archive recovery
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/onprem/signature-archive.test.py
+          bash tests/onprem/signature-archive-recovery.sh
+
+      - name: Verify offline restart on an isolated Docker network
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: |
+          set -euo pipefail
+          override="$(mktemp /tmp/cloudforge-offline-XXXXXX.yaml)"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker compose -f compose.yaml -f "$override" logs --tail=80 || true; fi; docker compose -f compose.yaml -f "$override" down --remove-orphans; rm -f "$override"' EXIT
+          printf 'networks:\n  internal:\n    internal: true\n' > "$override"
+          docker compose down
+          docker compose -f compose.yaml -f "$override" up -d --no-build --pull never
+          test "$(docker network inspect cloudforge-onprem_internal --format '{{.Internal}}')" = "true"
+          for attempt in $(seq 1 60); do
+            if docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e 'fetch("http://"+require("node:os").hostname()+":3000/api/health/ready",{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)console.error("Readiness HTTP",r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error("Readiness probe:",e.cause?.code||e.name);process.exit(1)})'; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e 'fetch("http://"+require("node:os").hostname()+":3000/api/health/ready",{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)console.error("Readiness HTTP",r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error("Readiness probe:",e.cause?.code||e.name);process.exit(1)})'
+          echo "Offline restart verified using preloaded images and an internal-only Docker network."
+          # The signing key exists only on this disposable CI runner, never in the app container.
+          organization_id=$(docker compose -f compose.yaml -f "$override" exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; psql -U cloudforge_admin -d cloudforge -Atc "SELECT id FROM organizations"')
+          owner_id=$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/cloudforge-bootstrap.json","utf8")).user.id')
+          docker compose -f compose.yaml -f "$override" exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"; psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1 -v owner="$1"' sh "$owner_id" <<'SQL'
+          INSERT INTO platform_owners(user_id) VALUES (:'owner');
+          INSERT INTO platform_owner_events(user_id,database_role,action) VALUES (:'owner',current_user,'granted');
+          SQL
+          node --input-type=module - "$organization_id" <<'JS' > /tmp/cloudforge-ci-licenses.json
+          import { readFileSync } from "node:fs";
+          import { sign, randomUUID } from "node:crypto";
+          const organizationId=process.argv[2];
+          const key=readFileSync("/tmp/cloudforge-ci-private.pem");
+          const now=Date.now();
+          const date=(offset)=>new Date(now+offset).toISOString();
+          const base={version:1,licenseId:randomUUID(),organizationId,licenseType:"air_gapped",tier:"standard",seatLimit:5,modules:["inventory"],issuedAt:date(-86400000),activatedAt:date(-86400000),expiresAt:date(86400000)};
+          const renewal={...base,licenseId:randomUUID(),seatLimit:10,modules:["inventory","engineering"],issuedAt:date(-3600000),activatedAt:date(-3600000),expiresAt:date(172800000)};
+          const envelope=(claims)=>{const bytes=Buffer.from(JSON.stringify(claims));return {organizationId,payload:bytes.toString("base64url"),signature:sign(null,bytes,key).toString("base64url")};};
+          console.log(JSON.stringify({initial:envelope(base),renewal:envelope(renewal),renewalId:renewal.licenseId}));
+          JS
+          docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e '
+            const assert=require("node:assert/strict");
+            const fixture=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+            const base="http://"+require("node:os").hostname()+":3000";
+            (async()=>{
+              const login=await fetch(base+"/api/auth/login",{method:"POST",headers:{Origin:"http://localhost:3000","Content-Type":"application/json"},body:JSON.stringify({email:"ci-owner@example.test",password:"Strong-CI-Account-2026!"})});
+              assert.equal(login.status,200);
+              const cookie=login.headers.get("set-cookie").split(";")[0];
+              const headers={Origin:"http://localhost:3000","Content-Type":"application/json",Cookie:cookie};
+              const install=async(body,status)=>{const r=await fetch(base+"/api/platform/licenses",{method:"POST",headers,body:JSON.stringify(body)});assert.equal(r.status,status);return r.json();};
+              await install(fixture.initial,201);
+              await install(fixture.renewal,201);
+              await install(fixture.renewal,200);
+              await install(fixture.initial,409);
+              const r=await fetch(base+"/api/platform/licenses?organizationId="+fixture.initial.organizationId,{headers});
+              assert.equal(r.status,200);
+              const {license}=await r.json();
+              assert.equal(license.claims.licenseId,fixture.renewalId);
+              assert.equal(license.claims.seatLimit,10);
+              assert.deepEqual(license.claims.modules,["inventory","engineering"]);
+              assert.equal(license.timeStatus,"active");
+              console.log("Offline HTTP license activation and renewal verified.");
+            })().catch(e=>{console.error(e);process.exitCode=1});
+          ' < /tmp/cloudforge-ci-licenses.json
+          docker compose -f compose.yaml -f "$override" restart cloudforge
+          for attempt in $(seq 1 60); do
+            if docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e 'fetch("http://"+require("node:os").hostname()+":3000/api/health/ready",{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f compose.yaml -f "$override" exec -T cloudforge node -e '
+            const assert=require("node:assert/strict");
+            const fixture=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+            const base="http://"+require("node:os").hostname()+":3000";
+            (async()=>{
+              const login=await fetch(base+"/api/auth/login",{method:"POST",headers:{Origin:"http://localhost:3000","Content-Type":"application/json"},body:JSON.stringify({email:"ci-owner@example.test",password:"Strong-CI-Account-2026!"})});
+              assert.equal(login.status,200);
+              const cookie=login.headers.get("set-cookie").split(";")[0];
+              const r=await fetch(base+"/api/platform/licenses?organizationId="+fixture.initial.organizationId,{headers:{Cookie:cookie}});
+              assert.equal(r.status,200);
+              const {license}=await r.json();
+              assert.equal(license.claims.licenseId,fixture.renewalId);
+              assert.equal(license.claims.seatLimit,10);
+              assert.deepEqual(license.claims.modules,["inventory","engineering"]);
+              assert.equal(license.timeStatus,"active");
+              console.log("Renewed offline license persisted after application restart.");
+            })().catch(e=>{console.error(e);process.exitCode=1});
+          ' < /tmp/cloudforge-ci-licenses.json
+          rm -f /tmp/cloudforge-ci-private.pem /tmp/cloudforge-ci-licenses.json
+
+      - name: Diagnostic logs on failure
+        if: failure()
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: docker compose logs --tail=80
+      - name: Remove disposable containers and test volumes
+        if: always()
+        env:
+          APP_ORIGIN: http://localhost:3000
+        run: docker compose down -v --remove-orphans

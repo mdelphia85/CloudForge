@@ -1,33 +1,34 @@
 import "server-only";
 import type { AuthenticatedUser } from "@/server/auth";
-import { getPool, inTransaction } from "@/server/db";
+import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
-import { audit, nonNegativeMoney, optionalDate, optionalText, positive, requireUuid, shortText } from "./shared";
+import { audit, nonNegativeMoney, optionalDate, optionalText, positive, requireProjectOwner, requireUuid, shortText } from "./shared";
 import { getMaterialShortages } from "./materials";
 
 export async function getProjectPlanning(projectId: string, user: AuthenticatedUser) {
-  const [project, tasks, milestones, resources, costs, dependencies, milestoneDependencies, readiness,
-    purchaseOrders, productionJobs, serviceJobs, engineeringDocuments] = await Promise.all([
-    getPool().query(
+  return inTransaction(async client => {
+    await requireProjectOwner(client, user, projectId);
+    const project = await client.query(
       "SELECT p.*,u.display_name AS owner_name FROM projects p LEFT JOIN users u ON u.id=p.owner_user_id WHERE p.id=$1",
       [projectId],
-    ),
-    getPool().query(
+    );
+    if (!project.rowCount) throw new HttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    const tasks = await client.query(
       "SELECT t.*,u.display_name AS assignee_name FROM project_tasks t LEFT JOIN users u ON u.id=t.assignee_id " +
         "WHERE t.project_id=$1 ORDER BY t.created_at",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const milestones = await client.query(
       "SELECT m.*,u.display_name AS assignee_name FROM project_milestones m LEFT JOIN users u ON u.id=m.assignee_id " +
         "WHERE m.project_id=$1 ORDER BY m.due_date NULLS LAST,m.code",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const resources = await client.query(
       "SELECT r.*,u.display_name AS user_name FROM project_resources r JOIN users u ON u.id=r.user_id " +
         "WHERE r.project_id=$1 ORDER BY u.display_name,r.discipline",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const costs = await client.query(
       "SELECT id,cost_type,description,source,unit,quantity::text,estimated_unit_cost::text,actual_unit_cost::text,source_reference,created_by,created_at, " +
         "(quantity*estimated_unit_cost)::text AS estimated_total,(quantity*actual_unit_cost)::text AS actual_total " +
         "FROM project_cost_entries WHERE project_id=$1 " +
@@ -37,62 +38,61 @@ export async function getProjectPlanning(projectId: string, user: AuthenticatedU
         "FROM maintenance_work_order_cost_events c JOIN maintenance_work_orders m ON m.id=c.work_order_id " +
         "WHERE c.project_id=$1 ORDER BY created_at DESC LIMIT 300",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const dependencies = await client.query(
       "SELECT d.task_id AS \"taskId\",d.depends_on_task_id AS \"dependsOnTaskId\",t.title AS \"taskTitle\",p.title AS \"dependsOnTitle\" " +
         "FROM project_task_dependencies d JOIN project_tasks t ON t.id=d.task_id " +
         "JOIN project_tasks p ON p.id=d.depends_on_task_id WHERE d.project_id=$1 ORDER BY t.title,p.title",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const milestoneDependencies = await client.query(
       "SELECT d.milestone_id AS \"milestoneId\",d.depends_on_milestone_id AS \"dependsOnMilestoneId\", " +
         "m.title AS \"milestoneTitle\",p.title AS \"dependsOnTitle\" FROM project_milestone_dependencies d " +
         "JOIN project_milestones m ON m.id=d.milestone_id JOIN project_milestones p ON p.id=d.depends_on_milestone_id " +
         "WHERE d.project_id=$1 ORDER BY m.title,p.title",
       [projectId],
-    ),
-    getMaterialShortages(projectId),
-    getPool().query(
+    );
+    const readiness = await getMaterialShortages(projectId,client);
+    const purchaseOrders = await client.query(
       "SELECT po.id,po.po_number AS \"poNumber\",po.status,po.expected_delivery AS \"expectedDelivery\",s.name AS \"supplierName\"," +
         "coalesce(sum(l.ordered_qty),0)::text AS \"orderedQty\",coalesce(sum(l.received_qty),0)::text AS \"receivedQty\" " +
         "FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id LEFT JOIN purchase_order_lines l ON l.purchase_order_id=po.id " +
         "WHERE po.project_id=$1 OR l.project_id=$1 GROUP BY po.id,s.name ORDER BY po.created_at DESC",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const productionJobs = await client.query(
       "SELECT id,job_code,title,status,planned_qty::text AS planned_qty,completed_qty::text AS completed_qty,scrap_qty::text AS scrap_qty " +
         "FROM production_jobs WHERE project_id=$1 ORDER BY created_at DESC",
       [projectId],
-    ),
-    getPool().query(
+    );
+    const serviceJobs = await client.query(
       "SELECT s.id,s.title,s.status,s.scheduled_date,a.asset_tag,a.name AS asset_name,u.display_name AS technician_name " +
         "FROM field_service_jobs s JOIN engineering_assets a ON a.id=s.asset_id LEFT JOIN users u ON u.id=s.assigned_to " +
         "WHERE s.project_id=$1 AND ($2::uuid IS NULL OR s.assigned_to=$2) ORDER BY s.created_at DESC",
       [projectId, user.role === "viewer" ? user.id : null],
-    ),
-    getPool().query(
+    );
+    const engineeringDocuments = await client.query(
       "SELECT d.id,d.title,d.kind,(SELECT count(*)::int FROM engineering_revisions r WHERE r.document_id=d.id) AS revisions," +
         "(SELECT max(revision) FROM engineering_revisions r WHERE r.document_id=d.id AND r.status='approved') AS approved_revision " +
         "FROM engineering_documents d WHERE d.project_id=$1 OR d.asset_id IN " +
         "(SELECT id FROM engineering_assets WHERE project_id=$1) ORDER BY d.created_at DESC",
       [projectId],
-    ),
-  ]);
-  if (!project.rowCount) throw new HttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-  return {
-    project: project.rows[0],
-    tasks: tasks.rows,
-    milestones: milestones.rows,
-    resources: resources.rows,
-    costs: costs.rows,
-    taskDependencies: dependencies.rows,
-    milestoneDependencies: milestoneDependencies.rows,
-    materialReadiness: readiness,
-    purchaseOrders: purchaseOrders.rows,
-    productionJobs: productionJobs.rows,
-    serviceJobs: serviceJobs.rows,
-    engineeringDocuments: engineeringDocuments.rows,
-  };
+    );
+    return {
+      project: project.rows[0],
+      tasks: tasks.rows,
+      milestones: milestones.rows,
+      resources: resources.rows,
+      costs: costs.rows,
+      taskDependencies: dependencies.rows,
+      milestoneDependencies: milestoneDependencies.rows,
+      materialReadiness: readiness,
+      purchaseOrders: purchaseOrders.rows,
+      productionJobs: productionJobs.rows,
+      serviceJobs: serviceJobs.rows,
+      engineeringDocuments: engineeringDocuments.rows,
+    };
+  });
 }
 
 export async function updateProjectPlanning(

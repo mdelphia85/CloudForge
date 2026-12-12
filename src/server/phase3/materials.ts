@@ -1,7 +1,9 @@
 import "server-only";
+import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
+import { requireReservableStock } from "@/server/inventory-allocation";
 import { audit, positive, requireProject, requireUuid, shortText } from "./shared";
 
 type ReservationKind = "project" | "production_job" | "field_service_job";
@@ -13,7 +15,8 @@ export async function listReservations() {
       "j.job_code AS \"jobCode\",r.field_service_job_id AS \"fieldServiceJobId\",s.title AS \"serviceTitle\" " +
       "FROM inventory_reservations r JOIN inventory_items i ON i.id=r.item_id " +
       "LEFT JOIN projects p ON p.id=r.project_id LEFT JOIN production_jobs j ON j.id=r.production_job_id " +
-      "LEFT JOIN field_service_jobs s ON s.id=r.field_service_job_id ORDER BY r.created_at DESC LIMIT 300",
+      "LEFT JOIN field_service_jobs s ON s.id=r.field_service_job_id " +
+      "WHERE r.maintenance_work_order_id IS NULL ORDER BY r.created_at DESC LIMIT 300",
   );
   return result.rows;
 }
@@ -51,8 +54,8 @@ export async function createReservation(body: Record<string, unknown>, user: Aut
       project_id: string | null; production_job_id: string | null; field_service_job_id: string | null;
     }>(
       "SELECT id,item_id,location,bin,quantity::text,project_id,production_job_id,field_service_job_id " +
-        "FROM inventory_reservations WHERE idempotency_key=$1",
-      [key],
+        "FROM inventory_reservations WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];
@@ -77,19 +80,7 @@ export async function createReservation(body: Record<string, unknown>, user: Aut
       if (!found.rowCount) throw new HttpError(404, "TARGET_NOT_FOUND", "Reservation target not found.");
     }
 
-    const stock = await client.query<{ on_hand: string }>(
-      "SELECT on_hand::text FROM inventory_stock WHERE item_id=$1 AND location=$2 AND bin=$3 FOR UPDATE",
-      [itemId, location, bin],
-    );
-    if (!stock.rowCount) throw new HttpError(409, "INSUFFICIENT_STOCK", "No stock exists in this location and bin.");
-    const available = await client.query<{ sufficient: boolean }>(
-      "SELECT $1::numeric-COALESCE(SUM(quantity-consumed_qty),0)>=$2::numeric AS sufficient " +
-        "FROM inventory_reservations WHERE item_id=$3 AND location=$4 AND bin=$5 AND status='reserved'",
-      [stock.rows[0].on_hand, quantity, itemId, location, bin],
-    );
-    if (!available.rows[0].sufficient) {
-      throw new HttpError(409, "INSUFFICIENT_AVAILABLE_STOCK", "The requested quantity is not available after active reservations.");
-    }
+    await requireReservableStock(client, { itemId, location, bin, quantity });
 
     const columns: Record<ReservationKind, string> = {
       project: "project_id",
@@ -111,7 +102,7 @@ export async function createReservation(body: Record<string, unknown>, user: Aut
 export async function releaseReservation(id: string, user: AuthenticatedUser) {
   return inTransaction(async (client) => {
     const reservation = await client.query<{ status: string }>(
-      "SELECT status FROM inventory_reservations WHERE id=$1 FOR UPDATE",
+      "SELECT status FROM inventory_reservations WHERE id=$1 AND maintenance_work_order_id IS NULL FOR UPDATE",
       [id],
     );
     if (!reservation.rowCount) throw new HttpError(404, "NOT_FOUND", "Reservation not found.");
@@ -127,10 +118,10 @@ export async function releaseReservation(id: string, user: AuthenticatedUser) {
   });
 }
 
-export async function getMaterialShortages(projectId?: string) {
+export async function getMaterialShortages(projectId?: string, database: Pick<PoolClient,"query"> = getPool()) {
   const params = projectId ? [projectId] : [];
   const filter = projectId ? "WHERE p.id=$1" : "";
-  const result = await getPool().query(
+  const result = await database.query(
     `WITH current_revisions AS (
        SELECT DISTINCT ON (project_id) id,project_id,status,revision_code FROM engineering_bom_revisions
        WHERE status IN ('approved','legacy') ORDER BY project_id,created_at DESC,id DESC
@@ -142,13 +133,14 @@ export async function getMaterialShortages(projectId?: string) {
      ), stock AS (
        SELECT item_id,sum(on_hand)::numeric AS on_hand FROM inventory_stock GROUP BY item_id
      ), reserved AS (
-       SELECT r.item_id,coalesce(r.project_id,j.project_id,s.project_id) AS project_id,
+       SELECT r.item_id,coalesce(r.project_id,j.project_id,s.project_id,m.project_id) AS project_id,
          sum(r.quantity-r.consumed_qty)::numeric AS project_total
        FROM inventory_reservations r
        LEFT JOIN production_jobs j ON j.id=r.production_job_id
        LEFT JOIN field_service_jobs s ON s.id=r.field_service_job_id
+       LEFT JOIN maintenance_work_orders m ON m.organization_id=r.organization_id AND m.id=r.maintenance_work_order_id
        WHERE r.status='reserved'
-       GROUP BY r.item_id,coalesce(r.project_id,j.project_id,s.project_id)
+       GROUP BY r.item_id,coalesce(r.project_id,j.project_id,s.project_id,m.project_id)
      ), reserved_total AS (
        SELECT item_id,sum(project_total)::numeric AS total FROM reserved GROUP BY item_id
      ), consumed AS (
@@ -161,6 +153,11 @@ export async function getMaterialShortages(projectId?: string) {
          SELECT part.item_id,s.project_id,
            CASE WHEN part.action='used' THEN part.quantity ELSE -part.quantity END AS quantity
          FROM field_service_parts part JOIN field_service_jobs s ON s.id=part.service_job_id
+         UNION ALL
+         SELECT part.item_id,m.project_id,
+           CASE WHEN part.action='used' THEN part.quantity ELSE -part.quantity END
+         FROM maintenance_work_order_parts part JOIN maintenance_work_orders m
+           ON m.organization_id=part.organization_id AND m.id=part.work_order_id
        ) uses
        WHERE project_id IS NOT NULL
        GROUP BY item_id,project_id

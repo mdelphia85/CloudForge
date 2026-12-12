@@ -1,24 +1,34 @@
 "use client";
 
+import CloudForgeBrand from "@/components/cloudforge-brand";
+import OrganizationSwitcher from "@/components/organization-switcher";
+import Link from "next/link";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Archive, Boxes, ChevronDown, CircleAlert, ClipboardList, FileClock, LogOut,
+  Archive, CircleAlert, ClipboardList, FileClock, LogOut,
   Package, Plus, RefreshCw, Search, ShieldCheck, Truck, Users, Wrench,
 } from "lucide-react";
 
-type User = { id: string; email: string; displayName: string; role: "admin" | "operator" | "viewer" };
+type User = { id: string; email: string; displayName: string; role: "admin" | "operator" | "viewer"; mfaEnabled?:boolean; mfaRecoveryAuthenticated?:boolean; customerPortal?:true };
 type ManagedUser = User & { isActive: boolean };
 type Item = {
   sku: string; name: string; category: string; location: string; bin: string;
-  onHand: string; reorder: string; unit: string;
+  onHand: string; totalOnHand: string; reorder: string; unit: string;
+  autoReorderEnabled: boolean; autoReorderQuantity: string;
   state: "Healthy" | "Low stock" | "Out of stock"; updated: string;
 };
+type StockSelection = Pick<Item, "sku" | "location" | "bin">;
 type Movement = {
   type: string; quantityDelta: string; fromLocation: string | null; fromBin: string | null;
   toLocation: string | null; toBin: string | null; reference: string | null;
   createdAt: string; actorName: string;
 };
-type AuthStatus = { setupRequired: boolean; setupEnabled: boolean; user: User | null };
+type ReorderRequest = {
+  id: string; sku: string; name: string; quantity: string; status: string;
+  createdAt: string; reference: string; autoReorderEnabled: boolean;
+};
+type AuthStatus = { setupRequired: boolean; setupEnabled: boolean; user: User | null; mfaRequired?:boolean; passwordRecoveryEnabled?: boolean; canOpenCustomers?: boolean };
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
@@ -33,10 +43,19 @@ function formatTime(value: string) {
 
 export default function InventoryWorkspace() {
   const [user, setUser] = useState<User | null>(null);
+  const [canOpenCustomers, setCanOpenCustomers] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [setupEnabled, setSetupEnabled] = useState(false);
+  const [passwordRecoveryEnabled, setPasswordRecoveryEnabled] = useState(false);
+  const [mfaRequired,setMfaRequired] = useState(false);
+  const [mfaSetupOpen,setMfaSetupOpen] = useState(false);
+  const [mfaSecret,setMfaSecret] = useState("");
+  const [mfaSetupUrl,setMfaSetupUrl] = useState("");
+  const [mfaRecoveryCodes,setMfaRecoveryCodes] = useState<string[]>([]);
   const [items, setItems] = useState<Item[]>([]);
-  const [selectedSku, setSelectedSku] = useState<string | null>(null);
+  const [reorders, setReorders] = useState<ReorderRequest[]>([]);
+  const [notice, setNotice] = useState("");
+  const [selectedStock, setSelectedStock] = useState<StockSelection | null>(null);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [query, setQuery] = useState("");
   const [location, setLocation] = useState("All locations");
@@ -48,8 +67,12 @@ export default function InventoryWorkspace() {
   const [error, setError] = useState("");
 
   const refreshItems = useCallback(async () => {
-    const result = await requestJson<{ items: Item[] }>("/api/inventory");
+    const [result,queue] = await Promise.all([
+      requestJson<{ items: Item[] }>("/api/inventory"),
+      requestJson<{ requests: ReorderRequest[] }>("/api/inventory/reorder"),
+    ]);
     setItems(result.items);
+    setReorders(queue.requests);
   }, []);
 
   const loadSession = useCallback(async () => {
@@ -57,10 +80,14 @@ export default function InventoryWorkspace() {
     setError("");
     try {
       const status = await requestJson<AuthStatus>("/api/auth/status");
+      if (status.user?.customerPortal) { window.location.replace("/portal"); return; }
       setSetupRequired(status.setupRequired);
       setSetupEnabled(status.setupEnabled);
+      setMfaRequired(Boolean(status.mfaRequired));
+      setPasswordRecoveryEnabled(Boolean(status.passwordRecoveryEnabled));
       setUser(status.user);
-      if (status.user) await refreshItems();
+      setCanOpenCustomers(Boolean(status.canOpenCustomers));
+      if (status.user && (!status.mfaRequired || status.user.mfaEnabled)) await refreshItems();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to connect to CloudForge.");
     } finally {
@@ -73,12 +100,19 @@ export default function InventoryWorkspace() {
     void requestJson<AuthStatus>("/api/auth/status")
       .then(async (status) => {
         if (!active) return;
+        if (status.user?.customerPortal) { window.location.replace("/portal"); return; }
         setSetupRequired(status.setupRequired);
         setSetupEnabled(status.setupEnabled);
+        setMfaRequired(Boolean(status.mfaRequired));
+        setPasswordRecoveryEnabled(Boolean(status.passwordRecoveryEnabled));
         setUser(status.user);
-        if (status.user) {
-          const result = await requestJson<{ items: Item[] }>("/api/inventory");
-          if (active) setItems(result.items);
+        setCanOpenCustomers(Boolean(status.canOpenCustomers));
+        if (status.user && (!status.mfaRequired || status.user.mfaEnabled)) {
+          const [result,queue] = await Promise.all([
+            requestJson<{ items: Item[] }>("/api/inventory"),
+            requestJson<{ requests: ReorderRequest[] }>("/api/inventory/reorder"),
+          ]);
+          if (active) { setItems(result.items); setReorders(queue.requests); }
         }
       })
       .catch((reason: unknown) => {
@@ -89,17 +123,18 @@ export default function InventoryWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (!selectedSku || !user) {
+    if (!selectedStock || !user) {
       return;
     }
     let active = true;
-    void requestJson<{ movements: Movement[] }>(`/api/inventory/movements?sku=${encodeURIComponent(selectedSku)}`)
+    void requestJson<{ movements: Movement[] }>(`/api/inventory/movements?sku=${encodeURIComponent(selectedStock.sku)}`)
       .then((result) => { if (active) setMovements(result.movements); })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Unable to load movement history."); });
     return () => { active = false; };
-  }, [selectedSku, user]);
+  }, [selectedStock, user]);
 
-  const selectedItem = items.find((item) => item.sku === selectedSku) ?? null;
+  const selectedItem = items.find((item) => item.sku === selectedStock?.sku
+    && item.location === selectedStock.location && item.bin === selectedStock.bin) ?? null;
   const locations = useMemo(() => [...new Set(items.map((item) => item.location))].sort(), [items]);
   const visibleItems = useMemo(() => items.filter((item) =>
     `${item.name} ${item.sku} ${item.category} ${item.bin}`.toLowerCase().includes(query.toLowerCase())
@@ -107,6 +142,17 @@ export default function InventoryWorkspace() {
   const lowStock = items.filter((item) => item.state === "Low stock").length;
   const outOfStock = items.filter((item) => item.state === "Out of stock").length;
   const canWrite = user?.role !== "viewer";
+
+  function showStock({ sku, location, bin }: StockSelection) {
+    setMovements([]);
+    setSelectedStock({ sku, location, bin });
+    setError("");
+  }
+
+  function closeStock() {
+    setSelectedStock(null);
+    setMovements([]);
+  }
 
   async function submitForm(event: React.FormEvent<HTMLFormElement>, endpoint: string, transform?: (data: FormData) => object) {
     event.preventDefault();
@@ -121,14 +167,17 @@ export default function InventoryWorkspace() {
         body: JSON.stringify(payload),
       });
       if (result.user && endpoint.startsWith("/api/auth/")) {
+        if (result.user.customerPortal) { window.location.replace("/portal"); return; }
         setUser(result.user);
+        const status = await requestJson<AuthStatus>("/api/auth/status");
+        setCanOpenCustomers(Boolean(status.canOpenCustomers));
         if (endpoint === "/api/auth/bootstrap") setSetupRequired(false);
       }
       setModal(null);
       await refreshItems();
-      if (selectedSku) {
+      if (selectedStock) {
         const history = await requestJson<{ movements: Movement[] }>(
-          `/api/inventory/movements?sku=${encodeURIComponent(selectedSku)}`,
+          `/api/inventory/movements?sku=${encodeURIComponent(selectedStock.sku)}`,
         );
         setMovements(history.movements);
       }
@@ -139,14 +188,60 @@ export default function InventoryWorkspace() {
     }
   }
 
+  async function saveAutoReorder(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedItem) return;
+    const form=new FormData(event.currentTarget);
+    const enabled=form.get("enabled")==="on";
+    const quantity=String(form.get("replenishQuantity") ?? "");
+    const point=String(form.get("reorderPoint") ?? "");
+    setSaving(true);setError("");setNotice("");
+    try {
+      const result=await requestJson<{createdRequestId:string|null}>("/api/inventory/reorder",{
+        method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          sku:selectedItem.sku, enabled, reorderPoint:point, replenishQuantity:quantity,
+        }),
+      });
+      await refreshItems();
+      setNotice(enabled
+        ? result.createdRequestId
+          ? "Auto Reorder enabled. A purchase request was created for review."
+          : "Auto Reorder enabled. No new request is needed or a request is already open."
+        : "Auto Reorder disabled. Existing purchasing records have been preserved.");
+    }catch(reason){
+      setError(reason instanceof Error?reason.message:"Unable to update Auto Reorder settings.");
+    }finally{setSaving(false);}
+  }
+
+  async function checkReorderNow() {
+    if(!selectedItem)return;
+    setSaving(true);setError("");setNotice("");
+    try {
+      const result=await requestJson<{createdRequestId:string|null}>("/api/inventory/reorder",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({sku:selectedItem.sku}),
+      });
+      await refreshItems();
+      setNotice(result.createdRequestId
+        ? "Stock is below the threshold. A new purchase request is ready for approval."
+        : "Reorder checked. No duplicate request was created.");
+    }catch(reason){
+      setError(reason instanceof Error?reason.message:"Could not check replenishment.");
+    }finally{setSaving(false);}
+  }
+
   async function signOut() {
     setSaving(true);
     try {
       await requestJson("/api/auth/logout", { method: "POST" });
       setUser(null);
       setItems([]);
-      setSelectedSku(null);
-      setMovements([]);
+      setMfaSecret("");
+      setMfaRecoveryCodes([]);
+      setMfaSetupOpen(false);
+      setReorders([]);
+      closeStock();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to sign out.");
     } finally {
@@ -184,8 +279,38 @@ export default function InventoryWorkspace() {
     }
   }
 
+  async function startMfaSetup(event:React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data=new FormData(event.currentTarget);
+    setSaving(true);setError("");
+    try {
+      const result=await requestJson<{secret:string;otpauthUrl:string}>("/api/auth/mfa/setup",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({password:data.get("password")}),
+      });
+      setMfaSecret(result.secret);
+      setMfaSetupUrl(result.otpauthUrl);
+    }catch(e){setError(e instanceof Error?e.message:"Could not start authenticator setup.");}
+    finally{setSaving(false);}
+  }
+  async function finishMfaSetup(event:React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data=new FormData(event.currentTarget);
+    setSaving(true);setError("");
+    try {
+      const result=await requestJson<{recoveryCodes:string[]}>("/api/auth/mfa/verify",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({code:data.get("code")}),
+      });
+      setMfaSecret("");
+      setMfaSetupUrl("");
+      setMfaRecoveryCodes(result.recoveryCodes);
+    }catch(e){setError(e instanceof Error?e.message:"Authenticator code could not be verified.");}
+    finally{setSaving(false);}
+  }
+
   if (loading) {
-    return <main className="auth-screen"><div className="auth-card"><span className="brand-mark"><Boxes size={18} /></span><p className="eyebrow">CloudForge</p><h1>Connecting to your workspace</h1><p className="subtitle">Verifying the local session and inventory service.</p></div></main>;
+    return <main className="auth-screen"><div className="auth-card"><CloudForgeBrand /><h1>Connecting to your workspace</h1><p className="subtitle">Verifying the local session and inventory service.</p></div></main>;
   }
 
   if (!user) {
@@ -193,8 +318,7 @@ export default function InventoryWorkspace() {
     return (
       <main className="auth-screen">
         <section className="auth-card">
-          <span className="brand-mark"><Boxes size={20} /></span>
-          <p className="eyebrow">CloudForge · Inventory pilot</p>
+          <CloudForgeBrand full />
           <h1>{bootstrap ? "Set up your administrator" : setupRequired ? "Administrator setup is required" : "Sign in to CloudForge"}</h1>
           <p className="subtitle">
             {bootstrap
@@ -212,34 +336,74 @@ export default function InventoryWorkspace() {
               {bootstrap && <label>Your name<input required name="displayName" minLength={2} maxLength={120} autoComplete="name" /></label>}
               <label>Email<input required name="email" type="email" maxLength={254} autoComplete="username" /></label>
               <label>Password<input required name="password" type="password" maxLength={256} autoComplete={bootstrap ? "new-password" : "current-password"} /></label>
+              {!bootstrap && <label>Authenticator or recovery code (when MFA is enabled)
+                <input name="mfaCode" type="text" autoComplete="one-time-code" maxLength={128}
+                  placeholder="6-digit code or recovery code" /></label>}
               {bootstrap && <small className="password-hint">At least 14 characters, including uppercase, lowercase, a number, and a symbol.</small>}
               <button className="primary-button auth-submit" disabled={saving}>{saving ? "Please wait…" : bootstrap ? "Create administrator" : "Sign in"}</button>
             </form>
           )}
           {(error || (setupRequired && !setupEnabled)) && <button className="secondary-button" onClick={() => void loadSession()}><RefreshCw size={14} /> Retry connection</button>}
+          {!setupRequired && passwordRecoveryEnabled && <Link href="/recover">Forgot your password?</Link>}
           <div className="auth-security"><ShieldCheck size={15} /> Access is restricted to accounts created by your CloudForge administrator.</div>
         </section>
       </main>
     );
   }
 
+  if (user && ((!user.mfaEnabled && mfaRequired) || mfaSetupOpen)) {
+    return <main className="auth-screen"><section className="auth-card" style={{maxWidth:580}}>
+      <CloudForgeBrand />
+      <h1>{user.mfaEnabled ? "Replace lost authenticator" : "Set up multi-factor authentication"}</h1>
+      <p className="subtitle">{user.mfaEnabled
+        ? "You signed in with a one-time recovery code. Confirm your password, register a new authenticator, and save your replacement emergency codes."
+        : "Use an authenticator app to protect your organization. Recovery codes are shown only once."}</p>
+      {error&&<p role="alert" className="form-error">{error}</p>}
+      {mfaRecoveryCodes.length>0 ? <>
+        <h2>Save your one-time recovery codes</h2>
+        <p className="subtitle">Store these offline in a secure location. Each code can be used only once. Your previous sessions have been revoked.</p>
+        <textarea readOnly value={mfaRecoveryCodes.join("\n")} rows={10} style={{width:"100%"}} aria-label="One-time recovery codes"/>
+        <button className="primary-button" type="button" onClick={()=>{
+          setMfaRecoveryCodes([]);setUser(null);setMfaSetupOpen(false);setError("");
+        }}>I saved my codes — sign in again</button>
+      </> : mfaSecret ? <>
+        <p>Enter this key into an authenticator app:</p>
+        <code style={{wordBreak:"break-all",display:"block",padding:12}}>{mfaSecret}</code>
+        <p className="subtitle">Or open this URI in a compatible authenticator app:</p>
+        <input readOnly value={mfaSetupUrl} aria-label="Authenticator setup URI" onFocus={event=>event.currentTarget.select()}/>
+        <form onSubmit={event=>void finishMfaSetup(event)}>
+          <label>Six-digit code from your authenticator
+            <input required name="code" type="text" inputMode="numeric"
+              autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}/>
+          </label>
+          <button disabled={saving} className="primary-button" type="submit">Verify and enable MFA</button>
+        </form>
+      </> : <form onSubmit={event=>void startMfaSetup(event)}>
+        <label>Confirm your password
+          <input name="password" type="password" autoComplete="current-password" required maxLength={256}/>
+        </label>
+        <button disabled={saving} className="primary-button" type="submit">Start authenticator setup</button>
+      </form>}
+      {!mfaRequired && mfaRecoveryCodes.length===0 && <button type="button" className="secondary-button"
+        onClick={()=>{setMfaSetupOpen(false);setMfaSecret("");setError("");}}>Cancel</button>}
+    </section></main>;
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark"><Boxes size={18} /></span><span>cloud forge</span></div>
-        <div className="workspace-switcher"><span className="workspace-dot" /><span>Inventory workspace</span><ChevronDown size={14} /></div>
+        <div className="brand"><CloudForgeBrand /></div>
+        <div className="workspace-switcher"><span className="workspace-dot" /><span>Inventory workspace</span></div>
         <nav className="main-nav" aria-label="Main navigation">
-          <p className="nav-label">Available</p>
-          <button className="nav-item active"><Package size={17} /><span>Inventory</span><span className="nav-count">{items.length}</span></button>
-          <p className="nav-label nav-label-spaced">Live core modules</p>
-          <a className="nav-item" href="/operations"><ClipboardList size={17} /><span>Projects & engineering</span></a>
-          <a className="nav-item" href="/operations"><Wrench size={17} /><span>Production & field service</span></a>
-          <p className="nav-label nav-label-spaced">Future integrations</p>
-          {[["PLC live monitoring", Wrench], ["SOP builder", ClipboardList], ["Remote diagnostics", Truck]].map(([label, Icon]) => (
-            <button className="nav-item" key={label as string} disabled title="Not connected to backend yet">
-              <Icon size={17} /><span>{label as string}</span>
-            </button>
-          ))}
+          <p className="nav-label">Modules</p>
+          <span className="nav-item active" aria-current="page"><Package size={17} /><span>Inventory</span><span className="nav-count">{items.length}</span></span>
+          <Link className="nav-item" href="/operations"><ClipboardList size={17} /><span>Operations</span></Link>
+          {canOpenCustomers && <Link className="nav-item" href="/operations/customers"><Users size={17} /><span>Customers &amp; CRM</span></Link>}
+          <Link className="nav-item" href="/operations/phase3"><Truck size={17} /><span>Purchasing & planning</span></Link>
+          <Link className="nav-item" href="/operations/equipment"><Wrench size={17} /><span>Equipment & maintenance</span></Link>
+          <Link className="nav-item" href="/operations/plc-monitoring"><span>PLC Live Monitoring</span></Link>
+          <Link className="nav-item" href="/operations/sop"><span>SOP Builder</span></Link>
+          <Link className="nav-item" href="/operations/diagnostics"><span>Remote Diagnostics</span></Link>
         </nav>
         <div className="sidebar-footer">
           <div className="user-avatar">{user.displayName.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</div>
@@ -251,9 +415,15 @@ export default function InventoryWorkspace() {
         <header className="topbar">
           <div className="breadcrumbs"><span>Operations</span><span>/</span><strong>Inventory</strong></div>
           <div className="topbar-actions">
+            <OrganizationSwitcher />
             <span className="sync-status"><i />Connected</span>
             {user.role === "admin" && <button className="secondary-button compact-button" onClick={() => { setError(""); setModal("user"); }}><Users size={15} /> Add user</button>}
             {user.role === "admin" && <button className="secondary-button compact-button" onClick={() => void loadAccounts()}><Users size={15} /> Manage accounts</button>}
+            {user.role === "admin" && <Link href="/organization/members" className="secondary-button compact-button"><Users size={15} /> Organization Members</Link>}
+            {!user.mfaEnabled && <button className="secondary-button compact-button"
+              onClick={()=>setMfaSetupOpen(true)}><ShieldCheck size={15}/> Enable MFA</button>}
+            {user.mfaEnabled && user.mfaRecoveryAuthenticated && <button className="secondary-button compact-button"
+              onClick={()=>setMfaSetupOpen(true)}><ShieldCheck size={15}/> Replace lost authenticator</button>}
             <button className="icon-button" aria-label="Refresh inventory" onClick={() => void refreshItems().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Refresh failed."))}><RefreshCw size={17} /></button>
             <button className="icon-button mobile-signout" aria-label="Sign out" onClick={() => void signOut()} disabled={saving}><LogOut size={15} /></button>
           </div>
@@ -279,14 +449,19 @@ export default function InventoryWorkspace() {
               </select>
             </div>
             <div className="table-scroll"><table>
-              <thead><tr><th>Item</th><th>Category</th><th>Location / bin</th><th>On hand</th><th>Status</th><th>Updated</th></tr></thead>
+              <thead><tr><th>Item</th><th>Category</th><th>Location / bin</th><th>On hand</th><th>Status</th><th>Auto Reorder</th><th>Updated</th></tr></thead>
               <tbody>{visibleItems.map((item) => (
-                <tr className={selectedSku === item.sku ? "row-selected" : ""} key={`${item.sku}-${item.location}-${item.bin}`} onClick={() => { setMovements([]); setSelectedSku(item.sku); setError(""); }}>
-                  <td><div className="item-cell"><span className="item-thumb"><Package size={17} /></span><div><strong>{item.name}</strong><span>{item.sku}</span></div></div></td>
+                <tr className={selectedItem === item ? "row-selected" : ""} key={JSON.stringify([item.sku, item.location, item.bin])} onClick={() => showStock(item)}>
+                  <td><button type="button" className="item-cell stock-item-button"
+                    aria-label={`Open ${item.name}, ${item.location}, bin ${item.bin}`}
+                    onClick={(event) => { event.stopPropagation(); showStock(item); }}>
+                    <span className="item-thumb"><Package size={17} /></span><span><strong>{item.name}</strong><span>{item.sku}</span></span>
+                  </button></td>
                   <td><span className="category-tag">{item.category}</span></td>
                   <td><div className="location-cell"><span>{item.location}</span><small>{item.bin}</small></div></td>
                   <td><strong>{Number(item.onHand).toLocaleString()}</strong> <span className="unit">{item.unit}</span><small className="reorder-line">reorder at {Number(item.reorder).toLocaleString()}</small></td>
                   <td><span className={`status ${item.state.toLowerCase().replaceAll(" ", "-")}`}><i />{item.state}</span></td>
+                  <td><span className="category-tag">{item.autoReorderEnabled ? "Enabled" : "Disabled"}</span></td>
                   <td className="updated">{formatTime(item.updated)}</td>
                 </tr>
               ))}</tbody>
@@ -299,9 +474,45 @@ export default function InventoryWorkspace() {
       </section>
 
       {selectedItem && <aside className="detail-drawer" aria-label="Inventory item details">
-        <button className="modal-close drawer-close" onClick={() => { setSelectedSku(null); setMovements([]); }} aria-label="Close item details">×</button>
+        <button className="modal-close drawer-close" onClick={closeStock} aria-label="Close item details">×</button>
         <p className="eyebrow">Inventory item</p><h2>{selectedItem.name}</h2><span className="detail-sku">{selectedItem.sku}</span>
-        <div className="detail-facts"><span>Category<strong>{selectedItem.category}</strong></span><span>Location<strong>{selectedItem.location}</strong></span><span>Bin<strong>{selectedItem.bin}</strong></span><span>On hand<strong>{selectedItem.onHand} {selectedItem.unit}</strong></span><span>Reorder point<strong>{selectedItem.reorder} {selectedItem.unit}</strong></span></div>
+        <div className="detail-facts"><span>Category<strong>{selectedItem.category}</strong></span><span>Location<strong>{selectedItem.location}</strong></span><span>Bin<strong>{selectedItem.bin}</strong></span><span>On hand<strong>{selectedItem.onHand} {selectedItem.unit}</strong></span><span>Reorder point<strong>{selectedItem.reorder} {selectedItem.unit}</strong></span><span>Total across bins<strong>{selectedItem.totalOnHand} {selectedItem.unit}</strong></span></div>
+        {notice && <p role="status" className="workflow-note">{notice}</p>}
+        <section className="movement-history" aria-label="Automatic replenishment settings">
+          <h3>Auto Reorder</h3>
+          <p className="workflow-note">
+            {selectedItem.autoReorderEnabled ? "Enabled" : "Disabled"} ·
+            Auto Reorder creates a purchase request for approval; it never purchases automatically.
+            Disabling stops future suggestions and preserves existing records.
+          </p>
+          {canWrite ? <form key={selectedItem.sku} onSubmit={(event)=>void saveAutoReorder(event)}>
+            <label style={{display:"flex",alignItems:"center",gap:8}}>
+              <input type="checkbox" name="enabled" defaultChecked={selectedItem.autoReorderEnabled}/>
+              Enable Auto Reorder for this item
+            </label>
+            <div className="form-grid">
+              <label>Reorder point (total across bins)
+                <input type="number" name="reorderPoint" min="0" step="0.001" required defaultValue={selectedItem.reorder}/>
+              </label>
+              <label>Replenishment quantity
+                <input type="number" name="replenishQuantity" min="0" step="0.001" required defaultValue={selectedItem.autoReorderQuantity}/>
+              </label>
+            </div>
+            <div className="drawer-actions">
+              <button type="submit" className="primary-button" disabled={saving}>Save Auto Reorder</button>
+              <button type="button" className="secondary-button" disabled={saving}
+                onClick={()=>void checkReorderNow()}>Check reorder now</button>
+            </div>
+          </form> : <p>Only administrators and operators can update this setting.</p>}
+          {reorders.filter(request=>request.sku===selectedItem.sku).slice(0,4).map(request=>(
+            <article className="movement-entry" key={request.id}>
+              <strong>Purchase request · {request.quantity} {selectedItem.unit}</strong>
+              <span>{request.status} · {request.reference}</span>
+              <small>{new Date(request.createdAt).toLocaleString()}</small>
+            </article>
+          ))}
+          <p className="workflow-note">Review purchase requests in <Link href="/operations">Projects &amp; engineering / Purchasing</Link>.</p>
+        </section>
         {canWrite && <div className="drawer-actions"><button className="primary-button" onClick={() => { setMovementType("receipt"); setModal("movement"); }}><Plus size={15} /> Record movement</button></div>}
         <div className="movement-history"><h3>Movement history</h3>{movements.length ? movements.map((movement, index) => (
           <article className="movement-entry" key={`${movement.createdAt}-${index}`}>
@@ -311,7 +522,7 @@ export default function InventoryWorkspace() {
           </article>
         )) : <p className="empty-history">No movements recorded for this item.</p>}</div>
       </aside>}
-      {selectedItem && <button className="drawer-backdrop" aria-label="Close item details" onClick={() => { setSelectedSku(null); setMovements([]); }} />}
+      {selectedItem && <button className="drawer-backdrop" aria-label="Close item details" onClick={closeStock} />}
 
       {modal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
         <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">

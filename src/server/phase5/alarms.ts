@@ -117,29 +117,27 @@ export async function evaluateAlarms(
 export async function listAlarms(assetId: string, user: AuthenticatedUser) {
   return inTransaction(async (client) => {
     await requireAssetAccess(client, assetId, user);
-    const [rules, alarms] = await Promise.all([
-      client.query(
-        `SELECT r.id,r.name,r.condition,r.threshold,r.severity,r.enabled,r.debounce_samples AS "debounceSamples",
-                t.label AS "tagLabel",t.id AS "tagId"
-           FROM equipment_alarm_rules r JOIN asset_telemetry_tags t ON t.id=r.tag_id
-          WHERE r.asset_id=$1 ORDER BY r.created_at DESC LIMIT 200`,
-        [assetId],
-      ),
-      client.query(
-        `SELECT a.id,a.severity,a.triggered_at AS "triggeredAt",a.trigger_value AS "triggerValue",
-                a.acknowledged_at AS "acknowledgedAt",u.display_name AS "acknowledgedBy",
-                a.cleared_at AS "clearedAt",a.clear_value AS "clearValue",r.name,src.provider,
-                COALESCE((SELECT jsonb_agg(jsonb_build_object('action',e.action,'value',e.value,
-                  'at',e.occurred_at,'actor',COALESCE(actor.display_name,'Gateway: '||g.name)) ORDER BY e.occurred_at,e.id)
-                  FROM equipment_alarm_events e LEFT JOIN users actor ON actor.id=e.actor_id
-                  LEFT JOIN industrial_gateways g ON g.id=e.gateway_actor_id WHERE e.alarm_id=a.id),'[]'::jsonb) AS events
-           FROM equipment_alarms a JOIN equipment_alarm_rules r ON r.id=a.rule_id
-           JOIN asset_telemetry_sources src ON src.id=a.source_id
-           LEFT JOIN users u ON u.id=a.acknowledged_by
-          WHERE a.asset_id=$1 ORDER BY (a.cleared_at IS NULL) DESC,a.triggered_at DESC LIMIT 200`,
-        [assetId],
-      ),
-    ]);
+    const rules = await client.query(
+      `SELECT r.id,r.name,r.condition,r.threshold,r.severity,r.enabled,r.debounce_samples AS "debounceSamples",
+              t.label AS "tagLabel",t.id AS "tagId"
+         FROM equipment_alarm_rules r JOIN asset_telemetry_tags t ON t.id=r.tag_id
+        WHERE r.asset_id=$1 ORDER BY r.created_at DESC LIMIT 200`,
+      [assetId],
+    );
+    const alarms = await client.query(
+      `SELECT a.id,a.severity,a.triggered_at AS "triggeredAt",a.trigger_value AS "triggerValue",
+              a.acknowledged_at AS "acknowledgedAt",u.display_name AS "acknowledgedBy",
+              a.cleared_at AS "clearedAt",a.clear_value AS "clearValue",r.name,src.provider,
+              COALESCE((SELECT jsonb_agg(jsonb_build_object('action',e.action,'value',e.value,
+                'at',e.occurred_at,'actor',COALESCE(actor.display_name,'Gateway: '||g.name)) ORDER BY e.occurred_at,e.id)
+                FROM equipment_alarm_events e LEFT JOIN users actor ON actor.id=e.actor_id
+                LEFT JOIN industrial_gateways g ON g.id=e.gateway_actor_id WHERE e.alarm_id=a.id),'[]'::jsonb) AS events
+         FROM equipment_alarms a JOIN equipment_alarm_rules r ON r.id=a.rule_id
+         JOIN asset_telemetry_sources src ON src.id=a.source_id
+         LEFT JOIN users u ON u.id=a.acknowledged_by
+        WHERE a.asset_id=$1 ORDER BY (a.cleared_at IS NULL) DESC,a.triggered_at DESC LIMIT 200`,
+      [assetId],
+    );
     return { rules: rules.rows, alarms: alarms.rows };
   });
 }

@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { deductAvailableStock } from "@/server/inventory-allocation";
+import { evaluateAutoReorder } from "@/server/auto-reorder";
 import { audit, positive, requireUuid, shortText } from "./shared";
 
 type ServiceJob = { id: string; assigned_to: string | null; status: string; project_id: string | null };
@@ -100,8 +101,8 @@ export async function recordServicePart(jobId: string, body: Record<string, unkn
     const previous = await client.query<{
       id: string; service_job_id: string; item_id: string; action: string; location: string; bin: string; notes: string;
     }>(
-      "SELECT id,service_job_id,item_id,action,location,bin,notes FROM field_service_parts WHERE idempotency_key=$1",
-      [key],
+      "SELECT id,service_job_id,item_id,action,location,bin,notes FROM field_service_parts WHERE idempotency_key=$1 AND organization_id=$2",
+      [key,user.organizationId],
     );
     if (previous.rowCount) {
       const row = previous.rows[0];
@@ -119,8 +120,8 @@ export async function recordServicePart(jobId: string, body: Record<string, unkn
 
     if (job.status === "completed") throw new HttpError(409, "JOB_CLOSED", "Parts cannot be recorded on a completed work order.");
     const item = await client.query<{ id: string }>(
-      "SELECT id FROM inventory_items WHERE sku=$1 AND is_active=true",
-      [sku],
+      "SELECT id FROM inventory_items WHERE sku=$1 AND organization_id=$2 AND is_active=true FOR UPDATE",
+      [sku,user.organizationId],
     );
     if (!item.rowCount) throw new HttpError(404, "ITEM_NOT_FOUND", "Active inventory item not found.");
     let movement: { id: string };
@@ -134,6 +135,7 @@ export async function recordServicePart(jobId: string, body: Record<string, unkn
         [item.rows[0].id, quantity, location, bin, `Field service ${jobId}`, user.id, `service-part:${key}`],
       );
       movement = result.rows[0];
+      await evaluateAutoReorder(client,user.organizationId,item.rows[0].id,user.id);
     } else {
       const used = await client.query<{ available: boolean }>(
         "SELECT COALESCE(SUM(CASE WHEN action='used' THEN quantity ELSE -quantity END),0)>=$1::numeric AS available " +
@@ -182,8 +184,28 @@ export async function recordServiceUpdate(jobId: string, body: Record<string, un
   if (type !== "status" && body.status !== undefined && body.status !== null) {
     throw new HttpError(400, "INVALID_STATUS", "Status can only be set by a status update.");
   }
+  const key = body.idempotencyKey === undefined ? null : shortText(body.idempotencyKey, "idempotencyKey", 128);
+  if (key !== null && key.length < 8) {
+    throw new HttpError(400, "INVALID_KEY", "An idempotency key of at least 8 characters is required.");
+  }
   return inTransaction(async (client) => {
     const job = await requireServiceAccess(client, jobId, user, true);
+    if (key !== null) {
+      const previous = await client.query<{
+        id: string; update_type: string; status: string | null; notes: string; actor_id: string;
+      }>(
+        "SELECT id,update_type,status,notes,actor_id FROM field_service_updates " +
+          "WHERE organization_id=$1 AND service_job_id=$2 AND idempotency_key=$3",
+        [user.organizationId, jobId, key],
+      );
+      const update = previous.rows[0];
+      if (update) {
+        if (update.update_type !== type || update.status !== status || update.notes !== notes || update.actor_id !== user.id) {
+          throw new HttpError(409, "KEY_REUSED", "The idempotency key was already used for a different service update.");
+        }
+        return { id: update.id, status, replayed: true };
+      }
+    }
     if (type === "status") {
       const allowed: Record<string, string[]> = {
         open: ["scheduled", "in_progress"],
@@ -198,13 +220,14 @@ export async function recordServiceUpdate(jobId: string, body: Record<string, un
       throw new HttpError(409, "JOB_CLOSED", "Completed work orders cannot be updated.");
     }
     const result = await client.query<{ id: string }>(
-      "INSERT INTO field_service_updates(service_job_id,update_type,status,notes,actor_id) VALUES($1,$2,$3,$4,$5) RETURNING id",
-      [jobId, type, status, notes, user.id],
+      "INSERT INTO field_service_updates(service_job_id,update_type,status,notes,actor_id,idempotency_key) " +
+        "VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+      [jobId, type, status, notes, user.id, key],
     );
     await audit(client, user, `field_service.${type}`, "field_service_job", jobId, {
       updateId: result.rows[0].id, status, notes,
     });
-    return { id: result.rows[0].id, status };
+    return { id: result.rows[0].id, status, replayed: false };
   });
 }
 

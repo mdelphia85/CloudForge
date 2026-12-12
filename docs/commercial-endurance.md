@@ -1,0 +1,42 @@
+# PostgreSQL 18.7 endurance qualification
+
+The dedicated GitHub workflow runs on the explicit
+`qualification/cloudforge-endurance` ref in the public CloudForge repository.
+A release engineer starts it by pushing the reviewed candidate SHA to that
+ref without force. Ordinary PR CI does not start an endurance run. Use the
+standard public Linux runner, with a 150-minute job limit.
+
+The job builds the exact SHA, starts the candidate PostgreSQL 18.7 image,
+checks post-build disk space, and performs a 30-second HTTP pilot. The measured
+run uses a fresh database schema, two signed synthetic licenses, the restricted
+application role, and 50 clients. It warms up for a minute, runs for two measured
+one-hour windows, and restarts the standalone application between windows.
+The restart time is recorded separately. A 2 GiB free-disk floor ends the run
+early with a failure result.
+
+Inventory receipts are bounded to one successful receipt per tenant per
+15 seconds. The workload also checks duplicate rejection, unauthorized tenant
+switch rejection, project and inventory isolation, and maintenance scheduling.
+It reads purchasing, engineering documents, production resources, service,
+reporting, administration options and session tenant selection. It reconciles
+stock, movement counts and exactly one scheduled work order per synthetic plan.
+
+The artifact retains application logs, response latency and throughput,
+reconciliation, PostgreSQL connections and lock waits, database and WAL bytes,
+disk measurements, application CPU and RSS, and pool acquisition latency.
+The probe is loaded only in the disposable standalone application. The test
+uses the existing guarded database setup. A refused diagnostic or incomplete
+window fails the run. Neither the pilot nor a partial run qualifies as two
+hours or establishes production capacity.
+
+For local development, set the test database URL to a fresh guarded test
+database with PostgreSQL 18.7. Build the standalone app and copy its static and
+public assets as shown in the workflow. Select the single endurance test in
+the integration suite. Set `CLOUDFORGE_ENDURANCE_PILOT=true` and a duration
+between 10 and 120 seconds for a pilot. Set a separate evidence directory.
+The longer workflow additionally requires at least 6 GiB free after build.
+
+The current workload covers bounded inventory writes and maintenance
+scheduling alongside reads from other modules. Gateway ingestion, deliberate
+database outage during load and production-equivalent topology require
+separate qualification.
