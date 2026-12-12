@@ -33,14 +33,14 @@ const records = new Map([
   ["Purchasing", { text: "Browser test stock", projectCode: "BROWSER", values: { quantity: "2" }, selects: { project_id: projectLabel, sku: stockLabel } }],
   ["Field service", { text: "Browser field service job", values: { title: "Browser field service job" }, selects: { project_id: projectLabel, asset_id: assetLabel } }],
 ]);
-function authenticatorCode(uri) {
+function authenticatorCode(uri, offset = 0) {
   const secret = new URL(uri).searchParams.get("secret");
   assert.match(secret, /^[A-Z2-7]+$/);
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = [...secret].map(character => alphabet.indexOf(character).toString(2).padStart(5, "0")).join("");
   const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(byte => Number.parseInt(byte, 2)));
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + offset));
   const hash = createHmac("sha1", key).update(counter).digest();
   return String((hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
@@ -248,6 +248,90 @@ async function verifyCustomerAgreementBrand(adminContext) {
   }
 }
 
+async function verifyCustomerQuotePortal(adminContext) {
+  const writerContext = await browser.newContext({ viewport: { width:1280,height:900 } });
+  const customerContext = await browser.newContext({ viewport: { width:390,height:844 } });
+  const approver = await adminContext.newPage();
+  try {
+    const writer = await writerContext.newPage();
+    await signIn(writer,"operator@browser.example.test",password);
+    await writer.goto(origin+"/operations/customers");
+    await writer.getByRole("button",{name:"Browser qualification customer",exact:true}).click();
+    await writer.getByRole("button",{name:"New quote",exact:true}).click();
+    await writer.getByLabel("Quote number",{exact:true}).fill("BROWSER-PUBLIC-QUOTE");
+    await writer.getByLabel("Quote title",{exact:true}).fill("Synthetic service quote");
+    await writer.getByLabel("Currency code",{exact:true}).fill("USD");
+    await writer.getByLabel("Valid through (UTC)",{exact:true}).fill(new Date(Date.now()+7*86_400_000).toISOString().slice(0,10));
+    await writer.getByLabel("Internal quote notes",{exact:true}).fill("Fixture staff-only margin");
+    await writer.getByLabel("Customer-facing quote terms",{exact:true}).fill("Synthetic scope and equipment inspection.");
+    await writer.getByLabel("Description",{exact:true}).fill("Inspection");
+    await writer.getByLabel("Quantity",{exact:true}).fill("3");
+    await writer.getByLabel("Unit price",{exact:true}).fill("10.25");
+    await writer.getByRole("button",{name:"Save draft",exact:true}).click();
+    await writer.getByRole("heading",{name:"BROWSER-PUBLIC-QUOTE · Synthetic service quote",exact:true}).waitFor();
+
+    await approver.goto(origin+"/operations/customers");
+    await approver.getByRole("button",{name:"Browser qualification customer",exact:true}).click();
+    await approver.getByRole("button",{name:"Approve quote",exact:true}).click();
+    await approver.getByRole("button",{name:"Share quote with customer",exact:true}).click();
+    await approver.getByRole("button",{name:"Publish quote",exact:true}).click();
+    await approver.getByText("Revision 1 shared in the customer portal.",{exact:true}).waitFor();
+    const email = "quote-recipient@browser.example.test";
+    await approver.getByLabel("Dedicated customer email",{exact:true}).fill(email);
+    await approver.getByRole("button",{name:"Create portal invitation",exact:true}).click();
+    const inviteLink = await approver.getByLabel("One-time invitation link",{exact:true}).inputValue();
+    assert.ok(inviteLink);
+    const token = new URLSearchParams(new URL(inviteLink).hash.slice(1)).get("token");
+    const send = (path,data) => customerContext.request.post(origin+path,{data,headers:{Origin:origin}});
+    assert.equal((await send("/api/organization-invitations/accept",{token,password,displayName:"Quote recipient fixture"})).status(),201);
+    assert.equal((await send("/api/auth/login",{email,password})).status(),200);
+    const setup = await send("/api/auth/mfa/setup",{password});
+    assert.equal(setup.status(),200);
+    const { otpauthUrl } = await setup.json();
+    assert.equal((await send("/api/auth/mfa/verify",{code:authenticatorCode(otpauthUrl)})).status(),200);
+    assert.equal((await send("/api/auth/login",{email,password,mfaCode:authenticatorCode(otpauthUrl,1)})).status(),200);
+
+    const portal = await customerContext.newPage();
+    await portal.goto(origin+"/portal");
+    const quotes = portal.getByRole("region",{name:"Shared quotes"});
+    await quotes.getByText("Total USD 30.75",{exact:true}).waitFor();
+    await quotes.getByText("Synthetic scope and equipment inspection.",{exact:true}).waitFor();
+    assert.equal(await quotes.getByText("Fixture staff-only margin",{exact:true}).count(),0);
+    const accept = quotes.getByRole("button",{name:"Accept quote",exact:true});
+    await auditBrandControls(portal,quotes);
+    await captureCompactBrand(portal,"customer-portal-shared-quote","CloudForge Customer Portal",accept);
+    const reject = quotes.getByRole("button",{name:"Reject quote",exact:true});
+    await accept.focus();
+    await portal.keyboard.press("Tab");
+    assert.ok(await reject.evaluate(button => button === document.activeElement && button.matches(":focus-visible")));
+    await portal.keyboard.press("Shift+Tab");
+    await portal.keyboard.press("Enter");
+    const confirmDecision = quotes.getByRole("button",{name:"Confirm acceptance",exact:true});
+    let receipt;
+    await portal.route("**/api/customer-portal/quotes",async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const sent = await route.fetch();
+      assert.equal(sent.status(),200);
+      receipt = await sent.json();
+      await route.abort();
+    },{times:1});
+    await confirmDecision.click();
+    await quotes.getByRole("alert").waitFor();
+    const replay = portal.waitForResponse(response => response.url().endsWith("/api/customer-portal/quotes") &&
+      response.request().method()==="POST");
+    await confirmDecision.click();
+    assert.deepEqual(await (await replay).json(),receipt);
+    await quotes.getByRole("status").filter({hasText:"Quote BROWSER-PUBLIC-QUOTE accepted."}).waitFor();
+    await portal.reload();
+    await quotes.getByText("Revision 1 · accepted",{exact:true}).waitFor();
+    assert.equal(await quotes.getByRole("button",{name:"Accept quote",exact:true}).count(),0);
+  } finally {
+    await approver.close();
+    await writerContext.close();
+    await customerContext.close();
+  }
+}
+
 async function completeAuthenticatorSetup(page, surface, heading) {
   await page.getByLabel("Confirm your password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Start authenticator setup", exact: true }).click();
@@ -440,7 +524,10 @@ try {
           await accountForm.waitFor({ state: "hidden" });
           if (accountRole === "viewer") viewerId = user.id;
         }
-        if (screenshots) await verifyCustomerAgreementBrand(context);
+        if (screenshots) {
+          await verifyCustomerAgreementBrand(context);
+          await verifyCustomerQuotePortal(context);
+        }
       }
       if (role === "operator") {
         await add.click();

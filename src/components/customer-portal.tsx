@@ -19,6 +19,13 @@ type PortalData = {
   diagnostics: { id: string; asset_tag: string; scope: "read_only" | "elevated"; status: string; created_at: string; expires_at: string | null }[];
 };
 type Enrollment = { secret: string; otpauthUrl: string };
+type PublishedQuote = {
+  id: string; quote_number: string; revision: number; title: string; currency: string; valid_until: string;
+  terms: string; status: "approved" | "accepted" | "rejected" | "expired"; total: string;
+  lines: { position: number; description: string; quantity: string; unit_price: string; discount_percent: string; line_total: string }[];
+};
+type QuotePage = { quotes: PublishedQuote[]; nextQuote: string | null };
+type QuoteOutcome = "accepted" | "rejected";
 
 const panel = "min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
 const button = "rounded border border-teal-800 bg-white px-3 py-2 text-sm font-semibold text-teal-900 disabled:opacity-50";
@@ -33,6 +40,94 @@ async function request<T>(url: string, data?: object) {
   const value = await response.json();
   if (!response.ok) throw new Error(value.error ?? "Unable to complete the request.");
   return value as T;
+}
+
+const portalQuotesUrl = "/api/customer-portal/quotes";
+
+function PortalQuotes() {
+  const [page,setPage] = useState<QuotePage>();
+  const [cursor,setCursor] = useState<string|null>(null);
+  const [selection,setSelection] = useState<{ id:string; outcome:QuoteOutcome }>();
+  const [notice,setNotice] = useState("");
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void request<QuotePage>(portalQuotesUrl).then(value => {
+      if (active) setPage(value);
+    }, reason => {
+      if (active) setError(reason instanceof Error ? reason.message : "Unable to load shared quotes.");
+    });
+    return () => { active = false; };
+  },[]);
+
+  async function reload(after: string | null) {
+    try {
+      setPage(await request<QuotePage>(after ? portalQuotesUrl+`?after=${encodeURIComponent(after)}` : portalQuotesUrl));
+      setCursor(after);
+    } catch (reason) {
+      setPage(undefined);
+      throw reason;
+    }
+  }
+
+  async function changePage(after: string | null) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setSelection(undefined);
+    try { await reload(after); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to load shared quotes."); }
+    finally { setBusy(false); }
+  }
+
+  async function decide(quote: PublishedQuote, outcome: QuoteOutcome) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request(portalQuotesUrl,{quoteId:quote.id,revision:quote.revision,outcome});
+      setSelection(undefined);
+      setNotice(`Quote ${quote.quote_number} ${outcome}.`);
+      await reload(cursor);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to record the decision.");
+    } finally { setBusy(false); }
+  }
+
+  return <section className={panel+" space-y-3 md:col-span-2"} aria-labelledby="portal-quotes-heading">
+    <h3 id="portal-quotes-heading" className="font-semibold">Shared quotes</h3>
+    {error && <p role="alert" className="break-words text-red-800">{error}</p>}
+    {notice && <p role="status" className="break-words text-teal-900">{notice}</p>}
+    {!page && !error && <p role="status">Loading shared quotes…</p>}
+    {page && !page.quotes.length && <p>No shared quotes on this page.</p>}
+    {page?.quotes.map(quote => <article key={quote.id} className="min-w-0 space-y-2 border-t border-slate-200 pt-3 text-sm">
+      <h4 className="break-words font-semibold">{quote.quote_number} · {quote.title}</h4>
+      <p>Revision {quote.revision} · {quote.status==="approved" ? "Awaiting your decision" : quote.status}</p>
+      <p>Valid through {quote.valid_until} (UTC)</p>
+      <ul className="space-y-1">{quote.lines.map(line => <li key={line.position} className="break-words">
+        {line.description} · {line.quantity} × {quote.currency} {line.unit_price} · {line.discount_percent}% discount · {quote.currency} {line.line_total}
+      </li>)}</ul>
+      <p className="break-words font-semibold">Total {quote.currency} {quote.total}</p>
+      <p className="whitespace-pre-wrap break-words">{quote.terms}</p>
+      {quote.status==="approved" && (selection?.id===quote.id ? (
+        <form className="space-y-2" onSubmit={event => { event.preventDefault(); void decide(quote,selection.outcome); }}>
+          <p>{selection.outcome==="accepted" ? "Accept" : "Reject"} revision {quote.revision} of {quote.quote_number}?</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} disabled={busy}>{selection.outcome==="accepted" ? "Confirm acceptance" : "Confirm rejection"}</button>
+            <button type="button" className={button} disabled={busy} onClick={() => setSelection(undefined)}>Cancel decision</button>
+          </div>
+        </form>
+      ) : <div className="flex flex-wrap gap-2">
+        <button className={button} disabled={busy} onClick={() => setSelection({id:quote.id,outcome:"accepted"})}>Accept quote</button>
+        <button className={button} disabled={busy} onClick={() => setSelection({id:quote.id,outcome:"rejected"})}>Reject quote</button>
+      </div>)}
+    </article>)}
+    <div className="flex flex-wrap gap-2">
+      <button className={button} disabled={busy} onClick={() => void changePage(null)}>{cursor ? "First quote page" : "Refresh quotes"}</button>
+      {page?.nextQuote && <button className={button} disabled={busy} onClick={() => void changePage(page.nextQuote)}>Next quote page</button>}
+    </div>
+  </section>;
 }
 
 export default function CustomerPortal() {
@@ -220,6 +315,7 @@ export default function CustomerPortal() {
               {portal.nextAgreement && <button className={button} disabled={busy} onClick={() => void run(() => loadPortal(portal.nextAgreement))}>Next agreement page</button>}
             </div>
           </section>
+          <PortalQuotes />
         </div>
       </>}
     </div>

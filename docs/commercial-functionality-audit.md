@@ -419,3 +419,12 @@ inventory remains 99 handler files, 139 methods, 13 pages and eight
 gateway interfaces. Eight handler files, 14 methods and two complete
 module lifecycles now have isolated qualification. Full Field Service
 and production-equivalent qualification remain open.
+
+Migration 045 adds GET and POST methods on a single customer portal quote
+handler. The inventory is 100 handler files, 141 HTTP methods, 13
+application pages and eight gateway interfaces. PostgreSQL fixtures,
+standalone Chromium and a scoped encrypted restore exercise publication,
+customer acceptance and the resulting Field Service conversion. Customer
+portal module qualification remains open. The previously qualified eight
+handlers, 14 methods and two isolated module lifecycles retain their
+existing scope.

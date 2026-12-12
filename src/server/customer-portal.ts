@@ -78,6 +78,85 @@ export async function getPortal(user: AuthenticatedUser, agreementsAfter: string
   });
 }
 
+export async function getPortalQuotes(user: AuthenticatedUser, after: string | null) {
+  if (after !== null && !/^[A-Z0-9][A-Z0-9._-]{1,39}$/.test(after)) {
+    throw new HttpError(400,"INVALID_QUOTE_CURSOR","Choose a valid quote page.");
+  }
+  return inTransaction(async client => {
+    const account = await requirePortalGrant(client,user);
+    const limit = 20;
+    const { rows } = await client.query<{ quote_number: string }>(
+      `WITH page AS (
+         SELECT q.id,q.organization_id,q.customer_id,q.quote_number,q.portal_revision,q.status
+         FROM customer_quotes q
+         WHERE q.organization_id=$1 AND q.customer_id=$2 AND q.portal_revision IS NOT NULL
+           AND ($3::text IS NULL OR q.quote_number>$3)
+         ORDER BY q.quote_number LIMIT $4
+       )
+       SELECT q.id,q.quote_number,q.portal_revision AS revision,r.title,r.currency,r.valid_until::text,r.portal_terms AS terms,
+         CASE WHEN q.status='approved' AND r.valid_until<(clock_timestamp() AT TIME ZONE 'UTC')::date
+           THEN 'expired' ELSE q.status END AS status,
+         amounts.total,amounts.lines
+       FROM page q
+       JOIN customer_quote_revisions r ON (r.organization_id,r.customer_id,r.quote_id,r.revision)
+         =(q.organization_id,q.customer_id,q.id,q.portal_revision)
+       CROSS JOIN LATERAL (
+         SELECT sum(l.line_total)::text AS total,
+           jsonb_agg(jsonb_build_object('position',l.position,'description',l.description,'quantity',l.quantity::text,
+             'unit_price',l.unit_price::text,'discount_percent',l.discount_percent::text,'line_total',l.line_total::text)
+             ORDER BY l.position) AS lines
+         FROM customer_quote_lines l
+         WHERE (l.organization_id,l.customer_id,l.quote_id,l.revision)=(r.organization_id,r.customer_id,r.quote_id,r.revision)
+       ) amounts
+       ORDER BY q.quote_number`,[user.organizationId,account.id,after,limit+1],
+    );
+    const quotes = rows.slice(0,limit);
+    return { quotes, nextQuote:rows.length > limit ? quotes[limit-1].quote_number : null };
+  });
+}
+
+export async function decidePortalQuote(user: AuthenticatedUser, body: Record<string, unknown>) {
+  const quoteId = requireUuid(body.quoteId,"Quote");
+  const revision = body.revision;
+  const outcome = body.outcome;
+  if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1 || revision > 20 ||
+      (outcome !== "accepted" && outcome !== "rejected")) {
+    throw new HttpError(400,"INVALID_QUOTE_DECISION","Choose a valid quote revision and decision.");
+  }
+  return inTransaction(async client => {
+    const account = await requirePortalGrant(client,user);
+    const scope = [user.organizationId,account.id,quoteId,revision];
+    const quote = await client.query(
+      `SELECT id FROM customer_quotes WHERE organization_id=$1 AND customer_id=$2 AND id=$3
+         AND portal_revision=$4 FOR UPDATE`,scope,
+    );
+    if (!quote.rowCount) throw new HttpError(404,"QUOTE_NOT_FOUND","Published quote revision not found.");
+    const { rows: [decision] } = await client.query<{ id: string; actor_id: string; outcome: string }>(
+      `SELECT id,actor_id,outcome FROM customer_quote_portal_decisions
+       WHERE organization_id=$1 AND customer_id=$2 AND quote_id=$3 AND revision=$4`,scope,
+    );
+    if (decision?.actor_id === user.id && decision.outcome === outcome) return { id:decision.id,outcome };
+    const updated = await client.query(
+      `UPDATE customer_quotes q SET status=$5
+       FROM customer_quote_revisions r
+       WHERE (q.organization_id,q.customer_id,q.id,q.portal_revision)=($1,$2,$3,$4)
+         AND (r.organization_id,r.customer_id,r.quote_id,r.revision)=($1,$2,$3,$4)
+         AND q.status='approved' AND r.valid_until>=(clock_timestamp() AT TIME ZONE 'UTC')::date`,[...scope,outcome],
+    );
+    if (!updated.rowCount) throw new HttpError(409,"QUOTE_UNAVAILABLE","This quote is expired or already has a decision.");
+    const { rows: [receipt] } = await client.query<{ id: string }>(
+      `INSERT INTO customer_quote_portal_decisions(organization_id,customer_id,quote_id,revision,actor_id,outcome)
+       VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[...scope,user.id,outcome],
+    );
+    await client.query(
+      `UPDATE customer_quotes SET decision_reference=$4 WHERE organization_id=$1 AND customer_id=$2 AND id=$3`,
+      [...scope.slice(0,3),`Customer portal decision ${receipt.id}`],
+    );
+    await audit(client,user,`customer.quote.${outcome}`,"customer",account.id,{ quoteId,revision,receiptId:receipt.id,source:"customer_portal" });
+    return { id:receipt.id,outcome };
+  });
+}
+
 type PublishedDocument = { agreementId: string; publication: number; fileId: string };
 const publishedDocumentScope = `
   FROM customer_agreements a JOIN customer_agreement_portal_files pf

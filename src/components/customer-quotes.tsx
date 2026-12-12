@@ -4,11 +4,13 @@ import { useRef, useState, type FormEvent } from "react";
 
 type Line = { description: string; quantity: string; unit_price: string; discount_percent: string; line_total?: string };
 export type QuoteRevision = {
-  revision: number; title: string; status_notes: string; currency: string; valid_until: string;
+  revision: number; title: string; status_notes: string; portal_terms: string | null; currency: string; valid_until: string;
   created_by: string; expired?: boolean; total?: string; lines: Line[] | null;
 };
 export type CustomerQuote = {
   id: string; quote_number: string; current_revision: number; status: string;
+  portal_revision: number | null;
+  was_shared: boolean;
   project_id: string | null; service_job_id: string | null; decision_reference: string; revisions: QuoteRevision[];
 };
 type Props = {
@@ -16,6 +18,7 @@ type Props = {
   opportunities: { id: string; title: string }[];
   customerId: string;
   actorId: string;
+  customerActive: boolean;
   editable: boolean;
   isAdmin: boolean;
   canCreateProject: boolean;
@@ -29,12 +32,13 @@ const button = "rounded border border-teal-800 bg-white px-3 py-2 text-sm font-s
 const control = "mt-1 block w-full min-w-0 rounded border border-slate-500 p-2 text-sm";
 const blank = { description: "", quantity: "1", unit_price: "", discount_percent: "0" };
 
-export default function CustomerQuotes({ quotes, opportunities, customerId, actorId, editable, isAdmin, canCreateProject, serviceEquipment, busy, save }: Props) {
+export default function CustomerQuotes({ quotes, opportunities, customerId, actorId, customerActive, editable, isAdmin, canCreateProject, serviceEquipment, busy, save }: Props) {
   const [editor, setEditor] = useState<{ quote?: CustomerQuote; previous?: QuoteRevision }>();
   const [lines, setLines] = useState<(Line & { key: number })[]>([]);
   const [selected, setSelected] = useState<{ quote: string; detail: QuoteRevision }>();
   const [historyError, setHistoryError] = useState("");
   const [historyPending, setHistoryPending] = useState(false);
+  const [sharing, setSharing] = useState<string>();
   const lineKey = useRef(0);
 
   function edit(quote?: CustomerQuote) {
@@ -89,7 +93,8 @@ export default function CustomerQuotes({ quotes, opportunities, customerId, acto
         <label>Quote title<input className={control} name="title" required maxLength={200} defaultValue={editor.previous?.title} /></label>
         <label>Currency code<input className={control} name="currency" required minLength={3} maxLength={3} defaultValue={editor.previous?.currency} /></label>
         <label>Valid through (UTC)<input className={control} name="valid_until" type="date" required defaultValue={editor.previous?.valid_until} /></label>
-        <label>Quote terms<textarea className={control} name="notes" rows={2} maxLength={4000} defaultValue={editor.previous?.status_notes} /></label>
+        <label>Internal quote notes<textarea className={control} name="notes" rows={2} maxLength={4000} defaultValue={editor.previous?.status_notes} /></label>
+        <label>Customer-facing quote terms<textarea className={control} name="portal_terms" rows={3} minLength={2} maxLength={4000} defaultValue={editor.previous?.portal_terms ?? ""} /></label>
       </div>
       {lines.map((line, index) => <fieldset key={line.key} className="grid gap-3 rounded border border-slate-300 p-3 sm:grid-cols-2">
         <legend className="px-1 text-sm font-semibold">Quote line {index + 1}</legend>
@@ -111,9 +116,13 @@ export default function CustomerQuotes({ quotes, opportunities, customerId, acto
       const current = quote.revisions[0];
       const action = (quote_action: string, fields: object = {}) =>
         save({ quote_action, id: quote.id, revision: quote.current_revision, ...fields });
+      const canShare = editable && isAdmin && customerActive && quote.status === "approved" && !current.expired
+        && Boolean(current.portal_terms) && !quote.was_shared;
       return <article className="space-y-2 border-t border-slate-300 py-3" key={quote.id}>
         <h4 className="break-words font-semibold">{quote.quote_number} · {current.title}</h4>
         <p className="text-sm">Revision {current.revision} · {current.expired && ["draft","approved"].includes(quote.status) ? "expired" : quote.status} · {current.currency} {current.total}</p>
+        {quote.portal_revision && <p className="text-sm">Revision {quote.portal_revision} shared in the customer portal.</p>}
+        {quote.was_shared && !quote.portal_revision && <p className="text-sm">This revision was withdrawn.</p>}
         {quote.decision_reference && <p className="break-words text-sm">Recorded customer reference: {quote.decision_reference}</p>}
         {quote.project_id && <p className="text-sm">Created project appears in this customer’s project history.</p>}
         {quote.service_job_id && <p className="text-sm">Created job appears in this customer’s field service history.</p>}
@@ -122,7 +131,24 @@ export default function CustomerQuotes({ quotes, opportunities, customerId, acto
           {editable && quote.status !== "accepted" && quote.current_revision < 20 && <button className={button} onClick={() => edit(quote)}>Revise quote</button>}
           {editable && isAdmin && quote.status === "draft" && !current.expired && current.created_by !== actorId &&
             <button className={button} onClick={() => void action("approve")}>Approve quote</button>}
+          {canShare &&
+            <button className={button} disabled={busy} onClick={() => setSharing(quote.id)}>Share quote with customer</button>}
+          {editable && isAdmin && quote.portal_revision &&
+            <button className={button} disabled={busy} onClick={() => {
+              if (window.confirm(`Withdraw ${quote.quote_number} revision ${quote.portal_revision} from the customer portal?`)) void action("withdraw_portal");
+            }}>Withdraw shared quote</button>}
         </div>
+        {sharing === quote.id && canShare && <form className="space-y-2" onSubmit={event => {
+          event.preventDefault();
+          void action("publish_portal").then(saved => { if (saved) setSharing(undefined); });
+        }}>
+          <p className="text-sm">The portal will show the approved title, line items, prices and terms for revision {current.revision}.</p>
+          <p className="whitespace-pre-wrap break-words text-sm">{current.portal_terms}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} disabled={busy}>Publish quote</button>
+            <button type="button" className={button} onClick={() => setSharing(undefined)}>Cancel sharing</button>
+          </div>
+        </form>}
         {editable && isAdmin && quote.status === "approved" && !current.expired && <form className="space-y-2" onSubmit={event => {
           event.preventDefault();
           const data = Object.fromEntries(new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter));
@@ -158,6 +184,7 @@ export default function CustomerQuotes({ quotes, opportunities, customerId, acto
           <h5 className="font-semibold">Revision {selected.detail.revision} · {selected.detail.title}</h5>
           <p>Valid through {selected.detail.valid_until} (UTC)</p>
           {selected.detail.status_notes && <p className="whitespace-pre-wrap break-words">{selected.detail.status_notes}</p>}
+          {selected.detail.portal_terms && <p className="mt-2 whitespace-pre-wrap break-words">Customer-facing terms: {selected.detail.portal_terms}</p>}
           <ul className="mt-2 space-y-1">{selected.detail.lines?.map((line, index) => <li key={index} className="break-words">
             {line.description} · {line.quantity} × {selected.detail.currency} {line.unit_price} · {line.discount_percent}% discount · {selected.detail.currency} {line.line_total}
           </li>)}</ul>

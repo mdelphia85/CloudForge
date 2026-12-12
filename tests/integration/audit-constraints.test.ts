@@ -206,6 +206,7 @@ describe("migrations", () => {
       "042_diagnostic_customer_scope.sql",
       "043_customer_agreement_deadline_acknowledgements.sql",
       "044_equipment_downtime_replay.sql",
+      "045_customer_quote_portal.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -222,7 +223,8 @@ describe("migrations", () => {
       "customer_agreement_deadline_acknowledgements", "customer_agreement_portal_files",
       "customer_agreement_publications", "customer_agreement_revisions", "customer_agreements",
       "customer_contacts", "customer_facilities", "customer_opportunities", "customer_portal_accounts",
-      "customer_quote_lines", "customer_quote_revisions", "customer_quotes", "customers",
+      "customer_quote_lines", "customer_quote_portal_decisions", "customer_quote_publications",
+      "customer_quote_revisions", "customer_quotes", "customers",
       "diagnostic_notes", "diagnostic_requests", "diagnostic_settings",
       "engineering_assets", "engineering_bom_lines",
       "engineering_bom_revision_lines", "engineering_bom_revisions", "engineering_change_approvals",
@@ -253,6 +255,7 @@ describe("migrations", () => {
       "asset_telemetry_samples_tag_time_idx", "asset_downtime_events_asset_time_idx",
       "maintenance_plans_due_idx", "maintenance_work_orders_asset_idx",
       "diagnostic_requests_asset", "diagnostic_requests_actor", "sop_asset_retrieval",
+      "customer_quotes_portal_list",
     ]) {
       expect(names).toContain(expected);
     }

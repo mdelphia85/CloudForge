@@ -174,7 +174,14 @@ try {
         JOIN customer_opportunities o ON (o.organization_id,o.customer_id,o.id)=(q.organization_id,q.customer_id,q.opportunity_id)
         JOIN projects p ON p.organization_id=q.organization_id AND p.id=q.project_id AND p.customer_id=q.customer_id
         JOIN field_service_jobs s ON s.organization_id=q.organization_id AND s.id=q.service_job_id
-       WHERE q.quote_number='AIRGAP-QUOTE' AND q.status='accepted' AND o.stage='won' AND p.code='AIRGAP-QUOTE-PROJECT' AND s.status='completed';`,
+        JOIN customer_quote_portal_decisions d ON (d.organization_id,d.customer_id,d.quote_id,d.revision)
+          =(q.organization_id,q.customer_id,q.id,q.portal_revision)
+        JOIN customer_quote_publications publication ON (publication.organization_id,publication.customer_id,publication.quote_id,publication.revision)
+          =(d.organization_id,d.customer_id,d.quote_id,d.revision)
+        JOIN customer_portal_accounts a ON (a.organization_id,a.customer_id,a.user_id)=(d.organization_id,d.customer_id,d.actor_id)
+       WHERE q.quote_number='AIRGAP-QUOTE' AND q.portal_revision=2 AND q.status='accepted'
+         AND d.outcome='accepted' AND q.decision_reference='Customer portal decision '||d.id::text
+         AND o.stage='won' AND p.code='AIRGAP-QUOTE-PROJECT' AND s.status='completed';`,
     restored), "1");
     assert.equal(sql(`
       SELECT count(*) FROM field_service_jobs s JOIN customers c

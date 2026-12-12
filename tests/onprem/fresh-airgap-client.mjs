@@ -65,6 +65,8 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   const quoteChange = (status, cookie, body) => request(customerPath, status, { action: "quote", ...body }, cookie, "PATCH");
   const proposal = {
     title: "Offline service proposal", currency: "USD", valid_until: "2099-12-31",
+    notes: "Internal cost calculation",
+    portal_terms: "Synthetic customer-facing repair terms",
     lines: [{ description: "Fixture service", quantity: "3", unit_price: "19.95", discount_percent: "10" }],
   };
   const { data: quote } = await quoteChange(200, operatorCookie,
@@ -76,9 +78,23 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   const quoteRevision = { id: quote.id, revision: 2 };
   await quoteChange(403, operatorCookie, { ...quoteRevision, quote_action: "approve" });
   await quoteChange(200, adminCookie, { ...quoteRevision, quote_action: "approve" });
-  await quoteChange(200, adminCookie, {
-    ...quoteRevision, quote_action: "accept", decision_reference: "Synthetic offline customer acceptance",
-  });
+  const portalEmail = "airgap-customer@example.test";
+  const { data: portalInvite } = await request(customerPath, 201,
+    { action: "portal_invite", email: portalEmail }, adminCookie, "PATCH");
+  const { cookie: portalCookie } = await enrollInvitedUser(portalInvite.inviteLink, portalEmail, "Offline QA customer");
+  const quotePath = "/api/customer-portal/quotes";
+  const { data: unpublished } = await request(quotePath, 200, undefined, portalCookie);
+  assert.deepEqual(unpublished.quotes, []);
+  await quoteChange(200, adminCookie, { ...quoteRevision, quote_action: "publish_portal" });
+  const { data: quotePage } = await request(quotePath, 200, undefined, portalCookie);
+  assert.deepEqual(quotePage.quotes.map(entry => [entry.id,entry.revision,entry.total]), [[quote.id,2,"35.91"]]);
+  assert.equal(quotePage.quotes[0].terms,proposal.portal_terms);
+  assert.doesNotMatch(JSON.stringify(quotePage), /Internal cost calculation/);
+  const selection = { quoteId: quote.id, revision: 2, outcome: "accepted" };
+  await request(quotePath,404,{ ...selection,revision:1 },portalCookie);
+  const { data: decision } = await request(quotePath,200,selection,portalCookie);
+  const { data: repeatedDecision } = await request(quotePath,200,selection,portalCookie);
+  assert.deepEqual(repeatedDecision,decision);
   await request(customerPath, 200, {
     action: "opportunity", id: opportunity.id, version: 1, stage: "won", ...opportunityFields,
   }, operatorCookie, "PATCH");
@@ -139,10 +155,6 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   }, adminCookie);
   await request("/api/customers/" + otherCustomer.id, 200,
     { action: "link", resource: "equipment", id: otherEquipment.id }, adminCookie, "PATCH");
-  const portalEmail = "airgap-customer@example.test";
-  const { data: portalInvite } = await request(customerPath, 201,
-    { action: "portal_invite", email: portalEmail }, adminCookie, "PATCH");
-  const { cookie: portalCookie } = await enrollInvitedUser(portalInvite.inviteLink, portalEmail, "Offline QA customer");
   const { data: overview } = await request("/api/customer-portal", 200, undefined, portalCookie);
   assert.deepEqual(overview.equipment.map(asset => asset.id), [equipment.id]);
   assert.deepEqual(overview.agreements.map(item => item.summary), ["Published equipment coverage"]);
@@ -169,7 +181,7 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   await finishService(serviceRequest.id);
   const { data: completed } = await request("/api/customer-portal", 200, undefined, portalCookie);
   assert.equal(completed.requests.find(entry => entry.id === serviceRequest.id)?.status, "completed");
-  return { opportunityId: opportunity.id, quoteId: quote.id, convertedProjectId: converted.projectId, quoteServiceId: service.serviceJobId,
+  return { opportunityId: opportunity.id, quoteId: quote.id, quoteDecisionId: decision.id, convertedProjectId: converted.projectId, quoteServiceId: service.serviceJobId,
     agreementId: agreement.id, attachmentPath: filePath + "/" + attachment.id, serviceRequestId: serviceRequest.id };
 }
 
@@ -453,6 +465,8 @@ if (input.phase === "bootstrap") {
     const savedQuote = stored.quotes.find(quote => quote.id === operational.quoteId);
     assert.equal(stored.opportunities.find(opportunity => opportunity.id === operational.opportunityId)?.stage, "won");
     assert.equal(savedQuote.status, "accepted");
+    assert.equal(savedQuote.portal_revision,2);
+    assert.equal(savedQuote.decision_reference,`Customer portal decision ${operational.quoteDecisionId}`);
     assert.equal(savedQuote.opportunity_id, operational.opportunityId);
     assert.equal(savedQuote.project_id, operational.convertedProjectId);
     assert.equal(savedQuote.service_job_id, operational.quoteServiceId);

@@ -333,6 +333,7 @@ export default function CustomerWorkspace() {
           </div>}
           {detail && <CustomerQuotes key={detail.customer.id} customerId={detail.customer.id}
             quotes={detail.quotes} opportunities={detail.opportunities} actorId={detail.actorId}
+            customerActive={detail.customer.status === "active"}
             editable={editableCustomer} busy={busy} isAdmin={list.isAdmin} canCreateProject={detail.canLinkProjects}
             serviceEquipment={detail.canCreateQuoteService ? detail.equipment.filter(asset => asset.status !== "retired") : null}
             save={payload => run(async () => {

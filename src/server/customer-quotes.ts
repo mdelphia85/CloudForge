@@ -9,10 +9,12 @@ type Customer = { id: string; status: string; company_name: string };
 type Quote = {
   status: string;
   current_revision: number;
+  portal_revision: number | null;
   project_id: string | null;
   service_asset_id: string | null;
   service_job_id: string | null;
   title: string;
+  portal_terms: string | null;
   expired: boolean;
   created_by: string;
 };
@@ -36,6 +38,10 @@ function decimal(value: unknown, expression: RegExp, label: string) {
 async function saveRevision(client: PoolClient, user: AuthenticatedUser, customer: Customer, quoteId: string, revision: number, body: Body) {
   const title = shortText(body.title, "Quote title", 200);
   const notes = optionalText(body.notes, "Quote terms", 4000);
+  const portalTerms = optionalText(body.portal_terms,"Customer-facing quote terms",4000) || null;
+  if (portalTerms !== null && portalTerms.length < 2) {
+    throw new HttpError(400,"INVALID_FIELD","Customer-facing quote terms must be at least two characters.");
+  }
   const currency = shortText(body.currency, "Currency", 3).toUpperCase();
   const validity = parseDate(body.valid_until, "Valid through");
   if (!/^[A-Z]{3}$/.test(currency) || !validity) throw new HttpError(400, "INVALID_QUOTE", "Provide a currency code and a validity date.");
@@ -53,8 +59,8 @@ async function saveRevision(client: PoolClient, user: AuthenticatedUser, custome
   });
   const keys = [user.organizationId, customer.id, quoteId, revision];
   await client.query(
-    `INSERT INTO customer_quote_revisions(organization_id,customer_id,quote_id,revision,title,status_notes,currency,valid_until,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [...keys,title,notes,currency,validity,user.id],
+    `INSERT INTO customer_quote_revisions(organization_id,customer_id,quote_id,revision,title,status_notes,currency,valid_until,created_by,portal_terms)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [...keys,title,notes,currency,validity,user.id,portalTerms],
   );
   await client.query(
     `INSERT INTO customer_quote_lines(organization_id,customer_id,quote_id,revision,position,description,quantity,unit_price,discount_percent)
@@ -69,12 +75,14 @@ export async function listCustomerQuotes(client: PoolClient, organization: strin
   const scope = [organization,customer];
   const quotes = await client.query(
     `SELECT id,quote_number,opportunity_id,project_id,CASE WHEN $3 THEN service_job_id END AS service_job_id,
-       current_revision,status,decision_reference
-       FROM customer_quotes WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 50`, [...scope,includeService],
+       current_revision,portal_revision,status,decision_reference,
+       EXISTS (SELECT 1 FROM customer_quote_publications p WHERE
+         (p.organization_id,p.customer_id,p.quote_id,p.revision)=(q.organization_id,q.customer_id,q.id,q.current_revision)) AS was_shared
+       FROM customer_quotes q WHERE organization_id=$1 AND customer_id=$2 ORDER BY created_at DESC,id LIMIT 50`, [...scope,includeService],
   );
   if (!quotes.rows.length) return [];
   const revisions = await client.query(
-    `SELECT r.quote_id,r.revision,r.title,r.status_notes,r.currency,r.valid_until::text,r.created_by,
+    `SELECT r.quote_id,r.revision,r.title,r.status_notes,r.portal_terms,r.currency,r.valid_until::text,r.created_by,
        (r.valid_until < (now() AT TIME ZONE 'UTC')::date) AS expired,
        sum(l.line_total)::text AS total,
        CASE WHEN r.revision=q.current_revision THEN jsonb_agg(jsonb_build_object('position',l.position,'description',l.description,'quantity',l.quantity::text,
@@ -92,7 +100,7 @@ export async function getCustomerQuoteRevision(client: PoolClient, organizationI
   if (!Number.isSafeInteger(revision) || revision < 1 || revision > 20) throw new HttpError(400,"INVALID_REVISION","Choose a valid quote revision.");
   const scope = [organizationId,customerId,quoteId,revision];
   const { rows } = await client.query(
-    "SELECT quote_id,revision,title,status_notes,currency,valid_until::text,created_by FROM customer_quote_revisions WHERE organization_id=$1 AND customer_id=$2 AND quote_id=$3 AND revision=$4",
+    "SELECT quote_id,revision,title,status_notes,portal_terms,currency,valid_until::text,created_by FROM customer_quote_revisions WHERE organization_id=$1 AND customer_id=$2 AND quote_id=$3 AND revision=$4",
     scope,
   );
   if (!rows[0]) throw new HttpError(404,"QUOTE_NOT_FOUND","Quote revision not found for this customer.");
@@ -122,8 +130,8 @@ export async function changeCustomerQuote(client: PoolClient, user: Authenticate
   }
   const id = requireUuid(body.id, "Quote");
   const { rows } = await client.query<Quote>(
-    `SELECT q.status,q.current_revision,q.project_id,q.service_asset_id,q.service_job_id,r.title,r.created_by,
-       r.valid_until < (now() AT TIME ZONE 'UTC')::date AS expired
+    `SELECT q.status,q.current_revision,q.portal_revision,q.project_id,q.service_asset_id,q.service_job_id,r.title,r.portal_terms,r.created_by,
+       r.valid_until < (clock_timestamp() AT TIME ZONE 'UTC')::date AS expired
        FROM customer_quotes q JOIN customer_quote_revisions r
          ON r.organization_id=q.organization_id AND r.customer_id=q.customer_id AND r.quote_id=q.id AND r.revision=q.current_revision
        WHERE q.organization_id=$1 AND q.customer_id=$2 AND q.id=$3 FOR UPDATE OF q`,
@@ -138,12 +146,45 @@ export async function changeCustomerQuote(client: PoolClient, user: Authenticate
     const next = quote.current_revision + 1;
     await saveRevision(client,user,customer,id,next,body);
     await client.query(
-      "UPDATE customer_quotes SET current_revision=$4,status='draft',decision_reference='' WHERE organization_id=$1 AND customer_id=$2 AND id=$3",
+      "UPDATE customer_quotes SET current_revision=$4,portal_revision=NULL,status='draft',decision_reference='' WHERE organization_id=$1 AND customer_id=$2 AND id=$3",
       [...scope,id,next],
     );
     return { id };
   }
   requireRole(user,"admin");
+  if (action === "publish_portal" || action === "withdraw_portal") {
+    const publicationScope = [...scope,id,quote.current_revision];
+    const publication = await client.query(
+      `SELECT 1 FROM customer_quote_publications
+       WHERE organization_id=$1 AND customer_id=$2 AND quote_id=$3 AND revision=$4`,publicationScope,
+    );
+    if (action === "publish_portal") {
+      if (publication.rowCount) {
+        if (quote.portal_revision === quote.current_revision) return { id };
+        throw new HttpError(409,"QUOTE_PUBLICATION_CONFLICT","Create and approve a new revision to share a withdrawn quote.");
+      }
+      if (customer.status !== "active" || quote.status !== "approved" || quote.expired) {
+        throw new HttpError(409,"QUOTE_UNAVAILABLE","Share a current approved quote within its validity period for an active customer.");
+      }
+      if (!quote.portal_terms) throw new HttpError(409,"QUOTE_PORTAL_TERMS_REQUIRED","Create an approved revision with customer-facing terms before sharing.");
+      await client.query(
+        `INSERT INTO customer_quote_publications(organization_id,customer_id,quote_id,revision,published_by)
+         VALUES ($1,$2,$3,$4,$5)`,[...publicationScope,user.id],
+      );
+      await client.query(
+        `UPDATE customer_quotes SET portal_revision=$4 WHERE organization_id=$1 AND customer_id=$2 AND id=$3`,publicationScope,
+      );
+    } else {
+      if (!publication.rowCount) throw new HttpError(409,"QUOTE_NOT_PUBLISHED","This revision has not been shared.");
+      if (!quote.portal_revision) return { id };
+      await client.query(
+        `UPDATE customer_quotes SET portal_revision=NULL WHERE organization_id=$1 AND customer_id=$2 AND id=$3`,[...scope,id],
+      );
+    }
+    await audit(client,user,action === "publish_portal" ? "customer.quote.published" : "customer.quote.withdrawn",
+      "customer",customer.id,{ quoteId:id,revision:quote.current_revision });
+    return { id };
+  }
   if (action === "convert_service") {
     if (quote.status !== "accepted") throw new HttpError(409,"QUOTE_NOT_ACCEPTED","Record the customer's acceptance before creating a field service job.");
     if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {

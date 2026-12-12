@@ -123,3 +123,22 @@ machine and installing it for exactly the customer's organization. Do not
 replace a customer-specific license with a shared all-organizations key.
 
 If all conditions are not met, do not mark the deployment commercial-ready.
+
+## Share an approved quote
+
+In **Customers & CRM**, open the active customer and create a quote. Add
+the title, prices, validity date and customer-facing terms that the
+customer should see. Use **Internal quote notes** for staff-only
+information. A different administrator approves the revision. Select
+**Share quote with customer**, check the approved details and publish.
+
+An invited customer who signed in with a verified authenticator can open
+**Shared quotes**, review the prices and terms, and confirm acceptance or
+rejection. The decision applies to the displayed revision. Validity dates
+use UTC. CRM retains the decision as an operational record. Follow the
+organization's approved signing process where legal signatures are required.
+
+Use **Withdraw shared quote** to remove it from the portal. Withdrawal
+keeps the recorded history. To change the terms or share a withdrawn quote
+again, create and approve a new revision. An accepted quote is fixed.
+Create a new quote for additional work.

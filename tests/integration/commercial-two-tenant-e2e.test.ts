@@ -20,6 +20,7 @@ import * as customerDeadlines from "@/app/api/customers/agreements/deadlines/rou
 import * as agreementUpload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/route";
 import * as agreementDownload from "@/app/api/customers/[id]/agreements/[agreementId]/revisions/[revision]/files/[fileId]/route";
 import * as customerPortal from "@/app/api/customer-portal/route";
+import * as portalQuotes from "@/app/api/customer-portal/quotes/route";
 import * as portalDocument from "@/app/api/customer-portal/agreements/[agreementId]/publications/[publication]/files/[fileId]/route";
 import * as inviteAccept from "@/app/api/organization-invitations/accept/route";
 import * as organizationInvitations from "@/app/api/organizations/invitations/route";
@@ -2085,6 +2086,29 @@ it("keeps a customer invitation and authenticator session confined to the grante
       req=>customerDetail.PATCH(req,{params:Promise.resolve({id})}),
       {path:"/api/customers/"+id,method:"PATCH",cookie,body},
     );
+    const quoteDate = new Date(Date.now()+7*86_400_000).toISOString().slice(0,10);
+    const quoteFields = {
+      title:"Synthetic replacement work",currency:"USD",valid_until:quoteDate,
+      notes:"Private staff margin fixture",portal_terms:"Includes bench testing.",
+      lines:[{description:"Replacement service",quantity:"3.125",unit_price:"49.91",discount_percent:"12.50"}],
+    };
+    const quoteChange = (quote_action: string, id: string, revision: number, staff=a.admin.cookie, account=mine) =>
+      change(staff,{action:"quote",quote_action,id,revision},account);
+    async function createQuote(code: string, account=mine, maker=a.operator.cookie) {
+      const draft = await change(maker,{action:"quote",quote_action:"create",quote_number:code,...quoteFields},account);
+      expect(draft.status,JSON.stringify(draft.body)).toBe(200);
+      return draft.body.id as string;
+    }
+    const sharedQuote = await createQuote("PORTAL-QUOTE");
+    const otherQuote = await createQuote("OTHER-PRIVATE-QUOTE",other);
+    const foreignQuote = await createQuote("FOREIGN-PRIVATE-QUOTE",foreign,bCookie);
+    expect((await quoteChange("publish_portal",sharedQuote,1)).status).toBe(409);
+    expect((await quoteChange("approve",sharedQuote,1)).status).toBe(200);
+    expect((await quoteChange("approve",otherQuote,1,a.admin.cookie,other)).status).toBe(200);
+    expect((await quoteChange("publish_portal",otherQuote,1,a.admin.cookie,other)).status).toBe(200);
+    expect((await quoteChange("publish_portal",sharedQuote,1,a.operator.cookie)).status).toBe(403);
+    const firstPublications = await Promise.all([quoteChange("publish_portal",sharedQuote,1),quoteChange("publish_portal",sharedQuote,1)]);
+    expect(firstPublications.map(result=>result.status)).toEqual([200,200]);
     const inviteBody = {action:"portal_invite",email:"portal-fixture@example.test"};
     expect((await change(a.operator.cookie,inviteBody)).status).toBe(403);
     expect((await change(bCookie,inviteBody)).status).toBe(404);
@@ -2107,6 +2131,10 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(signedIn.body.user.customerPortal).toBe(true);
     portalUserId = signedIn.body.user.id as string;
     const read = (cookie: string) => call(customerPortal.GET,{path:"/api/customer-portal",cookie});
+    const quotePath = "/api/customer-portal/quotes";
+    const sharedQuotes = (cookie: string, suffix="") => call(portalQuotes.GET,{path:quotePath+suffix,cookie});
+    const decide = (cookie: string, quoteId: string, revision: number, outcome="accepted") =>
+      call(portalQuotes.POST,{path:quotePath,method:"POST",cookie,body:{quoteId,revision,outcome}});
     const initialCookie = signedIn.sessionCookie!;
     const publicationNumber = "5";
     const portalPath = (fileId: string, agreementId = ownSummary.body.id as string, published = publicationNumber) =>
@@ -2119,6 +2147,7 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect((await call(inventory.GET,{path:"/api/inventory",cookie:initialCookie})).status).toBe(401);
     expect((await call(organization.GET,{path:"/api/auth/organization",cookie:initialCookie})).status).toBe(401);
     expect((await read(initialCookie)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
+    expect((await sharedQuotes(initialCookie)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
     expect((await downloadPublication(initialCookie,sharedFile.id)).status).toBe(403);
     const enrolled = await call(portalMfaSetup.POST,{
       path:"/api/auth/mfa/setup",method:"POST",cookie:initialCookie,body:{password:STRONG_PASSWORD},
@@ -2133,6 +2162,89 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const auth = await login(totpAt(enrolled.body.secret,counter+1));
     expect(auth.status,JSON.stringify(auth.body)).toBe(200);
     const cookie = auth.sessionCookie!;
+    expect((await sharedQuotes(a.admin.cookie)).status).toBe(401);
+    const listed = await sharedQuotes(cookie);
+    expect(listed.status,JSON.stringify(listed.body)).toBe(200);
+    expect(listed.cacheControl).toBe("private, no-store");
+    expect(listed.body).toEqual({nextQuote:null,quotes:[{
+      id:sharedQuote,quote_number:"PORTAL-QUOTE",revision:1,title:quoteFields.title,currency:"USD",valid_until:quoteDate,
+      terms:quoteFields.portal_terms,status:"approved",total:"136.47",lines:[{
+        position:1,description:"Replacement service",quantity:"3.125",unit_price:"49.91",discount_percent:"12.50",line_total:"136.47",
+      }],
+    }]});
+    expect((await sharedQuotes(cookie,"?after=PORTAL-QUOTE")).body.quotes).toEqual([]);
+    expect((await sharedQuotes(cookie,"?after=invalid")).status).toBe(400);
+    expect((await decide(cookie,otherQuote,1)).status).toBe(404);
+    expect((await decide(cookie,foreignQuote,1)).status).toBe(404);
+    expect((await decide(cookie,sharedQuote,0)).status).toBe(400);
+    expect((await call(portalQuotes.POST,{path:quotePath,method:"POST",cookie,
+      origin:"https://unrelated.example.test",body:{quoteId:sharedQuote,revision:1,outcome:"accepted"}})).status).toBe(403);
+    expect((await quoteChange("withdraw_portal",sharedQuote,1)).status).toBe(200);
+    expect((await decide(cookie,sharedQuote,1)).status).toBe(404);
+    expect((await quoteChange("publish_portal",sharedQuote,1)).status).toBe(409);
+    expect((await change(a.operator.cookie,{action:"quote",quote_action:"revise",id:sharedQuote,revision:1,...quoteFields})).status).toBe(200);
+    expect((await quoteChange("approve",sharedQuote,2)).status).toBe(200);
+    expect((await quoteChange("publish_portal",sharedQuote,2)).status).toBe(200);
+    const noCrmForQuote = await license(aOrg,6,allModules.filter(module=>module!=="crm"),60);
+    try {
+      expect((await sharedQuotes(cookie)).body.code).toBe("MODULE_NOT_LICENSED");
+      expect((await decide(cookie,sharedQuote,2)).body.code).toBe("MODULE_NOT_LICENSED");
+    } finally {
+      await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[noCrmForQuote]);
+    }
+    const simultaneous = await Promise.all([decide(cookie,sharedQuote,2),decide(cookie,sharedQuote,2)]);
+    expect(simultaneous.map(result=>result.status),JSON.stringify(simultaneous)).toEqual([200,200]);
+    const receipt = simultaneous[0].body.id;
+    expect(simultaneous[1].body.id).toBe(receipt);
+    expect((await decide(cookie,sharedQuote,2,"rejected")).status).toBe(409);
+    expect((await quoteChange("convert_service",sharedQuote,2)).status).toBe(400);
+    const fromQuote = await change(a.admin.cookie,
+      {action:"quote",quote_action:"convert_service",id:sharedQuote,revision:2,asset_id:mineAsset});
+    expect(fromQuote.status,JSON.stringify(fromQuote.body)).toBe(200);
+    expect((await sharedQuotes(cookie)).body.quotes).toMatchObject([{id:sharedQuote,revision:2,status:"accepted"}]);
+    const savedDecision = await testPool().query(
+      `SELECT d.actor_id,d.receipt_id,d.outcome,q.status,q.service_job_id FROM
+         (SELECT actor_id,id AS receipt_id,outcome,quote_id,organization_id,customer_id FROM customer_quote_portal_decisions WHERE quote_id=$1) d
+       JOIN customer_quotes q ON (q.organization_id,q.customer_id,q.id)=(d.organization_id,d.customer_id,d.quote_id)`,[sharedQuote],
+    );
+    expect(savedDecision.rows).toEqual([{
+      actor_id:portalUserId,receipt_id:receipt,outcome:"accepted",status:"accepted",service_job_id:fromQuote.body.serviceJobId,
+    }]);
+    expect((await testPool().query(`SELECT action FROM audit_events
+      WHERE organization_id=$1 AND details->>'receiptId'=$2`,[aOrg,receipt])).rows).toEqual([{action:"customer.quote.accepted"}]);
+    await expect(testPool().query("UPDATE customer_quote_portal_decisions SET outcome='rejected' WHERE id=$1",[receipt])).rejects.toThrow();
+    const rejectedQuote = await createQuote("PORTAL-QUOTE-REJECTION");
+    expect((await quoteChange("approve",rejectedQuote,1)).status).toBe(200);
+    expect((await quoteChange("publish_portal",rejectedQuote,1)).status).toBe(200);
+    await testPool().query(`
+      CREATE FUNCTION fixture_interrupt_portal_quote_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action='customer.quote.rejected' AND NEW.details->>'source'='customer_portal' THEN
+          RAISE EXCEPTION 'fixture quote interruption';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER fixture_interrupt_portal_quote_audit BEFORE INSERT ON audit_events
+        FOR EACH ROW EXECUTE FUNCTION fixture_interrupt_portal_quote_audit();
+    `);
+    try {
+      const failed = await decide(cookie,rejectedQuote,1,"rejected");
+      expect(failed.status).toBe(500);
+      expect(JSON.stringify(failed.body)).not.toContain("fixture quote interruption");
+      expect((await testPool().query(
+        `SELECT q.status,d.id FROM customer_quotes q LEFT JOIN customer_quote_portal_decisions d
+         ON (d.organization_id,d.customer_id,d.quote_id,d.revision)=(q.organization_id,q.customer_id,q.id,q.portal_revision)
+         WHERE q.id=$1`,[rejectedQuote],
+      )).rows).toEqual([{status:"approved",id:null}]);
+    } finally {
+      await testPool().query(`DROP TRIGGER fixture_interrupt_portal_quote_audit ON audit_events;
+        DROP FUNCTION fixture_interrupt_portal_quote_audit();`);
+    }
+    expect((await decide(cookie,rejectedQuote,1,"rejected")).body).toMatchObject({outcome:"rejected",id:expect.any(String)});
+    expect((await decide(cookie,rejectedQuote,1,"accepted")).status).toBe(409);
+    expect((await sharedQuotes(cookie)).body.quotes).toMatchObject([
+      {id:sharedQuote,revision:2,status:"accepted"},{id:rejectedQuote,revision:1,status:"rejected"},
+    ]);
     expect((await call(customerDeadlines.GET,{path:"/api/customers/agreements/deadlines",cookie})).status).toBe(401);
     const portal = await read(cookie);
     expect(portal.status,JSON.stringify(portal.body)).toBe(200);
@@ -2260,9 +2372,11 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const recovery = await login(verified.body.recoveryCodes[0]);
     expect(recovery.status).toBe(200);
     expect((await read(recovery.sessionCookie!)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
+    expect((await sharedQuotes(recovery.sessionCookie!)).body.code).toBe("PORTAL_AUTHENTICATOR_REQUIRED");
     expect((await change(a.admin.cookie,{action:"portal_access",userId:portalUserId,enabled:false},other)).status).toBe(409);
     expect((await change(a.admin.cookie,{action:"portal_access",userId:portalUserId,enabled:false})).status).toBe(200);
     expect((await read(cookie)).status).toBe(401);
+    expect((await decide(cookie,sharedQuote,2)).status).toBe(401);
     expect((await read(recovery.sessionCookie!)).status).toBe(401);
     expect((await testPool().query("SELECT action FROM audit_events WHERE organization_id=$1 AND entity_id=$2 AND action='customer_portal.revoked'",[aOrg,mine])).rows).toHaveLength(1);
   } finally {

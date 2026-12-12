@@ -2593,3 +2593,45 @@ checks. The final image scans and application and gateway dependency
 audits reported zero findings in their recorded scope.
 [Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/48979967947)
 [Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/48979967947/artifacts/16619299036)
+
+### Exact Field Service candidate verification
+
+The preceding Field Service correction passed all five jobs on
+`74de6a3a0f6732e651e0109e5b2fd46422be9fe3`. The principal suites
+passed 57 unit, 222 PostgreSQL, six gateway and six antivirus archive
+tests. The PostgreSQL job used actual ClamAV and prepared authorization
+reads. The isolated smoke job passed browser, fresh-air-gap and
+encrypted restore checks. The targeted Field Service Semgrep scan
+reported zero findings across 79 rules and one TypeScript file.
+[Exact Field Service CI](https://github.com/mdelphia85/CloudForge/actions/runs/49021838801)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49021838801/artifacts/16637487468)
+
+### Customer quote publication and decisions
+
+Migration 045 records explicitly published quote revisions and customer
+decisions in tenant-scoped immutable records. Staff draft customer-facing
+terms separately from internal notes, and a second administrator approves
+the complete revision. Publication shares the approved title, line items,
+exact-decimal pricing and customer-facing terms. The customer portal
+requires an active grant and verified authenticator. One customer decision
+updates CRM and records an audit event atomically. An identical retry
+returns the original decision receipt. The existing project and Field
+Service conversions consume the accepted quote.
+
+The isolated PostgreSQL and Chromium fixtures based on
+`74de6a3a0f6732e651e0109e5b2fd46422be9fe3` test publication,
+same-tenant customer and cross-tenant denial, MFA and CRM entitlement,
+withdrawal, conflicting revision and decision, and replay. Chromium
+discarded a committed response and verified the retry returned the
+same receipt. It checked keyboard operation, seven supported widths
+and scoped axe rules. The final local suite passed 219 PostgreSQL tests
+with three real-scanner tests reserved for hosted CI. A regression
+forced an audit-write failure and checked that the quote and receipt
+rolled back together before a successful retry. The native encrypted fresh-customer fixture
+reconciled the accepted revision, receipt and resulting CRM and Field
+Service records after restart and recovery. It took 239 ms to create
+the X25519-encrypted archive and 2,752 ms to reach a restored authenticated
+business read. See `045-portal-quote-full-postgresql.log`, `045-portal-quote-browser.log`,
+`045-portal-quote-offline-restore.log` and the corresponding screenshots
+in the shared evidence. Legal signature verification, full customer
+portal qualification and customer-site acceptance remain open.
