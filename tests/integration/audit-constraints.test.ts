@@ -207,6 +207,7 @@ describe("migrations", () => {
       "043_customer_agreement_deadline_acknowledgements.sql",
       "044_equipment_downtime_replay.sql",
       "045_customer_quote_portal.sql",
+      "046_offline_license_clock.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -237,6 +238,7 @@ describe("migrations", () => {
       "maintenance_plan_checklist", "maintenance_plans", "maintenance_work_order_attachments", "maintenance_work_order_checklist",
       "maintenance_work_order_cost_events", "maintenance_work_order_events", "maintenance_work_order_parts",
       "maintenance_work_orders",
+      "offline_license_clock",
       "organization_invitations",
       "organization_license_events", "organization_licenses", "organization_memberships", "organizations", "platform_owner_events", "platform_owners",
       "production_downtime", "production_events", "production_job_assignments", "production_jobs",

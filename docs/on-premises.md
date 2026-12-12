@@ -311,9 +311,20 @@ license on a **separate secured vendor machine** using a private Ed25519 key.
 The customer receives only a signed JSON license and its public verification
 key. An authorized platform owner installs the JSON on the target instance.
 
-**At this development stage license installation exists, but complete server-side
-enforcement is not yet wired to all operations.** Do not sell or deploy it as a
-finished license-controlled product.
+The air-gap configuration enables the offline license clock check. PostgreSQL
+records the latest observed UTC time independently of business transactions.
+The check survives application restart and keeps license decisions from moving
+back with the system clock. A rollback greater than two seconds makes the
+installation unready and returns `LICENSE_CLOCK_ROLLBACK` on licensed
+operations. The app role can read the checkpoint and request observations.
+Its database permissions prevent direct checkpoint edits.
+
+If this happens, check the database host's UTC time against the site's
+approved trusted clock and correct the host time. Confirm readiness and open
+the license panel before returning to service. Retain the checkpoint in
+encrypted backups. Full machine or database snapshot restoration requires a
+trusted site time source and a recovery check against the most recent trusted
+time. Physical clock, host and recovery procedures require site qualification.
 
 ## Backup and recovery requirements
 

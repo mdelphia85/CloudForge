@@ -3,6 +3,7 @@ import { bootstrapTokenConfigured, getAuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { errorResponse, HttpError } from "@/server/errors";
 import { requireLicensedModule } from "@/server/license-entitlements";
+import { observeOfflineLicenseClock } from "@/server/offline-license-clock";
 
 async function canOpenCustomers(user: Awaited<ReturnType<typeof getAuthenticatedUser>>) {
   if (!user || user.customerPortal || user.role === "viewer" ||
@@ -10,6 +11,7 @@ async function canOpenCustomers(user: Awaited<ReturnType<typeof getAuthenticated
   if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED !== "true" &&
       process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED !== "true") return true;
   try {
+    await observeOfflineLicenseClock();
     await inTransaction(client => requireLicensedModule(client, user.organizationId, "crm"));
     return true;
   } catch (error) {

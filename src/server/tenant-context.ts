@@ -5,6 +5,7 @@ import { errorResponse, HttpError } from "@/server/errors";
 import { inTransaction } from "@/server/db";
 import { requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import type { LicenseModule } from "@/server/licensing";
+import { observeOfflineLicenseClock } from "@/server/offline-license-clock";
 
 export type OrganizationContext = {
   organizationId: string;
@@ -135,6 +136,7 @@ export function withOrganizationRoute<Args extends unknown[]>(
         throw new HttpError(403,"MFA_SETUP_REQUIRED",
           "Set up an authenticator and recovery codes before accessing commercial operations.");
       }
+      await observeOfflineLicenseClock();
       const overviewModules = licenseEnforced() ? await enforceRouteLicense(user.organizationId, request.url, additionalModule) : undefined;
       const response = await context.run(
         {

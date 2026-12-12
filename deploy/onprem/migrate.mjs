@@ -57,6 +57,13 @@ try {
   await client.query("GRANT USAGE ON SCHEMA public TO cloudforge_app");
   await client.query("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO cloudforge_app");
   await client.query("REVOKE INSERT,UPDATE,DELETE ON auth_recovery_recipients FROM cloudforge_app");
+  await client.query("REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON offline_license_clock FROM cloudforge_app");
+  await client.query(`DO $$
+    BEGIN
+      IF to_regclass('public.platform_commercial_activations') IS NOT NULL THEN
+        REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON platform_commercial_activations FROM cloudforge_app;
+      END IF;
+    END $$`);
   await client.query("GRANT UPDATE (local_approval_expires_at) ON auth_recovery_recipients TO cloudforge_app");
   await client.query("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO cloudforge_app");
   await client.query(

@@ -141,6 +141,7 @@ beforeAll(async()=>{
     socket.on("data",(received:Buffer)=>{
       buffer=Buffer.concat([buffer,received]);
       if(!command) {
+        if(buffer.toString()==="zPING\0"){socket.end("PONG\0");return;}
         if(buffer.length<10)return;
         if(buffer.subarray(0,10).toString()!=="zINSTREAM\0"){
           socket.end("stream: ERROR\0");return;
@@ -2384,6 +2385,87 @@ it("keeps a customer invitation and authenticator session confined to the grante
     else process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY = originalKey;
     if (portalUserId) await testPool().query("UPDATE users SET is_active=false WHERE id=$1",[portalUserId]);
     await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[portalLicense]);
+  }
+});
+
+it("retains the offline clock observation across failed authorization and rejects clock rollback", async () => {
+  vi.stubEnv("CLOUDFORGE_OFFLINE_LICENSE_CLOCK_REQUIRED","true");
+  const read = () => call(inventory.GET,{path:"/api/inventory",cookie:a.admin.cookie});
+  async function checkReady() {
+    const required = process.env.CLOUDFORGE_MFA_REQUIRED;
+    const key = process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
+    try {
+      process.env.CLOUDFORGE_MFA_REQUIRED = "true";
+      process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY = "17".repeat(32);
+      return await call(h.ready.GET);
+    } finally {
+      if (required === undefined) delete process.env.CLOUDFORGE_MFA_REQUIRED;
+      else process.env.CLOUDFORGE_MFA_REQUIRED = required;
+      if (key === undefined) delete process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY;
+      else process.env.CLOUDFORGE_MFA_ENCRYPTION_KEY = key;
+    }
+  }
+  const before = await testPool().query("SELECT observed_through FROM offline_license_clock");
+  expect(before.rowCount).toBe(0);
+  try {
+    expect(await read()).toMatchObject({status:200});
+    const observed = await testPool().query<{observed_through:Date}>("SELECT observed_through FROM offline_license_clock");
+    expect(observed.rowCount).toBe(1);
+    const observationLock = await testPool().connect();
+    let queued: ReturnType<typeof read> | undefined;
+    try {
+      await observationLock.query("BEGIN; SELECT singleton FROM offline_license_clock FOR UPDATE");
+      const {rows:[{pid}]} = await observationLock.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+      queued = read();
+      let blocked = false;
+      for (let attempt=0;attempt<50 && !blocked;attempt++) {
+        blocked = Boolean((await testPool().query(
+          "SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",[pid],
+        )).rowCount);
+        if (!blocked) await new Promise(resolve=>setTimeout(resolve,20));
+      }
+      expect(blocked).toBe(true);
+      await new Promise(resolve=>setTimeout(resolve,2_100));
+      await observationLock.query("UPDATE offline_license_clock SET observed_through=clock_timestamp()");
+      await observationLock.query("COMMIT");
+      expect(await queued).toMatchObject({status:200});
+    } finally {
+      await observationLock.query("ROLLBACK");
+      observationLock.release();
+      await queued;
+    }
+    const noInventory = await license(aOrg,6,allModules.filter(module=>module!=="inventory"),40);
+    try {
+      await new Promise(resolve=>setTimeout(resolve,20));
+      expect(await read()).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+      const afterDenial = await testPool().query<{observed_through:Date}>("SELECT observed_through FROM offline_license_clock");
+      expect(afterDenial.rows[0].observed_through.getTime()).toBeGreaterThan(observed.rows[0].observed_through.getTime());
+    } finally {
+      await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[noInventory]);
+    }
+    const { rows:[checkpoint] } = await testPool().query<{observed_through:Date}>(
+      "UPDATE offline_license_clock SET observed_through=clock_timestamp()+interval '1 hour' RETURNING observed_through",
+    );
+    globalThis.cloudForgeOfflineClockAnchor = undefined;
+    expect(await read()).toMatchObject({status:503,body:{code:"LICENSE_CLOCK_ROLLBACK"}});
+    expect(await checkReady()).toMatchObject({status:503,body:{status:"not_ready"}});
+    expect((await testPool().query("SELECT observed_through FROM offline_license_clock")).rows).toEqual([checkpoint]);
+    expect((await getPool().query("UPDATE offline_license_clock SET observed_through=clock_timestamp()")).rowCount).toBe(0);
+    expect((await getPool().query("DELETE FROM offline_license_clock")).rowCount).toBe(0);
+    await expect(getPool().query("TRUNCATE offline_license_clock")).rejects.toMatchObject({code:"42501"});
+    expect((await testPool().query("SELECT observed_through FROM offline_license_clock")).rows).toEqual([checkpoint]);
+    await testPool().query("UPDATE offline_license_clock SET observed_through=clock_timestamp()");
+    expect(await read()).toMatchObject({status:200});
+    expect(await checkReady()).toMatchObject({status:200,body:{status:"ready"}});
+    expect((await getPool().query("SELECT 1 FROM platform_commercial_activations")).rowCount).toBe(1);
+    await expect(getPool().query(
+      `INSERT INTO platform_commercial_activations(approved_by,original_organization_id,protected_tables) VALUES ($1,$2,35)`,
+      [a.admin.id,aOrg],
+    )).rejects.toMatchObject({code:"42501"});
+  } finally {
+    await testPool().query("DELETE FROM offline_license_clock");
+    globalThis.cloudForgeOfflineClockAnchor = undefined;
+    vi.unstubAllEnvs();
   }
 });
 

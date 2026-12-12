@@ -173,6 +173,11 @@ try {
         "VALUES($1,$2,$3)",
       [process.env.CLOUDFORGE_ACTIVATION_APPROVER_ID,state.originalOrg,state.scoped.length],
     );
+    // The readiness query uses this restricted login. Only the schema owner
+    // may record an activation, even when default grants include writes.
+    const roleIdentifier = client.escapeIdentifier(applicationRole);
+    await client.query("REVOKE ALL ON platform_commercial_activations FROM " + roleIdentifier);
+    await client.query("GRANT SELECT ON platform_commercial_activations TO " + roleIdentifier);
     // Only now permit multiple organizations.
     await client.query("DROP INDEX organizations_single_installation_only");
     await client.query("COMMIT");

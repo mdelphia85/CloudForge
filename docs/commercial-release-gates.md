@@ -116,10 +116,11 @@ container images, external review, or operational acceptance.
   either license or event rows. Reposting the exact installed license stays
   idempotent. The extended integration test exercises both rejected states
   and confirms the license remains usable before its original expiry.
-- **NOT EXECUTED.** Server/host restart and system clock rollback
-  resistance have not been verified. The enforcement
-  code uses application wall-clock time. A persistent, trusted time policy
-  for disconnected installations remains an open engineering requirement.
+- **VERIFIED IN ISOLATION.** The disconnected profile now persists
+  PostgreSQL time observations independently of business transactions.
+  The isolated restart and encrypted restore exercise preserved the
+  checkpoint and rejected a simulated rollback. Trusted site clock and
+  full-device or old-snapshot recovery still require physical acceptance.
 - **BLOCKED — HUMAN ACCEPTANCE.** Verify physical disconnection and offline
   operational procedures on customer-representative hardware.
 
@@ -2635,3 +2636,55 @@ business read. See `045-portal-quote-full-postgresql.log`, `045-portal-quote-bro
 `045-portal-quote-offline-restore.log` and the corresponding screenshots
 in the shared evidence. Legal signature verification, full customer
 portal qualification and customer-site acceptance remain open.
+
+### Offline license clock and activated staging readiness
+
+Migration 046 adds a protected PostgreSQL clock checkpoint. Offline
+operation records PostgreSQL UTC time before licensed requests,
+enrollment and renewal. Failed business transactions retain their
+clock observations. Decisions sample current PostgreSQL UTC after
+database waits. The database checkpoint guards application restarts.
+An in-process monotonic clock also detects abrupt backward changes
+during uptime. A rollback beyond two seconds stops readiness and
+licensed operations. The connected profile keeps its existing timing
+path. Customers can correct the clock using the site’s trusted time
+source. Recovery from a rollback of the entire database and clock
+requires a separately trusted site time source.
+
+The restricted PostgreSQL fixture first verified a licensed read,
+followed by an entitlement denial that still advanced the checkpoint.
+The queued-observation test verifies time is sampled after taking the
+checkpoint row lock.
+The fixture then seeded a future checkpoint to simulate the current
+database clock being behind the last observation, verified HTTP 503
+and blocked writes to the checkpoint by the app role. The restarted
+standalone app preserved the checkpoint, rejected licensed reads and
+license administration, returned readiness 503 with liveness 200,
+and recovered after the fixture restored trusted UTC. The encrypted
+fixture preserved the checkpoint and reconciled existing business
+records. It took 142 ms to create the archive and 2,593 ms to reach
+a restored authenticated read. The host clock was unaffected.
+
+The restricted-role regression also exposed a staging readiness defect.
+The activation command created a marker that the application could read
+only if it inherited suitable default grants. It now grants exactly the
+SELECT privilege required for readiness. The PostgreSQL test verifies
+that the app role can read the marker, cannot insert another marker,
+and returns ready once the offline clock is healthy.
+
+Local source consists of `f888cd7904545a29a00342c1415ca93f9b5f5fd1`
+plus the migration 046 and readiness changes. See
+`046-offline-clock-targeted.log`, `046-offline-clock-full-postgresql.log`
+and `046-offline-clock-restart-and-restore.log` in the shared evidence.
+Physical clock acceptance and shared commercial staging remain open.
+
+The preceding quote publication commit
+`f888cd7904545a29a00342c1415ca93f9b5f5fd1` passed the production build,
+dependency audit and application, gateway and PostgreSQL suites.
+Its hosted fresh-installation and restore fixture reconciled the
+quote. The browser job failed because its signed test license granted
+Inventory while the new fixture needed CRM to invite a customer.
+The follow-up fixture signs both entitlements and checks the
+invitation HTTP response before looking for its one-time link.
+The corrected Chromium fixture passed locally.
+[Quote publication CI and browser failure](https://github.com/mdelphia85/CloudForge/actions/runs/49023293857)

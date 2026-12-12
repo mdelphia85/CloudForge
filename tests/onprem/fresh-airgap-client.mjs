@@ -285,8 +285,14 @@ if (input.phase === "bootstrap") {
   await request("/api/inventory", 403, undefined, cookie);
   const { data: setup } = await request("/api/auth/mfa/setup", 200, { password: input.password }, cookie);
   const { data: enrollment } = await request("/api/auth/mfa/verify", 200, { code: totp(setup.secret) }, cookie);
-  assert.ok(enrollment.recoveryCodes.length > 1);
-  console.log(JSON.stringify({ userId: data.user.id, secret: setup.secret, recoveryCodes: enrollment.recoveryCodes.slice(0, 2) }));
+  assert.ok(enrollment.recoveryCodes.length > 2);
+  console.log(JSON.stringify({ userId: data.user.id, secret: setup.secret, recoveryCodes: enrollment.recoveryCodes.slice(0, 3) }));
+} else if (input.phase === "clockRollback") {
+  const { cookie } = await request("/api/auth/login",200,{email,password:input.password,mfaCode:input.recoveryCode});
+  const read = await request("/api/inventory",503,undefined,cookie);
+  assert.equal(read.data.code,"LICENSE_CLOCK_ROLLBACK");
+  const installed = await request(`/api/platform/licenses?organizationId=${input.organizationId}`,503,undefined,cookie);
+  assert.equal(installed.data.code,"LICENSE_CLOCK_ROLLBACK");
 } else {
   const { cookie, data } = await request("/api/auth/login", 200, {
     email, password: input.password, mfaCode: input.secret ? totp(input.secret, 1) : input.recoveryCode,

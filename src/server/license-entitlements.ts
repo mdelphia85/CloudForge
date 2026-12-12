@@ -1,6 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import { HttpError } from "@/server/errors";
+import { licenseDecisionTime } from "@/server/offline-license-clock";
 import {
   InvalidLicenseError, LicenseConfigurationError, licenseTimeStatus,
   verifyLicense, type LicenseModule, type LicenseClaims,
@@ -55,7 +56,7 @@ export async function requireValidatedOrganizationLicense(
   }
   // Sample the runtime clock after the lock and reads so a queued request
   // uses the license validity at the time of the authorization decision.
-  const status = licenseTimeStatus(claims, now ?? new Date());
+  const status = licenseTimeStatus(claims, now ?? await licenseDecisionTime(client));
   if (status === "not_active" || status === "expired") {
     throw new HttpError(402, "LICENSE_NOT_ACTIVE",
       "The organization's license is not active. Contact the license administrator.");

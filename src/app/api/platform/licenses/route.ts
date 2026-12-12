@@ -6,6 +6,7 @@ import { errorResponse, HttpError, readJson, requireSameOrigin } from "@/server/
 import { InvalidLicenseError, LicenseConfigurationError, licenseTimeStatus, verifyLicense } from "@/server/licensing";
 import { requireUuid } from "@/server/operations";
 import { requirePlatformOwner } from "@/server/platform-owner";
+import { licenseDecisionTime } from "@/server/offline-license-clock";
 
 function publicKey(): string {
   if (!process.env.LICENSE_PUBLIC_KEY) throw new LicenseConfigurationError();
@@ -30,7 +31,7 @@ async function handleGET(request: Request) {
       );
       if (!result.rows[0]) return null;
       const claims = verifyLicense({ payload: result.rows[0].signed_payload, signature: result.rows[0].signature }, publicKey(), organizationId);
-      return { claims, timeStatus: licenseTimeStatus(claims, new Date()) };
+      return { claims, timeStatus: licenseTimeStatus(claims, await licenseDecisionTime(client)) };
     });
     return NextResponse.json({ license }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
@@ -59,7 +60,7 @@ async function handlePOST(request: Request) {
         [organizationId],
       );
       const prior = previous.rows[0];
-      const timeStatus = licenseTimeStatus(claims, new Date());
+      const timeStatus = licenseTimeStatus(claims, await licenseDecisionTime(client));
       if (prior?.license_id === claims.licenseId && prior.signed_payload === payload && prior.signature === signature) {
         return { claims, timeStatus, installed: false };
       }

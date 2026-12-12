@@ -278,7 +278,10 @@ async function verifyCustomerQuotePortal(adminContext) {
     await approver.getByText("Revision 1 shared in the customer portal.",{exact:true}).waitFor();
     const email = "quote-recipient@browser.example.test";
     await approver.getByLabel("Dedicated customer email",{exact:true}).fill(email);
+    const invitationResponse = approver.waitForResponse(response => response.request().method()==="PATCH"
+      && response.request().postDataJSON()?.action==="portal_invite");
     await approver.getByRole("button",{name:"Create portal invitation",exact:true}).click();
+    assert.equal((await invitationResponse).status(),201,"Create the synthetic portal account invitation");
     const inviteLink = await approver.getByLabel("One-time invitation link",{exact:true}).inputValue();
     assert.ok(inviteLink);
     const token = new URLSearchParams(new URL(inviteLink).hash.slice(1)).get("token");

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPool } from "@/server/db";
 import { engineeringScannerReady } from "@/server/engineering-file-security";
+import { assertOfflineLicenseClockHealthy } from "@/server/offline-license-clock";
 
 // Keep the readiness schema contract current when adding migrations.
 const requiredMigrations = [
@@ -49,6 +50,7 @@ const requiredMigrations = [
   "043_customer_agreement_deadline_acknowledgements.sql",
   "044_equipment_downtime_replay.sql",
   "045_customer_quote_portal.sql",
+  "046_offline_license_clock.sql",
 ];
 
 function readinessResponse(ready: boolean) {
@@ -67,6 +69,7 @@ export async function GET() {
     if (result.rows[0]?.applied !== requiredMigrations.length) {
       return readinessResponse(false);
     }
+    await assertOfflineLicenseClockHealthy();
     // The irreversible commercial activation is a separate, audited database
     // operation. The app and database activation gates MUST agree.
     const activated = await getPool().query<{exists:boolean}>(

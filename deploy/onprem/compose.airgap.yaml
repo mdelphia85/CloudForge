@@ -9,6 +9,7 @@ services:
     environment:
       CLOUDFORGE_MFA_REQUIRED: "true"
       CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED: "true"
+      CLOUDFORGE_OFFLINE_LICENSE_CLOCK_REQUIRED: "true"
       CLOUDFORGE_ENGINEERING_MALWARE_SCAN_REQUIRED: "true"
       CLOUDFORGE_CLAMAV_HOST: clamav
     pull_policy: never

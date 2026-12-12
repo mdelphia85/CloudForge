@@ -122,6 +122,19 @@ try {
   await health(200);
   app("verify", { recoveryCode: recoveryCodes[1], revisionId, operational });
   console.log("Administrator enrollment, MFA login, offline license activation, and licensed inventory persistence verified.");
+  if (!baselineImage) {
+    assert.equal(sql("SELECT count(*) FROM offline_license_clock;"),"1");
+    assert.equal(sql("SELECT has_table_privilege('cloudforge_app','offline_license_clock','UPDATE');"),"f");
+    const marker = sql("UPDATE offline_license_clock SET observed_through=clock_timestamp()+interval '1 hour' RETURNING observed_through;");
+    compose(["restart","cloudforge"]);
+    await health(503);
+    await health(200,undefined,"/api/health");
+    app("clockRollback",{recoveryCode:recoveryCodes[2],organizationId});
+    assert.equal(sql("SELECT observed_through FROM offline_license_clock;"),marker);
+    sql("UPDATE offline_license_clock SET observed_through=clock_timestamp();");
+    await health(200);
+    console.log("An isolated future clock checkpoint survived application restart, denied offline reads and administration, and denied app-role writes.");
+  }
 
   compose(["stop", "clamav"]);
   await health(503);
@@ -158,6 +171,7 @@ try {
   assert.equal(sql("SELECT sku FROM inventory_items ORDER BY sku;", restored),
     operational ? "AIRGAP-BOOT\nAIRGAP-PRODUCTION-PART" : "AIRGAP-BOOT");
   assert.equal(sql("SELECT count(*) FROM organization_licenses;", restored), "1");
+  if (operational) assert.equal(sql("SELECT count(*) FROM offline_license_clock;",restored),"1");
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), operational ? "3" : "1");
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
   assert.equal(sql("SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),'hex');", restored), "1");

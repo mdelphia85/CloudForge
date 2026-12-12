@@ -695,7 +695,7 @@ jobs:
           const expiresAt = new Date(now + 86400000).toISOString();
           const licenseId = randomUUID();
           const body = Buffer.from(JSON.stringify({ version: 1, licenseId, organizationId,
-            licenseType: "air_gapped", tier: "standard", seatLimit: 10, modules: ["inventory"],
+            licenseType: "air_gapped", tier: "standard", seatLimit: 10, modules: ["inventory", "crm"],
             issuedAt, activatedAt: issuedAt, expiresAt }));
           const signature = sign(null, body, readFileSync("/tmp/cloudforge-ci-private.pem"))
             .toString("base64url");

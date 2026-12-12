@@ -6,6 +6,7 @@ import { HttpError } from "@/server/errors";
 import { hashPassword, isValidPassword, verifyPassword } from "@/server/password";
 import { requireAvailableSeat, requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { clearLoginFailures, isLoginBlocked, recordFailedLogin } from "@/server/login-rate-limit";
+import { observeOfflineLicenseClock } from "@/server/offline-license-clock";
 
 export type InviteRole = "admin" | "operator" | "viewer";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -149,6 +150,7 @@ export async function acceptOrganizationInvitation(input: {
     newPasswordHash = await hashPassword(password);
   }
 
+  await observeOfflineLicenseClock();
   return inTransaction(async client => {
     // Lock the organization row first, serializing seat acceptance, then lock
     // the invite. Revalidate token/identity after the earlier password checks.
