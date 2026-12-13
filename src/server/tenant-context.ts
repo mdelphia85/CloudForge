@@ -1,6 +1,7 @@
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { requireUser, type AuthenticatedUser } from "@/server/auth";
+import type { PoolClient } from "pg";
+import { getAuthenticatedUser, requireUser, type AuthenticatedUser } from "@/server/auth";
 import { errorResponse, HttpError } from "@/server/errors";
 import { inTransaction } from "@/server/db";
 import { requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
@@ -90,6 +91,18 @@ function moduleForPath(path: string): LicenseModule | null {
 export function licenseEnforced() {
   return process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
     process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
+}
+
+export async function revalidateStaffOperation(
+  client: PoolClient, request: Request, initialUser: AuthenticatedUser, licensedModule: LicenseModule,
+) {
+  if (licenseEnforced()) await requireLicensedModule(client, initialUser.organizationId, licensedModule);
+  const actor = await getAuthenticatedUser(request, "staff", client);
+  if (!actor || actor.id !== initialUser.id || actor.organizationId !== initialUser.organizationId ||
+      (process.env.CLOUDFORGE_MFA_REQUIRED === "true" && !actor.mfaEnabled)) {
+    throw new HttpError(401, "UNAUTHENTICATED", "Sign in to continue.");
+  }
+  return actor;
 }
 
 export function verifiedRouteModules(request: Request): ReadonlySet<LicenseModule> | undefined {

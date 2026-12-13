@@ -2881,3 +2881,44 @@ See `agreement-coverage-licensed-*`, the tested patch, and the
 `customer-coverage-*` screenshots in the shared evidence. Full
 production-equivalent qualification and first-customer acceptance remain
 open. This increment adds no migrations or routes.
+
+Hosted run 49108072298 on
+`586795fbe79ed88a2ff00fbdba9b18afe578f571` passed all five jobs.
+Actual logs show 57 application unit tests, 227 PostgreSQL integration
+tests, six gateway tests, and six antivirus archive tests. All 296
+counted tests passed with zero failures or skips. Scoped dependency
+checks reported zero findings.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49108072298)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49108072298/artifacts/16674535290)
+
+### Attachment authorization after antivirus scanning
+
+Engineering programs, CRM agreement attachments, maintenance evidence,
+and SOP attachments revalidate the current staff session, entitlement,
+and record-level permission after scanning. Uploads use the current
+identity before writing a record or audit event. Downloads recheck the
+file or revision before recording success and returning bytes. Published
+customer documents hold the current MFA-backed session, customer grant,
+and approved publication in the final authorization transaction.
+
+Five targeted PostgreSQL 18.7 cases exercised engineering role changes
+and reassignment, CRM license and role changes, expired maintenance and
+customer sessions, and SOP assignment changes. The denied requests
+returned no attachment and did not create a successful audit record.
+Allowed retries retained their data and exact file contents.
+
+The full local PostgreSQL suite passed 224 tests with three cases
+reserved for hosted ClamAV. All 57 application unit tests, lint,
+type checking, and a production standalone build passed. Scoped
+Semgrep ran 79 rules with zero findings and staged Gitleaks reported
+zero leaks. Local Chromium verified CRM upload, independent approval,
+staff download, keyboard interaction and the seven supported widths.
+It also checked that project navigation exposed the effective SOP and
+denied its archived revision. The encrypted fixture restored published
+documents byte-for-byte and reconciled the linked operational records.
+Backup creation measured 603 ms and the authenticated business read
+completed in 7,953 ms.
+
+See `file-revalidation-*` in the shared evidence. The browser and
+native fixtures are isolated, and the full connected recovery objectives
+and independent security review remain open.

@@ -1,4 +1,4 @@
-import { withOrganizationRoute } from "@/server/tenant-context";
+import { revalidateStaffOperation, withOrganizationRoute } from "@/server/tenant-context";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRole, requireUser } from "@/server/auth";
@@ -50,6 +50,8 @@ async function handlePOST(request:Request,{params}:Context) {
     await scanEngineeringFile(bytes);
     const sha256=createHash("sha256").update(bytes).digest("hex");
     const result=await inTransaction(async client=>{
+      const actor=await revalidateStaffOperation(client,request,user,"engineering");
+      requireRole(actor,"admin","operator");
       // Lock document row: two simultaneous uploads cannot use the same revision number.
       const doc=await client.query<{id:string}>(
         "SELECT id FROM engineering_documents WHERE id=$1 AND organization_id=$2 FOR UPDATE",
@@ -67,7 +69,7 @@ async function handlePOST(request:Request,{params}:Context) {
         "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
         [user.organizationId,documentId,revision,original,"application/octet-stream",bytes.length,sha256,bytes,notes,user.id],
       );
-      await audit(client,user,"engineering.revision_uploaded","engineering_document",documentId,
+      await audit(client,actor,"engineering.revision_uploaded","engineering_document",documentId,
         {revisionId:inserted.rows[0].id,revision,fileName:original,sha256,byteSize:bytes.length});
       return {id:inserted.rows[0].id,revision,sha256,status:"draft"};
     });

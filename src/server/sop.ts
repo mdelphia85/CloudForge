@@ -10,6 +10,7 @@ import { assetViewerScope, optionalText, parseDate, requireAssetAccess } from "@
 import { sopDraftAssistanceAvailable } from "@/server/sop-drafting";
 import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 
 type Status = "draft" | "review" | "approved" | "published" | "rejected" | "superseded" | "archived";
 type Revision = {
@@ -426,8 +427,9 @@ export async function changeSop(user: AuthenticatedUser, id: string, body: Recor
 export async function uploadSopFile(user: AuthenticatedUser, id: string, request: Request) {
   requireRole(user, "admin", "operator");
   const editVersion = Number(request.headers.get("x-edit-version"));
-  const authorize = (revision: Pick<Revision, "status" | "author_id" | "edit_version">) => {
-    if (revision.status !== "draft" || (revision.author_id !== user.id && user.role !== "admin")) {
+  const authorize = (revision: Pick<Revision, "status" | "author_id" | "edit_version">, actor: AuthenticatedUser) => {
+    requireRole(actor, "admin", "operator");
+    if (revision.status !== "draft" || (revision.author_id !== actor.id && actor.role !== "admin")) {
       throw new HttpError(403, "SOP_EDIT_DENIED", "You cannot attach a file to this revision.");
     }
     if (editVersion !== revision.edit_version) {
@@ -439,14 +441,15 @@ export async function uploadSopFile(user: AuthenticatedUser, id: string, request
       "SELECT status,author_id,edit_version FROM sop_revisions WHERE organization_id=$1 AND id=$2", [user.organizationId, id],
     );
     if (!result.rows[0]) throw new HttpError(404, "SOP_NOT_FOUND", "Procedure revision not found.");
-    authorize(result.rows[0]);
+    authorize(result.rows[0], user);
   });
   const { name, bytes } = await readOperationalAttachment(request, { limit: "SOP_FILE_LIMIT", empty: "SOP_FILE_REQUIRED" });
   await scanEngineeringFile(bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return inTransaction(async client => {
-    const revision = await lockRevision(client, user, id);
-    authorize(revision);
+    const actor = await revalidateStaffOperation(client, request, user, "engineering");
+    const revision = await lockRevision(client, actor, id);
+    authorize(revision, actor);
     const count = await client.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM sop_attachments WHERE organization_id=$1 AND revision_id=$2", [user.organizationId, id],
     );
@@ -457,29 +460,44 @@ export async function uploadSopFile(user: AuthenticatedUser, id: string, request
     );
     if (!file.rowCount) throw new HttpError(409, "SOP_ATTACHMENT_EXISTS", "This revision already contains an attachment by that name.");
     await client.query("UPDATE sop_revisions SET edit_version=edit_version+1,updated_at=now() WHERE organization_id=$1 AND id=$2", [user.organizationId,id]);
-    await audit(client, user, "sop.attachment_added", "sop_procedure", revision.procedure_id, { revisionId: id, sha256 });
+    await audit(client, actor, "sop.attachment_added", "sop_procedure", revision.procedure_id, { revisionId: id, sha256 });
     return { id: file.rows[0].id };
   });
 }
 
-export async function downloadSopFile(user: AuthenticatedUser, id: string, search: URLSearchParams) {
-  return inTransaction(async client => {
-    const scope = await operationalScope(client, user, search);
+export async function downloadSopFile(request: Request, user: AuthenticatedUser, id: string) {
+  const search = new URL(request.url).searchParams;
+  async function loadFile(client: PoolClient, actor: AuthenticatedUser, includeBytes: boolean) {
+    const scope = await operationalScope(client, actor, search);
     const params = scope
-      ? [user.organizationId, id, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])]
-      : [user.organizationId, id, editor(user)];
-    const restrictViewer = bindViewerScope(user, params);
-    const result = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number; procedure_id: string }>(
-      `SELECT f.file_name,f.file_data,f.sha256,octet_length(f.file_data) AS bytes,r.procedure_id
+      ? [actor.organizationId, id, scope.id, ...(scope.kind === "maintenance" ? [scope.assetId] : [])]
+      : [actor.organizationId, id, editor(actor)];
+    const restrictViewer = bindViewerScope(actor, params);
+    const { rows: [file] } = await client.query<{
+      file_name: string; file_data: Buffer | null; sha256: string; bytes: number; procedure_id: string;
+    }>(
+      `SELECT f.file_name,${includeBytes ? "f.file_data" : "NULL AS file_data"},f.sha256,octet_length(f.file_data) AS bytes,r.procedure_id
        FROM sop_attachments f JOIN sop_revisions r ON f.revision_id=r.id AND f.organization_id=r.organization_id
        WHERE f.organization_id=$1 AND f.id=$2
-       AND ${scope ? operationalPredicate(scope, "$3", "$4") : `($3 OR (${published("r")}))`}${restrictViewer}`, params,
+       AND ${scope ? operationalPredicate(scope, "$3", "$4") : `($3 OR (${published("r")}))`}${restrictViewer}
+       ${includeBytes ? "" : "FOR SHARE OF f,r"}`, params,
     );
-    const row = result.rows[0];
-    if (!row) throw new HttpError(404, "SOP_FILE_NOT_FOUND", "Procedure attachment not found.");
-    validateEngineeringFileIntegrity(row.file_data, row.sha256, row.bytes);
-    await scanEngineeringFile(row.file_data);
-    await audit(client, user, "sop.attachment_downloaded", "sop_procedure", row.procedure_id, { fileId: id, sha256: row.sha256 });
-    return row;
+    if (!file) throw new HttpError(404, "SOP_FILE_NOT_FOUND", "Procedure attachment not found.");
+    return file;
+  }
+  const file = await inTransaction(client => loadFile(client, user, true));
+  const bytes = file.file_data;
+  if (!bytes) throw new HttpError(404, "SOP_FILE_NOT_FOUND", "Procedure attachment not found.");
+  validateEngineeringFileIntegrity(bytes, file.sha256, file.bytes);
+  await scanEngineeringFile(bytes);
+  await inTransaction(async client => {
+    const actor = await revalidateStaffOperation(client, request, user, "engineering");
+    const current = await loadFile(client, actor, false);
+    if (current.sha256 !== file.sha256 || current.bytes !== file.bytes ||
+        current.file_name !== file.file_name || current.procedure_id !== file.procedure_id) {
+      throw new HttpError(409, "SOP_FILE_CHANGED", "The procedure attachment changed. Request it again.");
+    }
+    await audit(client, actor, "sop.attachment_downloaded", "sop_procedure", current.procedure_id, { fileId: id, sha256: file.sha256 });
   });
+  return { ...file, file_data: bytes };
 }

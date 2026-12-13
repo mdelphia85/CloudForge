@@ -167,17 +167,21 @@ const publishedDocumentScope = `
   WHERE (a.organization_id,a.customer_id,a.id,a.portal_publication,f.id)=($1,$2,$3,$4,$5)
     AND a.archived_at IS NULL`;
 
-async function portalDocumentParameters(client: PoolClient, user: AuthenticatedUser, document: PublishedDocument) {
+async function portalDocumentParameters(client: PoolClient, user: AuthenticatedUser, document: PublishedDocument, request?: Request) {
   if (!(await permittedModules(client,user.organizationId)).includes("crm")) {
     throw new HttpError(403,"MODULE_NOT_LICENSED","Agreement documents require the CRM entitlement.");
   }
-  const account = await requirePortalGrant(client,user);
-  return [user.organizationId,account.id,document.agreementId,document.publication,document.fileId];
+  const actor = request ? await getAuthenticatedUser(request,"customer",client) : user;
+  if (!actor || actor.id !== user.id || actor.organizationId !== user.organizationId) {
+    throw new HttpError(401,"UNAUTHENTICATED","Sign in to continue.");
+  }
+  const account = await requirePortalGrant(client,actor);
+  return { actor, params: [actor.organizationId,account.id,document.agreementId,document.publication,document.fileId] };
 }
 
 export async function getPublishedAgreementDocument(user: AuthenticatedUser, document: PublishedDocument, request: Request) {
   const stored = await inTransaction(async client => {
-    const params = await portalDocumentParameters(client,user,document);
+    const { params } = await portalDocumentParameters(client,user,document);
     const { rows: [file] } = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number }>(
       `SELECT f.file_name,f.file_data,f.sha256,octet_length(f.file_data) AS bytes ${publishedDocumentScope} FOR SHARE OF a`, params,
     );
@@ -186,17 +190,14 @@ export async function getPublishedAgreementDocument(user: AuthenticatedUser, doc
   });
   validateEngineeringFileIntegrity(stored.file_data,stored.sha256,stored.bytes);
   await scanEngineeringFile(stored.file_data);
-  const authenticated = await getAuthenticatedUser(request,"customer");
-  if (!authenticated || authenticated.id !== user.id || authenticated.organizationId !== user.organizationId) {
-    throw new HttpError(401,"UNAUTHENTICATED","Sign in to continue.");
-  }
   await inTransaction(async client => {
-    const params = await portalDocumentParameters(client,authenticated,document);
+    const { actor, params } = await portalDocumentParameters(client,user,document,request);
     const stillPublished = await client.query(
-      `SELECT f.id ${publishedDocumentScope} AND f.sha256=$6 FOR SHARE OF a`, [...params,stored.sha256],
+      `SELECT f.id ${publishedDocumentScope} AND (f.sha256,f.file_name,octet_length(f.file_data))=($6,$7,$8) FOR SHARE OF a,f`,
+      [...params,stored.sha256,stored.file_name,stored.bytes],
     );
     if (!stillPublished.rowCount) throw new HttpError(404,"AGREEMENT_DOCUMENT_NOT_FOUND","Published document not found.");
-    await audit(client,authenticated,"customer_portal.agreement_document_downloaded","customer",String(params[1]),{
+    await audit(client,actor,"customer_portal.agreement_document_downloaded","customer",String(params[1]),{
       ...document, sha256:stored.sha256,
     });
   });

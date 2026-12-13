@@ -7,6 +7,7 @@ import { inTransaction } from "@/server/db";
 import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 import { HttpError } from "@/server/errors";
 import { audit, requireOperationsRole } from "@/server/phase4/shared";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 
 type AgreementRevision = { customerId: string; agreementId: string; revision: number };
 
@@ -38,6 +39,8 @@ export async function uploadAgreementAttachment(user: AuthenticatedUser, identit
   await scanEngineeringFile(bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return inTransaction(async client => {
+    const actor = await revalidateStaffOperation(client, request, user, "crm");
+    requireOperationsRole(actor);
     const agreement = await loadDraft(client, scope, true);
     const { rows: [existing] } = await client.query<{ id: string; sha256: string }>(
       `SELECT id,sha256 FROM customer_agreement_attachments
@@ -65,12 +68,12 @@ export async function uploadAgreementAttachment(user: AuthenticatedUser, identit
       "UPDATE customer_agreements SET version=version+1 WHERE organization_id=$1 AND customer_id=$2 AND id=$3",
       scope.slice(0,3),
     );
-    await audit(client,user,"customer.agreement.attachment_added","customer",customerId,{ agreementId, revision, fileId:file.id, sha256 });
+    await audit(client,actor,"customer.agreement.attachment_added","customer",customerId,{ agreementId, revision, fileId:file.id, sha256 });
     return { id: file.id, replayed: false, version: agreement.version + 1 };
   });
 }
 
-export async function downloadAgreementAttachment(user: AuthenticatedUser, identity: AgreementRevision, id: string) {
+export async function downloadAgreementAttachment(request: Request, user: AuthenticatedUser, identity: AgreementRevision, id: string) {
   requireOperationsRole(user);
   const { customerId, agreementId, revision } = identity;
   const scope = [user.organizationId,customerId,agreementId,revision,id];
@@ -84,8 +87,19 @@ export async function downloadAgreementAttachment(user: AuthenticatedUser, ident
   });
   validateEngineeringFileIntegrity(file.file_data,file.sha256,file.bytes);
   await scanEngineeringFile(file.file_data);
-  await inTransaction(client => audit(client,user,"customer.agreement.attachment_downloaded","customer",customerId,{
-    agreementId, revision, fileId:id, sha256:file.sha256,
-  }));
+  await inTransaction(async client => {
+    const actor = await revalidateStaffOperation(client, request, user, "crm");
+    requireOperationsRole(actor);
+    const allowed = await client.query(
+      `SELECT id FROM customer_agreement_attachments
+       WHERE (organization_id,customer_id,agreement_id,revision,id)=($1,$2,$3,$4,$5)
+         AND (file_name,sha256,octet_length(file_data))=($6,$7,$8) FOR SHARE`,
+      [...scope,file.file_name,file.sha256,file.bytes],
+    );
+    if (!allowed.rowCount) throw new HttpError(404,"AGREEMENT_FILE_NOT_FOUND","Agreement attachment not found.");
+    await audit(client,actor,"customer.agreement.attachment_downloaded","customer",customerId,{
+      agreementId, revision, fileId:id, sha256:file.sha256,
+    });
+  });
   return file;
 }

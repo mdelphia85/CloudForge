@@ -10,6 +10,6 @@ export const GET = withOrganizationRoute(async (request, { params }: Context) =>
   const user = await requireUser(request);
   const { id, fileId } = await params;
   return operationalAttachmentResponse(await downloadMaintenanceAttachment(
-    requireUuid(id, "Work order"), requireUuid(fileId, "Attachment"), user,
+    requireUuid(id, "Work order"), requireUuid(fileId, "Attachment"), user, request,
   ));
 });

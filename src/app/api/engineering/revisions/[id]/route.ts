@@ -1,12 +1,11 @@
-import { licenseEnforced, withOrganizationRoute } from "@/server/tenant-context";
+import { revalidateStaffOperation, withOrganizationRoute } from "@/server/tenant-context";
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
-import { getAuthenticatedUser, requireRole, requireUser, type AuthenticatedUser } from "@/server/auth";
+import { requireRole, requireUser, type AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { errorResponse, HttpError, requireSameOrigin } from "@/server/errors";
 import { audit, operationsError, requireUuid } from "@/server/operations";
 import { scanEngineeringFile,validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
-import { requireLicensedModule } from "@/server/license-entitlements";
 type Context={params:Promise<{id:string}>};
 type Revision = {
   document_id:string; file_name:string; sha256:string; kind:string;
@@ -54,12 +53,7 @@ async function handleGET(request:Request,{params}:Context) {
     await scanEngineeringFile(row.file_data);
 
     await inTransaction(async client=>{
-      if (licenseEnforced()) await requireLicensedModule(client,user.organizationId,"engineering");
-      const actor=await getAuthenticatedUser(request,"staff",client);
-      if (!actor || actor.id!==user.id || actor.organizationId!==user.organizationId ||
-          (process.env.CLOUDFORGE_MFA_REQUIRED==="true" && !actor.mfaEnabled)) {
-        throw new HttpError(401,"UNAUTHENTICATED","Sign in to continue.");
-      }
+      const actor=await revalidateStaffOperation(client,request,user,"engineering");
       // Approval locks the document before the revision. Hold this order and
       // revalidate the same file and current assignment after the scan.
       const document=await client.query(

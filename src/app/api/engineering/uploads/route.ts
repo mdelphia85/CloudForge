@@ -1,4 +1,4 @@
-import { withOrganizationRoute } from "@/server/tenant-context";
+import { revalidateStaffOperation, withOrganizationRoute } from "@/server/tenant-context";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRole, requireUser } from "@/server/auth";
@@ -78,6 +78,8 @@ async function handlePOST(request: Request) {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
 
     const created = await inTransaction(async (client) => {
+      const actor = await revalidateStaffOperation(client, request, user, "engineering");
+      requireRole(actor, "admin", "operator");
       if (projectId) {
         const project = await client.query("SELECT id FROM projects WHERE id=$1 AND organization_id=$2", [projectId,user.organizationId]);
         if (!project.rowCount) throw new HttpError(400, "PROJECT_NOT_FOUND", "Selected project was not found.");
@@ -105,10 +107,10 @@ async function handlePOST(request: Request) {
         [user.organizationId,documentId,name,bytes.length,sha256,bytes,notes,user.id],
       );
       const revisionId = revision.rows[0].id;
-      await audit(client, user, "engineering.document_created", "engineering_documents", documentId, {
+      await audit(client, actor, "engineering.document_created", "engineering_documents", documentId, {
         kind, projectId, assetId, title,
       });
-      await audit(client, user, "engineering.revision_uploaded", "engineering_document", documentId, {
+      await audit(client, actor, "engineering.revision_uploaded", "engineering_document", documentId, {
         revisionId, revision: 1, fileName: name, sha256, byteSize: bytes.length,
       });
       return { documentId, revisionId, revision: 1, kind, sha256, status: "draft" };

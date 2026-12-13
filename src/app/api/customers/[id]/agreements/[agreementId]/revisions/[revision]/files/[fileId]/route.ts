@@ -9,7 +9,7 @@ type Context = { params: Promise<{ id: string; agreementId: string; revision: st
 export const GET = withOrganizationRoute(async (request, context: Context) => {
   const user = await requireUser(request);
   const { id, agreementId, revision, fileId } = await context.params;
-  const file = await downloadAgreementAttachment(user, {
+  const file = await downloadAgreementAttachment(request, user, {
     customerId: requireUuid(id, "Customer"), agreementId: requireUuid(agreementId, "Agreement"),
     revision: agreementRevisionNumber(revision),
   }, requireUuid(fileId, "Attachment"));

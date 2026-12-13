@@ -32,6 +32,7 @@ import * as reorder from "@/app/api/inventory/reorder/route";
 import * as resources from "@/app/api/operations/[resource]/route";
 import * as overview from "@/app/api/operations/overview/route";
 import * as uploader from "@/app/api/engineering/uploads/route";
+import * as uploadRevision from "@/app/api/engineering/documents/[id]/revisions/route";
 import * as revision from "@/app/api/engineering/revisions/[id]/route";
 import * as releases from "@/app/api/engineering/releases/route";
 import * as organization from "@/app/api/auth/organization/route";
@@ -137,6 +138,35 @@ const resourceGet=(resource:string,cookie:string)=>
   call(request=>resources.GET(request,{params:Promise.resolve({resource})}),{
     cookie,path:"/api/operations/"+resource,
   });
+
+async function whileFileIsScanning(request: () => Promise<Response>, changeAccess: () => Promise<unknown>) {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const pausedScanner = createServer(socket => {
+    socket.once("data", () => {
+      started.resolve();
+      void release.promise.then(() => socket.end("stream: OK\0"));
+    });
+  });
+  await new Promise<void>((resolve,reject) => pausedScanner.once("error",reject).listen(0,"127.0.0.1",resolve));
+  const previousPort = process.env.CLOUDFORGE_CLAMAV_PORT;
+  process.env.CLOUDFORGE_CLAMAV_PORT = String((pausedScanner.address() as AddressInfo).port);
+  const pending = request();
+  try {
+    await Promise.race([started.promise, pending.then(response => {
+      throw new Error("The authorized file request did not reach the scanner. HTTP " + response.status);
+    })]);
+    await changeAccess();
+    release.resolve();
+    return await pending;
+  } finally {
+    release.resolve();
+    await pending.catch(() => undefined);
+    await new Promise<void>(resolve => pausedScanner.close(() => resolve()));
+    if (previousPort === undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
+    else process.env.CLOUDFORGE_CLAMAV_PORT = previousPort;
+  }
+}
 
 beforeAll(async()=>{
   scanner=createServer(socket=>{
@@ -664,46 +694,42 @@ it("withholds scanned engineering bytes if the technician is removed during the 
   });
   expect(service.status,JSON.stringify(service.body)).toBe(201);
   const file = new Uint8Array([3,219,0,17]);
-  const data = new FormData();
-  data.set("kind","plc");
-  data.set("assetId",asset.body.id);
-  data.set("title","Synthetic scoped release");
-  data.set("file",new File([file],"scope-fixture.acd"));
-  const uploaded = await uploader.POST(new Request(ORIGIN+"/api/engineering/uploads",{
-    method:"POST",headers:{origin:ORIGIN,cookie:a.operator.cookie},body:data,
-  }));
+  function engineeringUpload(documentId?: string) {
+    const data = new FormData();
+    data.set("kind","plc");
+    data.set("assetId",asset.body.id);
+    data.set("title","Synthetic scoped release");
+    data.set("file",new File([file],"scope-fixture.acd"));
+    const target = documentId ? "/api/engineering/documents/"+documentId+"/revisions" : "/api/engineering/uploads";
+    const request = new Request(ORIGIN+target,{method:"POST",headers:{origin:ORIGIN,cookie:a.operator.cookie},body:data});
+    return documentId ? uploadRevision.POST(request,{params:Promise.resolve({id:documentId})}) : uploader.POST(request);
+  }
+  const uploaded = await engineeringUpload();
   expect(uploaded.status).toBe(201);
-  const { revisionId:id } = await uploaded.json();
+  const { revisionId:id, documentId } = await uploaded.json();
+  const setOperatorRole = (role: string) => testPool().query(
+    "UPDATE organization_memberships SET role=$1 WHERE organization_id=$2 AND user_id=(SELECT id FROM users WHERE email=$3)",
+    [role,aOrg,a.operator.email],
+  );
+  for (const operation of [() => engineeringUpload(), () => engineeringUpload(documentId)]) {
+    try {
+      const rejected = await whileFileIsScanning(operation, () => setOperatorRole("viewer"));
+      expect(rejected.status).toBe(403);
+    } finally {
+      await setOperatorRole("operator");
+    }
+  }
+  expect((await testPool().query(
+    `SELECT r.id FROM engineering_revisions r JOIN engineering_documents d ON d.id=r.document_id
+    WHERE d.organization_id=$1 AND d.asset_id=$2`, [aOrg,asset.body.id],
+  )).rows).toEqual([{id}]);
   const path="/api/engineering/revisions/"+id;
   const params = {params:Promise.resolve({id})};
   const approved = await call(req=>revision.PATCH(req,params),{path,method:"PATCH",cookie:a.admin.cookie});
   expect(approved.status).toBe(200);
   const download = (cookie: string) => revision.GET(new Request(ORIGIN+path,{headers:{cookie}}),params);
-  async function whileScanning(act: () => Promise<void>) {
-    const scanning = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const scannerDuringDownload = createServer(socket => {
-      socket.once("data",()=>{ scanning.resolve(); void finish.promise.then(()=>socket.end("stream: OK\0")); });
-    });
-    await new Promise<void>((resolve,reject)=>scannerDuringDownload.once("error",reject).listen(0,"127.0.0.1",resolve));
-    const oldPort = process.env.CLOUDFORGE_CLAMAV_PORT;
-    process.env.CLOUDFORGE_CLAMAV_PORT = String((scannerDuringDownload.address() as AddressInfo).port);
-    const inFlight = download(a.viewer.cookie);
-    try {
-      await Promise.race([scanning.promise,inFlight.then(result=>{
-        throw new Error("Expected an authorized fixture download to reach the scanner, got HTTP "+result.status);
-      })]);
-      await act();
-      finish.resolve();
-      return await inFlight;
-    } finally {
-      finish.resolve();
-      await inFlight.catch(()=>undefined);
-      await new Promise<void>(resolve=>scannerDuringDownload.close(()=>resolve()));
-      if (oldPort===undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
-      else process.env.CLOUDFORGE_CLAMAV_PORT=oldPort;
-    }
-  }
+  const whileScanning = (changeAccess: () => Promise<unknown>) =>
+    whileFileIsScanning(() => download(a.viewer.cookie), changeAccess);
   const assignmentChanged = await whileScanning(async ()=>{
     await testPool().query("UPDATE field_service_jobs SET assigned_to=$1 WHERE organization_id=$2 AND id=$3",
       [a.admin.id,aOrg,service.body.id]);
@@ -1042,6 +1068,17 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
       origin: ORIGIN, cookie: a.operator.cookie, "x-file-name": encodeURIComponent(name), "x-edit-version": "2",
     }, body: bytes,
   }), params);
+  const operatorToken = hashToken(a.operator.cookie.slice("cloudforge_session=".length));
+  const { rows: [operatorSession] } = await testPool().query<{expires_at:Date}>(
+    "SELECT expires_at FROM sessions WHERE token_hash=$1", [operatorToken],
+  );
+  try {
+    const expired = await whileFileIsScanning(() => upload("interrupted.txt","Synthetic SOP material"), () =>
+      testPool().query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1",[operatorToken]));
+    expect(expired.status).toBe(401);
+  } finally {
+    await testPool().query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1",[operatorToken,operatorSession.expires_at]);
+  }
   async function verifyUpload() {
     const eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
     expect((await upload("probe.txt", eicar)).status).toBe(415);
@@ -1065,8 +1102,14 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect((await patch(bCookie, "approve", 4)).status).toBe(404);
   expect((await patch(a.admin.cookie, "approve", 4, { note: "Independent fixture review." })).status).toBe(200);
   expect((await patch(a.admin.cookie, "publish", 5)).status).toBe(200);
-  await testPool().query("UPDATE maintenance_work_orders SET assigned_to=NULL WHERE id=$1",[owned.maintenanceOrderId]);
   try {
+    const inFlight = await whileFileIsScanning(() => download(a.viewer.cookie,maintenanceScope), () =>
+      testPool().query("UPDATE maintenance_work_orders SET assigned_to=NULL WHERE id=$1",[owned.maintenanceOrderId]));
+    expect(inFlight.status).toBe(404);
+    expect(inFlight.headers.get("content-disposition")).toBeNull();
+    expect((await testPool().query(
+      "SELECT 1 FROM audit_events WHERE action='sop.attachment_downloaded' AND details->>'fileId'=$1", [fileId],
+    )).rowCount).toBe(0);
     expect((await list(a.viewer.cookie, "")).body.procedures).toEqual([]);
     expect((await list(a.viewer.cookie, scoped("production",productionJobId))).body.procedures).toEqual([]);
     for (const query of ["", "?export=true", scoped("production",productionJobId), scoped("engineering",engineeringDocumentId)]) {
@@ -1660,6 +1703,23 @@ it("qualifies controlled maintenance intake, scheduling, completion and independ
   ),{params:Promise.resolve({id:orderId,fileId})});
   expect((await download(bCookie)).status).toBe(404);
   expect((await download(a.admin.cookie,alternate.body.id)).status).toBe(404);
+  const token = hashToken(a.viewer.cookie.slice("cloudforge_session=".length));
+  const { rows: [session] } = await testPool().query<{expires_at:Date}>("SELECT expires_at FROM sessions WHERE token_hash=$1",[token]);
+  async function expireViewer() {
+    await testPool().query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1",[token]);
+  }
+  for (const operation of [
+    () => download(a.viewer.cookie),
+    () => upload(a.viewer.cookie, "Synthetic file awaiting the scanner", "interrupted-calibration.txt"),
+  ]) {
+    try {
+      const expired = await whileFileIsScanning(operation, expireViewer);
+      expect(expired.status).toBe(401);
+      expect(expired.headers.get("content-disposition")).toBeNull();
+    } finally {
+      await testPool().query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1",[token,session.expires_at]);
+    }
+  }
   const evidence = await download(a.admin.cookie);
   expect(evidence.status).toBe(200);
   expect(evidence.headers.get("content-disposition")).toContain("attachment;");
@@ -2422,6 +2482,18 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect(downloaded.status).toBe(200);
     expect(downloaded.headers.get("cache-control")).toBe("private, no-store");
     expect(await downloaded.text()).toBe(sharedContent);
+    const portalToken = hashToken(cookie.slice("cloudforge_session=".length));
+    const { rows: [portalSession] } = await testPool().query<{expires_at:Date}>(
+      "SELECT expires_at FROM sessions WHERE token_hash=$1", [portalToken],
+    );
+    try {
+      const expired = await whileFileIsScanning(() => downloadPublication(cookie,sharedFile.id), () =>
+        testPool().query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1",[portalToken]));
+      expect(expired.status).toBe(401);
+      expect(expired.headers.get("content-disposition")).toBeNull();
+    } finally {
+      await testPool().query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1",[portalToken,portalSession.expires_at]);
+    }
     expect((await call(customerPortal.GET,{path:`/api/customer-portal?agreementsAfter=OWN-COVERAGE&customerId=${other}`,cookie})).body.agreements).toEqual([]);
     expect((await changeAgreement(mine,cookie,{...publication,version:5})).status).toBe(401);
     expect((await changeAgreement(mine,a.operator.cookie,{...agreementTerms,action:"revise",id:ownSummary.body.id,version:5})).status).toBe(200);
@@ -2430,34 +2502,11 @@ it("keeps a customer invitation and authenticator session confined to the grante
     expect((await read(cookie)).body.agreements[0].revision).toBe(1);
     const replacement = {...publication,version:7,revision:2,summary:"Replacement coverage"};
     expect((await changeAgreement(mine,a.admin.cookie,replacement)).status).toBe(404);
-    const scanning = Promise.withResolvers<void>();
-    const finishScan = Promise.withResolvers<void>();
-    const gatedScanner = createServer(socket => {
-      socket.once("data", () => {
-        scanning.resolve();
-        void finishScan.promise.then(() => { socket.end("stream: OK\0"); });
-      });
-    });
-    await new Promise<void>((resolve,reject) => {
-      gatedScanner.once("error",reject).listen(0,"127.0.0.1",resolve);
-    });
-    const originalPort = process.env.CLOUDFORGE_CLAMAV_PORT;
-    process.env.CLOUDFORGE_CLAMAV_PORT = String((gatedScanner.address() as AddressInfo).port);
-    const inFlight = downloadPublication(cookie,sharedFile.id);
-    try {
-      await Promise.race([scanning.promise, inFlight.then(async response => {
-        throw new Error("Expected the authorized download to reach the scanner, got " + response.status + ": " + await response.text());
-      })]);
+    const replacedDocument = await whileFileIsScanning(() => downloadPublication(cookie,sharedFile.id), async () => {
       expect((await changeAgreement(mine,a.admin.cookie,{...replacement,attachment_ids:[]})).status).toBe(200);
-      finishScan.resolve();
-      expect((await inFlight).status).toBe(404);
-    } finally {
-      finishScan.resolve();
-      await inFlight.catch(() => undefined);
-      await new Promise<void>(resolve => gatedScanner.close(() => resolve()));
-      if (originalPort === undefined) delete process.env.CLOUDFORGE_CLAMAV_PORT;
-      else process.env.CLOUDFORGE_CLAMAV_PORT = originalPort;
-    }
+    });
+    expect(replacedDocument.status).toBe(404);
+    expect(replacedDocument.headers.get("content-disposition")).toBeNull();
     expect((await downloadPublication(cookie,sharedFile.id)).status).toBe(404);
     expect((await read(cookie)).body.agreements).toMatchObject([{revision:2,summary:"Replacement coverage"}]);
     expect((await changeAgreement(mine,a.admin.cookie,{action:"withdraw",id:ownSummary.body.id,version:8})).status).toBe(200);
@@ -2648,6 +2697,17 @@ it("scans and preserves staff-only agreement attachments on the exact reviewed r
     const eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
     expect((await upload(worker, { name: "eicar.txt", data: eicar })).status).toBe(415);
     expect(await count()).toBe(0);
+    const changeOperatorRole = (role: string) => testPool().query(
+      `UPDATE organization_memberships SET role=$1
+       WHERE organization_id=$2 AND user_id=(SELECT id FROM users WHERE email=$3)`, [role,aOrg,a.operator.email],
+    );
+    try {
+      const downgraded = await whileFileIsScanning(() => upload(worker), () => changeOperatorRole("viewer"));
+      expect(downgraded.status).toBe(403);
+      expect(await count()).toBe(0);
+    } finally {
+      await changeOperatorRole("operator");
+    }
     const uploads = await Promise.all([upload(worker), upload(worker)]);
     expect(uploads.map(response => response.status).sort()).toEqual([200, 201]);
     const [first, second] = await Promise.all(uploads.map(response => response.json()));
@@ -2670,6 +2730,17 @@ it("scans and preserves staff-only agreement attachments on the exact reviewed r
     expect((await download(admin, fileId, other)).status).toBe(404);
     expect((await download(bCookie, fileId)).status).toBe(404);
     expect((await download(a.viewer.cookie, fileId)).status).toBe(403);
+    let withoutCrm: string | undefined;
+    try {
+      const licenseRemoved = await whileFileIsScanning(() => download(admin,fileId), async () => {
+        withoutCrm = await license(aOrg,6,allModules.filter(module=>module!=="crm"),0);
+      });
+      expect(licenseRemoved.status).toBe(403);
+      expect(licenseRemoved.headers.get("content-disposition")).toBeNull();
+      expect(await licenseRemoved.json()).toMatchObject({code:"MODULE_NOT_LICENSED"});
+    } finally {
+      if (withoutCrm) await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutCrm]);
+    }
     const clean = await download(admin, fileId);
     expect(clean.status).toBe(200);
     expect(clean.headers.get("x-file-sha256")).toBe(sha256);

@@ -11,6 +11,7 @@ import { readOperationalAttachment, scanEngineeringFile, validateEngineeringFile
 import { deductAvailableStock, requireReservableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
 import { maintenanceDraftAssistanceAvailable, reviewableDraftSource } from "@/server/sop-drafting";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 import {
   audit,
   idempotencyKey,
@@ -396,7 +397,8 @@ export async function uploadMaintenanceAttachment(workOrderId: string, request: 
   const scope = [user.organizationId,workOrderId];
 
   return inTransaction(async client => {
-    authorize(await requireWorkOrder(client, workOrderId, user, true));
+    const actor = await revalidateStaffOperation(client, request, user, "equipment");
+    authorize(await requireWorkOrder(client, workOrderId, actor, true));
     const existing = await client.query<{ id: string; sha256: string }>(
       "SELECT id,sha256 FROM maintenance_work_order_attachments WHERE organization_id=$1 AND work_order_id=$2 AND file_name=$3", [...scope,name],
     );
@@ -413,17 +415,18 @@ export async function uploadMaintenanceAttachment(workOrderId: string, request: 
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [...scope,name,bytes,sha256,user.id],
     );
     const id = added.rows[0].id;
-    await audit(client,user,"maintenance.attachment_added","maintenance_work_order",workOrderId,{ attachmentId: id, sha256 });
+    await audit(client,actor,"maintenance.attachment_added","maintenance_work_order",workOrderId,{ attachmentId: id, sha256 });
     return { id, replayed: false };
   });
 }
 
-export async function downloadMaintenanceAttachment(workOrderId: string, id: string, user: AuthenticatedUser) {
+export async function downloadMaintenanceAttachment(workOrderId: string, id: string, user: AuthenticatedUser, request: Request) {
+  const scope = [user.organizationId,workOrderId,id];
   const file = await inTransaction(async client => {
     await requireWorkOrder(client, workOrderId, user);
     const result = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number }>(
       `SELECT file_name,file_data,sha256,octet_length(file_data) AS bytes FROM maintenance_work_order_attachments
-        WHERE organization_id=$1 AND work_order_id=$2 AND id=$3`, [user.organizationId,workOrderId,id],
+        WHERE organization_id=$1 AND work_order_id=$2 AND id=$3`, scope,
     );
     if (!result.rows[0]) throw new HttpError(404, "MAINTENANCE_FILE_NOT_FOUND", "Maintenance attachment not found.");
     return result.rows[0];
@@ -431,8 +434,16 @@ export async function downloadMaintenanceAttachment(workOrderId: string, id: str
   validateEngineeringFileIntegrity(file.file_data,file.sha256,file.bytes);
   await scanEngineeringFile(file.file_data);
   await inTransaction(async client => {
-    await requireWorkOrder(client, workOrderId, user, true);
-    await audit(client,user,"maintenance.attachment_downloaded","maintenance_work_order",workOrderId,{ attachmentId: id, sha256: file.sha256 });
+    const actor = await revalidateStaffOperation(client, request, user, "equipment");
+    await requireWorkOrder(client, workOrderId, actor, "share");
+    const allowed = await client.query(
+      `SELECT id FROM maintenance_work_order_attachments
+       WHERE (organization_id,work_order_id,id)=($1,$2,$3)
+         AND (file_name,sha256,octet_length(file_data))=($4,$5,$6) FOR SHARE`,
+      [...scope,file.file_name,file.sha256,file.bytes],
+    );
+    if (!allowed.rowCount) throw new HttpError(404,"MAINTENANCE_FILE_NOT_FOUND","Maintenance attachment not found.");
+    await audit(client,actor,"maintenance.attachment_downloaded","maintenance_work_order",workOrderId,{ attachmentId: id, sha256: file.sha256 });
   });
   return file;
 }
