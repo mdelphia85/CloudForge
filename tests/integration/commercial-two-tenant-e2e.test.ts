@@ -2969,3 +2969,56 @@ it("records exact Field Service labor, scopes technician visibility and reconcil
     ORDER BY occurred_at,id`,[aOrg,id])).rows.map(row=>row.action))
     .toEqual(["field_service.labor.recorded","field_service.labor.recorded","field_service.labor.recorded","field_service.labor.reversed"]);
 });
+
+it("keeps prepared business projections tenant-scoped under skewed record counts",async()=>{
+  const local=await call(customers.POST,{cookie:a.admin.cookie,path:"/api/customers",method:"POST",
+    body:{code:"PREPARED-LOCAL",company_name:"Larger CRM fixture",status:"active"}});
+  const foreign=await call(customers.POST,{cookie:bCookie,path:"/api/customers",method:"POST",
+    body:{code:"PREPARED-FOREIGN",company_name:"Small CRM fixture",status:"active"}});
+  expect([local.status,foreign.status]).toEqual([201,201]);
+  await testPool().query(`
+    INSERT INTO customer_facilities(organization_id,customer_id,code,name)
+    SELECT $1,$2,'L-'||lpad(n::text,4,'0'),'Large facility '||n
+      FROM generate_series(1,350) n
+    UNION ALL SELECT $3::uuid,$4::uuid,'BCF-NORTH','Small fixture facility'`,[aOrg,local.body.id,bOrg,foreign.body.id]);
+  const {rows:[localAsset]}=await testPool().query<{id:string}>(`
+    INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,created_by)
+     VALUES($1,$2,'PREPARED-LOCAL-UNIT','Larger test unit','Local fixture',$3) RETURNING id`,[aOrg,local.body.id,a.admin.id]);
+  const {rows:[foreignAsset]}=await testPool().query<{id:string}>(`
+    INSERT INTO engineering_assets(organization_id,customer_id,asset_tag,name,customer_site,created_by)
+     VALUES($1,$2,'PREPARED-FOREIGN-UNIT','Smaller test unit','Foreign fixture',$3) RETURNING id`,[bOrg,foreign.body.id,bUserId]);
+  await testPool().query(`
+    INSERT INTO field_service_jobs(organization_id,asset_id,title,created_by)
+    SELECT $1,$2,'Large service job '||n,$3 FROM generate_series(1,230) n
+    UNION ALL SELECT $4::uuid,$5::uuid,'Small tenant job',$6::uuid`,[aOrg,localAsset.id,a.admin.id,bOrg,foreignAsset.id,bUserId]);
+  const inspect=(cookie:string,id:string)=>call(req=>customerDetail.GET(req,{params:Promise.resolve({id})}),{
+    path:"/api/customers/"+id,cookie,
+  });
+  const prepared=process.env.DATABASE_PREPARE_READS;
+  try {
+    for(const setting of ["false","true"]) {
+      process.env.DATABASE_PREPARE_READS=setting;
+      for(let attempt=0;attempt<8;attempt++) {
+        const big=await inspect(a.admin.cookie,local.body.id);
+        const small=await inspect(bCookie,foreign.body.id);
+        expect(big.status).toBe(200);
+        expect(small.status).toBe(200);
+        expect(big.body.facilities.map((facility:{code:string})=>facility.code)).toHaveLength(200);
+        expect(big.body.facilities[0].code).toBe("L-0001");
+        expect(big.body.facilities.at(-1).code).toBe("L-0200");
+        expect(big.body.service).toHaveLength(100);
+        expect(small.body.facilities.map((facility:{code:string})=>facility.code)).toEqual(["BCF-NORTH"]);
+        expect(small.body.service.map((job:{title:string})=>job.title)).toEqual(["Small tenant job"]);
+        expect((await resourceGet("service",a.admin.cookie)).body.records).toHaveLength(200);
+        const smallJobs=(await resourceGet("service",bCookie)).body.records;
+        expect(smallJobs.every((job:{organization_id:string})=>job.organization_id===bOrg)).toBe(true);
+        expect(smallJobs.filter((job:{asset_id:string})=>job.asset_id===foreignAsset.id))
+          .toEqual([expect.objectContaining({title:"Small tenant job"})]);
+        expect((await inspect(bCookie,local.body.id)).status).toBe(404);
+      }
+    }
+  } finally {
+    if(prepared===undefined)delete process.env.DATABASE_PREPARE_READS;
+    else process.env.DATABASE_PREPARE_READS=prepared;
+  }
+});

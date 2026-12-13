@@ -24,22 +24,25 @@ export async function listProductionResources() {
   return inTransaction(async client => {
     const workCenters = await client.query("SELECT * FROM production_work_centers ORDER BY code");
     const shifts = await client.query("SELECT * FROM production_shifts ORDER BY starts_at");
-    const assignments = await client.query(
-      "SELECT a.id,a.production_job_id AS \"productionJobId\",j.job_code AS \"jobCode\",j.title AS \"jobTitle\", " +
+    const prepared = process.env.DATABASE_PREPARE_READS==="true";
+    const assignments = await client.query({
+      name: prepared ? "cloudforge-production-active-assignments" : undefined,
+      text: "SELECT a.id,a.production_job_id AS \"productionJobId\",j.job_code AS \"jobCode\",j.title AS \"jobTitle\", " +
         "a.work_center_id AS \"workCenterId\",w.code AS \"workCenterCode\",a.shift_id AS \"shiftId\",sh.code AS \"shiftCode\", " +
         "a.operator_id AS \"operatorId\",u.display_name AS \"operatorName\",a.assigned_at AS \"assignedAt\" " +
         "FROM production_job_assignments a JOIN production_jobs j ON j.id=a.production_job_id " +
         "JOIN production_work_centers w ON w.id=a.work_center_id JOIN production_shifts sh ON sh.id=a.shift_id " +
         "JOIN users u ON u.id=a.operator_id WHERE a.is_active ORDER BY a.assigned_at DESC",
-    );
-    const downtime = await client.query(
-      "SELECT d.id,d.production_job_id AS \"productionJobId\",j.job_code AS \"jobCode\", " +
+    });
+    const downtime = await client.query({
+      name: prepared ? "cloudforge-production-recent-downtime" : undefined,
+      text: "SELECT d.id,d.production_job_id AS \"productionJobId\",j.job_code AS \"jobCode\", " +
         "d.work_center_id AS \"workCenterId\",w.code AS \"workCenterCode\",d.reason,d.started_at AS \"startedAt\", " +
         "d.ended_at AS \"endedAt\",d.duration_seconds AS \"durationSeconds\",d.notes,u.display_name AS \"operatorName\" " +
         "FROM production_downtime d JOIN production_jobs j ON j.id=d.production_job_id " +
         "JOIN production_work_centers w ON w.id=d.work_center_id JOIN users u ON u.id=d.operator_id " +
         "ORDER BY d.started_at DESC LIMIT 200",
-    );
+    });
     return { workCenters: workCenters.rows, shifts: shifts.rows, assignments: assignments.rows, downtime: downtime.rows };
   });
 }

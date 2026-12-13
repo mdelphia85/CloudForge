@@ -177,7 +177,10 @@ export async function listResource(
   const parameters=resource==="service"
     ? [user.role==="viewer"?user.id:null,user.organizationId]
     : [user.organizationId];
-  const result=await database.query(sql,parameters);
+  const result=await database.query({
+    name:process.env.DATABASE_PREPARE_READS==="true" ? `cloudforge-operation-list-${resource}` : undefined,
+    text:sql, values:parameters,
+  });
   return result.rows;
 }
 export async function listOverview(

@@ -168,8 +168,9 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
     const canCreateQuoteService = record.status === "active" && canLinkEquipment && fieldServiceAllowed;
     // Each section keeps its own limit and sends a single bounded result.
     // Opportunity values stay decimal strings when projected to JSON.
-    const { rows: [sections] } = await client.query(
-      `SELECT
+    const { rows: [sections] } = await client.query({
+      name: process.env.DATABASE_PREPARE_READS==="true" ? "cloudforge-crm-customer-sections" : undefined,
+      text: `SELECT
          ARRAY(SELECT row_to_json(f) FROM (
            SELECT * FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 ORDER BY code LIMIT 200
          ) f) AS facilities,
@@ -216,8 +217,8 @@ export async function getCustomer(user: AuthenticatedUser, id: string, query: UR
             WHERE a.organization_id=$1 AND a.customer_id IS NULL AND (p.customer_id IS NULL OR p.customer_id=$2)
             ORDER BY a.asset_tag LIMIT 200
          ) a) ELSE '{}'::json[] END AS "unlinkedEquipment"`,
-      [...scope, projectsAllowed, equipmentAllowed, fieldServiceAllowed, canLinkProjects, canLinkEquipment],
-    );
+      values: [...scope, projectsAllowed, equipmentAllowed, fieldServiceAllowed, canLinkProjects, canLinkEquipment],
+    });
     normalizeProjectedDates(sections.facilities, "archived_at");
     normalizeProjectedDates(sections.contacts, "archived_at");
     normalizeProjectedDates(sections.opportunities, "created_at", "updated_at", "expected_close", "follow_up");

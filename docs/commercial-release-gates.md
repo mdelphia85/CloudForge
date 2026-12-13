@@ -2773,3 +2773,50 @@ and restored operational records. The current application and
 gateway audits reported zero scoped dependency findings.
 [Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49025745502)
 [Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49025745502/artifacts/16638958319)
+
+Hosted CI for the Field Service labor commit
+`d611eaeebfa471a7312a62a2901c89a186f57f3d` passed all five
+jobs. The runner logs show 57 application unit tests, 225
+PostgreSQL integration tests, six gateway tests and six antivirus
+archive tests. All 294 counted tests passed with zero failures or
+skips. The screenshot upload completed in the hosted browser job.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49105731892)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49105731892/artifacts/16673275632)
+
+### Prepared CRM and operational projections
+
+Four matched local 200-client windows used two allocated CPUs,
+a ten-connection pool, PostgreSQL 18.7 with planning counters, and
+two licensed synthetic tenants. The production standalone build
+combined the verified migration 047 patch with the recorded trial
+patch. Both settings kept prepared authorization reads. The trial
+setting also named the bounded CRM detail, shared operational lists
+and production resource queries. SQL text, returned data, tenant
+scope, signatures and request workload stayed the same.
+
+| Operational plans | Requests/s | P50 | P95 | P99 | Peak sampled pool acquisition P95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default A | 280.96 | 684 ms | 946 ms | 1,456 ms | 428 ms |
+| Prepared A | 322.31 | 590 ms | 909 ms | 1,381 ms | 369 ms |
+| Prepared B | 320.15 | 606 ms | 820 ms | 1,396 ms | 350 ms |
+| Default B | 280.08 | 700 ms | 910 ms | 1,340 ms | 397 ms |
+
+Each window measured roughly 31 seconds, recorded 48 expected
+denials and 24 expected duplicate outcomes, and reconciled both
+tenants with zero unexpected errors. The CRM detail projection
+used 120 plans per prepared run, down from 660 and 657. Its
+measured planning time fell from 3,099 and 2,443 ms to 450 and
+549 ms. Throughput rose about 14–15%. The 200-client latency target
+of 500 ms remains unmet in this environment.
+
+The changes use the existing opt-in `DATABASE_PREPARE_READS`
+setting. A PostgreSQL regression alternated between tenants with
+350 and one customer facilities and compared results with preparation
+on and off. It verified bounded customer histories, tenant-specific
+service lists and denied access to the other tenant’s customer.
+See `prepared-operational-projection-trial` in the shared evidence.
+
+After wiring the prepared projections to the production setting,
+the local full PostgreSQL suite passed 223 tests with three live
+ClamAV cases reserved for hosted CI. Lint, type checking and all
+57 unit tests passed.
