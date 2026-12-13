@@ -54,6 +54,10 @@ import * as fieldServiceWorklog from "@/app/api/operations/service/[id]/worklog/
 import * as fieldServiceInstalls from "@/app/api/operations/service/[id]/installs/route";
 import * as fieldServiceLabor from "@/app/api/operations/service/[id]/labor/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
+import * as equipmentRegistry from "@/app/api/operations/equipment/route";
+import * as equipmentDowntime from "@/app/api/operations/equipment/[id]/downtime/route";
+import * as equipmentTelemetry from "@/app/api/operations/equipment/[id]/telemetry/route";
+import * as equipmentTelemetryHistory from "@/app/api/operations/equipment/[id]/telemetry/history/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
 import * as supplier from "@/app/api/operations/suppliers/[id]/route";
@@ -3020,5 +3024,155 @@ it("keeps prepared business projections tenant-scoped under skewed record counts
   } finally {
     if(prepared===undefined)delete process.env.DATABASE_PREPARE_READS;
     else process.env.DATABASE_PREPARE_READS=prepared;
+  }
+});
+
+it("projects only approved effective customer agreement coverage into licensed operational work orders",async()=>{
+  const addCustomer=(code:string,cookie:string)=>call(customers.POST,{
+    path:"/api/customers",method:"POST",cookie,body:{code,company_name:code,status:"active"},
+  });
+  const mine=await addCustomer("OPERATIONS-COVERAGE",a.admin.cookie);
+  const unrelated=await addCustomer("UNRELATED-COVERAGE",a.admin.cookie);
+  const otherTenant=await addCustomer("FOREIGN-COVERAGE",bCookie);
+  expect([mine.status,unrelated.status,otherTenant.status]).toEqual([201,201,201]);
+  const customerId=String(mine.body.id);
+  const change=(id:string,payload:object)=>call(req=>customerDetail.PATCH(req,{params:Promise.resolve({id})}),{
+    path:"/api/customers/"+id,method:"PATCH",cookie:a.admin.cookie,body:payload,
+  });
+  const facility=await change(customerId,{action:"facility",code:"AGREEMENT-FLOOR",name:"Authorized facility"});
+  expect(facility.status).toBe(200);
+  const {rows:[viewer]}=await testPool().query<{id:string}>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
+  const {rows:[asset]}=await testPool().query<{id:string}>(`
+    INSERT INTO engineering_assets(organization_id,customer_id,customer_facility_id,asset_tag,name,customer_site,created_by)
+    VALUES($1,$2,$3,'COVERED-FIXTURE','Covered synthetic workcell','Fixture',$4) RETURNING id`,
+    [aOrg,customerId,facility.body.id,a.admin.id],
+  );
+  const service=await call(req=>resources.POST(req,{params:Promise.resolve({resource:"service"})}),{
+    path:"/api/operations/service",method:"POST",cookie:a.admin.cookie,
+    body:{asset_id:asset.id,assigned_to:viewer.id,title:"Agreement-scoped service"},
+  });
+  const maintenance=await call(workOrders.POST,{
+    path:"/api/operations/maintenance/work-orders",method:"POST",cookie:a.admin.cookie,
+    body:{assetId:asset.id,assignedTo:viewer.id,title:"Agreement-scoped maintenance",workType:"corrective"},
+  });
+  expect([service.status,maintenance.status]).toEqual([201,201]);
+  const agreementChange=(id:string,cookie:string,body:object)=>call(
+    req=>customerAgreements.PATCH(req,{params:Promise.resolve({id})}),{
+      path:"/api/customers/"+id+"/agreements",method:"PATCH",cookie,body,
+    },
+  );
+  const common={title:"Private contract title",kind:"service",coverage:"Internal rate schedule",response_commitment:"Private response term",
+    effective_on:"2020-01-01",expires_on:"2099-12-31"};
+  async function create(code:string,candidate:object={},options:{approve?:boolean;account?:string;author?:string}={}) {
+    const id=options.account??customerId;
+    const result=await agreementChange(id,options.author??a.operator.cookie,{action:"create",code,...common,...candidate});
+    expect(result.status,JSON.stringify(result.body)).toBe(201);
+    if(options.approve!==false) {
+      const resultApproval=await agreementChange(id,a.admin.cookie,{action:"approve",id:result.body.id,version:1});
+      expect(resultApproval.status,JSON.stringify(resultApproval.body)).toBe(200);
+    }
+    return result.body.id as string;
+  }
+  const matched=await create("SERVICE-WORKCELL",{asset_ids:[asset.id],facility_ids:[facility.body.id]});
+  const facilityMatch=await create("FACILITY-WARRANTY",{kind:"warranty",facility_ids:[facility.body.id]});
+  await create("EXPIRED-COVERAGE",{expires_on:"2021-01-01",asset_ids:[asset.id]});
+  await create("FUTURE-COVERAGE",{effective_on:"2098-01-01",asset_ids:[asset.id]});
+  await create("UNAPPROVED-COVERAGE",{asset_ids:[asset.id]},{approve:false});
+  await create("NO-EQUIPMENT-LINK",{});
+  await create("IRRELEVANT-CUSTOMER",{}, {account:unrelated.body.id});
+  await create("IRRELEVANT-TENANT",{}, {account:otherTenant.body.id,author:bCookie,approve:false});
+  const readService=(cookie:string)=>call(req=>fieldServiceWorklog.GET(req,{params:Promise.resolve({id:service.body.id})}),{
+    path:"/api/operations/service/"+service.body.id+"/worklog",cookie,
+  });
+  const readMaintenance=(cookie:string)=>call(req=>workOrder.GET(req,{params:Promise.resolve({id:maintenance.body.id})}),{
+    path:"/api/operations/maintenance/work-orders/"+maintenance.body.id,cookie,
+  });
+  for(const read of [readService,readMaintenance]) {
+    const detail=await read(a.operator.cookie);
+    expect(detail.status,JSON.stringify(detail.body)).toBe(200);
+    expect(detail.body.agreementCoverage).toEqual([
+      {id:matched,code:"SERVICE-WORKCELL",kind:"service",revision:1,effectiveOn:"2020-01-01",expiresOn:"2099-12-31",scope:"equipment"},
+      {id:facilityMatch,code:"FACILITY-WARRANTY",kind:"warranty",revision:1,effectiveOn:"2020-01-01",expiresOn:"2099-12-31",scope:"facility"},
+    ]);
+    expect(JSON.stringify(detail.body.agreementCoverage)).not.toMatch(/Internal rate|Private response|Private contract/);
+    expect((await read(a.viewer.cookie)).body.agreementCoverage).toBeNull();
+    expect((await read(bCookie)).status).toBe(404);
+  }
+  const draft=await agreementChange(customerId,a.operator.cookie,{action:"revise",id:matched,version:2,
+    ...common,facility_ids:[facility.body.id]});
+  expect(draft.status,JSON.stringify(draft.body)).toBe(200);
+  expect((await readMaintenance(a.admin.cookie)).body.agreementCoverage[0]).toMatchObject({revision:1,scope:"equipment"});
+  expect((await agreementChange(customerId,a.admin.cookie,{action:"approve",id:matched,version:3})).status).toBe(200);
+  expect((await readService(a.admin.cookie)).body.agreementCoverage[0]).toMatchObject({revision:2,scope:"facility"});
+  expect((await agreementChange(customerId,a.admin.cookie,{action:"archive",id:matched,version:4})).status).toBe(200);
+  expect((await readMaintenance(a.admin.cookie)).body.agreementCoverage.map((entry:{id:string})=>entry.id)).toEqual([facilityMatch]);
+  const withoutCrm=await license(aOrg,6,allModules.filter(module=>module!=="crm"),0);
+  try {
+    for(const read of [readService,readMaintenance]) {
+      expect(await read(a.admin.cookie)).toMatchObject({status:200,body:{agreementCoverage:null}});
+    }
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutCrm]);
+  }
+  const withoutTelemetry=await license(aOrg,6,allModules.filter(module=>module!=="telemetry"),0);
+  try {
+    const cookie=a.admin.cookie;
+    expect(await call(equipmentRegistry.GET,{path:"/api/operations/equipment",cookie})).toMatchObject({
+      status:200,body:{telemetryAvailable:false,equipment:expect.arrayContaining([expect.objectContaining({id:asset.id})])},
+    });
+    expect((await readMaintenance(cookie)).body.agreementCoverage.map((entry:{id:string})=>entry.id)).toEqual([facilityMatch]);
+    const assetPath="/api/operations/equipment/"+asset.id;
+    const params={params:Promise.resolve({id:asset.id})};
+    expect((await call(req=>equipmentDowntime.GET(req,params),{path:assetPath+"/downtime",cookie})).status).toBe(200);
+    for (const [suffix,get] of [
+      ["/telemetry",equipmentTelemetry.GET],["/telemetry/history",equipmentTelemetryHistory.GET],["/alarms",alarms.GET],
+    ] as const) {
+      expect(await call(req=>get(req,params),{path:assetPath+suffix,cookie})).toMatchObject({
+        status:403,body:{code:"MODULE_NOT_LICENSED"},
+      });
+    }
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutTelemetry]);
+  }
+  expect(await call(equipmentRegistry.GET,{path:"/api/operations/equipment",cookie:a.admin.cookie})).toMatchObject({
+    status:200,body:{telemetryAvailable:true},
+  });
+  const checklistBarrier=await testPool().connect();
+  const reassignment=await testPool().connect();
+  let reading:ReturnType<typeof readMaintenance>|undefined;
+  let changing:Promise<unknown>|undefined;
+  try {
+    await checklistBarrier.query("BEGIN; LOCK TABLE maintenance_work_order_checklist IN ACCESS EXCLUSIVE MODE");
+    const {rows:[{pid:barrierPid}]}=await checklistBarrier.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+    const {rows:[{pid:reassignmentPid}]}=await reassignment.query<{pid:number}>("SELECT pg_backend_pid() AS pid");
+    reading=readMaintenance(a.viewer.cookie);
+    let blocked=false;
+    for(let attempt=0;attempt<60&&!blocked;attempt++) {
+      blocked=Boolean((await testPool().query(
+        "SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND $2=ANY(pg_blocking_pids(pid))",[APP_DB_ROLE,barrierPid],
+      )).rowCount);
+      if(!blocked)await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    expect(blocked).toBe(true);
+    changing=reassignment.query("UPDATE maintenance_work_orders SET assigned_to=$1 WHERE organization_id=$2 AND id=$3",
+      [a.admin.id,aOrg,maintenance.body.id]);
+    let reassignmentWaits=false;
+    for(let attempt=0;attempt<50&&!reassignmentWaits;attempt++) {
+      reassignmentWaits=Boolean((await testPool().query(
+        "SELECT 1 WHERE cardinality(pg_blocking_pids($1))>0",[reassignmentPid],
+      )).rowCount);
+      if(!reassignmentWaits)await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    expect(reassignmentWaits).toBe(true);
+    await checklistBarrier.query("COMMIT");
+    expect(await reading).toMatchObject({status:200,body:{agreementCoverage:null}});
+    await changing;
+    expect((await readMaintenance(a.viewer.cookie)).status).toBe(403);
+  } finally {
+    await checklistBarrier.query("ROLLBACK");
+    await reading;
+    await changing;
+    checklistBarrier.release();
+    reassignment.release();
   }
 });

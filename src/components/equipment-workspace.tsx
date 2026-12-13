@@ -10,6 +10,8 @@ import { maintenanceActions, maintenanceEvidenceEditable, maintenanceWorkTypes, 
 import LocalDictation from "@/components/local-dictation";
 import MaintenanceDraftAssistance from "@/components/maintenance-draft-assistance";
 import MaintenanceCostReport from "@/components/maintenance-cost-report";
+import EquipmentAgreementCoverage from "@/components/equipment-agreement-coverage";
+import type { EquipmentAgreementReference } from "@/server/agreement-coverage";
 import { normalizeOperationDecimal, prepareBrowserReplay } from "@/lib/browser-operation-replay";
 
 type Row = Record<string, unknown>;
@@ -119,6 +121,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [options, setOptions] = useState<Options>({ equipment: [], users: [], items: [], projects: [] });
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [telemetryAvailable, setTelemetryAvailable] = useState(false);
   const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null);
   const [alarmData, setAlarmData] = useState<AlarmData | null>(null);
   const [history, setHistory] = useState<History | null>(null);
@@ -145,19 +148,20 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const canManage = role === "admin" || role === "operator";
   const selectedAsset = equipment.find((item) => item.id === selectedAssetId) ?? null;
   const selectedWorkOrder = workOrders.find((item) => item.id === selectedWorkOrderId) ?? null;
-  const selectedTelemetry = telemetry?.assetId === selectedAssetId && (!sourceChoice || telemetry.provider === sourceChoice) ? telemetry : null;
-  const selectedAlarms = alarmData?.assetId === selectedAssetId ? alarmData : null;
+  const selectedTelemetry = telemetryAvailable && telemetry?.assetId === selectedAssetId && (!sourceChoice || telemetry.provider === sourceChoice) ? telemetry : null;
+  const selectedAlarms = telemetryAvailable && alarmData?.assetId === selectedAssetId ? alarmData : null;
   const selectedDowntime = downtimeAssetId === selectedAssetId ? downtime : [];
   const selectedEquipmentDetail = detailAssetId === selectedAssetId ? equipmentDetail : null;
 
   const loadDashboard = useCallback(async () => {
     if (!role) return null;
     const [equipmentData, workOrderData, analyticsData] = await Promise.all([
-      api<{ equipment: Equipment[] }>("/api/operations/equipment"),
+      api<{ equipment: Equipment[]; telemetryAvailable: boolean }>("/api/operations/equipment"),
       api<{ workOrders: WorkOrder[] }>("/api/operations/maintenance/work-orders"),
       api<Analytics>(`/api/operations/analytics/reliability?days=${windowDays}`),
     ]);
-    const gateways = role === "admin" ? (await api<{ gateways: Row[] }>("/api/gateways")).gateways : null;
+    const gateways = role === "admin" && equipmentData.telemetryAvailable
+      ? (await api<{ gateways: Row[] }>("/api/gateways")).gateways : [];
     const maintenance = canManage ? await Promise.all([
         api<{ plans: Row[]; draftAssistanceAvailable: boolean }>("/api/operations/maintenance/plans"),
         api<Options>("/api/operations/maintenance/options"),
@@ -170,7 +174,14 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     setEquipment(data.equipmentData.equipment);
     setWorkOrders(data.workOrderData.workOrders);
     setAnalytics(data.analyticsData);
-    if (data.gateways) setGateways(data.gateways);
+    setTelemetryAvailable(data.equipmentData.telemetryAvailable);
+    setGateways(data.gateways);
+    if (!data.equipmentData.telemetryAvailable) {
+      setTelemetry(null);
+      setAlarmData(null);
+      setHistory(null);
+      setSourceChoice("");
+    }
     if (data.maintenance) {
       const [plans, options] = data.maintenance;
       setPlans(plans.plans);
@@ -210,22 +221,27 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     return () => { active = false; };
   }, [loadDashboard, role, showDashboard]);
 
-  const loadTelemetry = useCallback(async (signal?: AbortSignal) => {
+  const loadAssetReadings = useCallback(async (signal?: AbortSignal) => {
     if (!selectedAssetId) return;
-    const [status, downtimeData, alarms] = await Promise.all([
+    const readings = telemetryAvailable ? Promise.all([
       api<TelemetryStatus>(`/api/operations/equipment/${selectedAssetId}/telemetry${sourceChoice ? `?provider=${sourceChoice}` : ""}`, { signal }),
-      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`, { signal }),
       api<{ rules: Row[]; alarms: Row[] }>(`/api/operations/equipment/${selectedAssetId}/alarms`, { signal }),
+    ]) : null;
+    const [downtimeData, monitored] = await Promise.all([
+      api<{ downtime: Row[] }>(`/api/operations/equipment/${selectedAssetId}/downtime`, { signal }),
+      readings,
     ]);
     if (signal?.aborted) return;
-    setTelemetry(status);
-    setAlarmData({ assetId: selectedAssetId, ...alarms });
     setDowntime(downtimeData.downtime);
     setDowntimeAssetId(selectedAssetId);
+    if (!monitored) return;
+    const [status, alarms] = monitored;
+    setTelemetry(status);
+    setAlarmData({ assetId: selectedAssetId, ...alarms });
     setSelectedTagId((current) => current && status.tags.some((tag) => tag.id === current)
       ? current
       : String(status.tags.find((tag) => tag.semanticType === "metric" && tag.dataType === "number")?.id ?? ""));
-  }, [selectedAssetId, sourceChoice]);
+  }, [selectedAssetId, sourceChoice, telemetryAvailable]);
 
   useEffect(() => {
     if (!selectedAssetId) return;
@@ -233,20 +249,20 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
-        await loadTelemetry(controller.signal);
+        await loadAssetReadings(controller.signal);
       } catch (reason) {
         if (!controller.signal.aborted) {
           setTelemetry(null);
           setAlarmData(null);
-          setError(reason instanceof Error ? reason.message : "Unable to refresh telemetry.");
+          setError(reason instanceof Error ? reason.message : "Unable to refresh equipment readings.");
         }
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(poll, 15_000);
+        if (!controller.signal.aborted && telemetryAvailable) timer = setTimeout(poll, 15_000);
       }
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [loadTelemetry, selectedAssetId]);
+  }, [loadAssetReadings, selectedAssetId, telemetryAvailable]);
 
   useEffect(() => {
     const timer = setInterval(() => setClock(Date.now()), 1000);
@@ -303,7 +319,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
     try {
       await action();
       if (refreshData) await refresh();
-      if (selectedAssetId) await loadTelemetry();
+      if (selectedAssetId) await loadAssetReadings();
       if (selectedAssetId) {
         setEquipmentDetail(await api<EquipmentDetail>(`/api/operations/equipment/${selectedAssetId}`));
         setDetailAssetId(selectedAssetId);
@@ -352,6 +368,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const machineState = stateLive ? statusTag?.value ?? "unknown" : "Unavailable";
   const ordersForAsset = workOrders.filter((order) => order.assetId === selectedAssetId);
   const detail = workOrderDetail as { workOrder?: Row; checklist?: Row[]; parts?: Row[]; costs?: Row[]; events?: Row[];
+    agreementCoverage?: EquipmentAgreementReference[] | null;
     attachments?: { id: string; fileName: string; bytes: number }[];
     reservations?: { id: string; sku: string; location: string; bin: string; quantity: string; consumedQty: string; status: string }[];
     canReserveParts?: boolean; canRequestParts?: boolean; canRecordParts?: boolean;
@@ -445,7 +462,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/operations" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">Integrated operations</Link>
-          {!monitoring && <Link href="/operations/plc-monitoring" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">PLC Live Monitoring</Link>}
+          {!monitoring && telemetryAvailable && <Link href="/operations/plc-monitoring" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">PLC Live Monitoring</Link>}
           <Link href="/operations/phase3" className="rounded-md border border-slate-500 px-3 py-2 text-xs font-semibold hover:bg-slate-700">Phase 3 workflows</Link>
           <Button tone="secondary" disabled={busy} onClick={reload}>Refresh</Button>
         </div>
@@ -587,9 +604,10 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
         </Panel>
 
         <Panel title="Machine monitoring">
-          {monitoring && <p className="mb-3 text-sm text-slate-700">Readings refresh every 15 seconds. Simulator observations are labeled separately.</p>}
-          {!selectedAsset && <p className="text-sm text-slate-500">Register or select equipment to view telemetry.</p>}
-          {selectedAsset && <>
+          {!telemetryAvailable && <p className="text-sm text-slate-600">The Telemetry entitlement is required for machine monitoring and gateway configuration.</p>}
+          {monitoring && telemetryAvailable && <p className="mb-3 text-sm text-slate-700">Readings refresh every 15 seconds. Simulator observations are labeled separately.</p>}
+          {telemetryAvailable && !selectedAsset && <p className="text-sm text-slate-500">Register or select equipment to view telemetry.</p>}
+          {telemetryAvailable && selectedAsset && <>
             <label className="mb-3 block text-xs font-semibold">Telemetry source
               <select value={selectedTelemetry?.provider ?? ""} onChange={(event) => setSourceChoice(event.target.value)}
                 className="ml-2 h-9 rounded-md border bg-white px-2">
@@ -758,7 +776,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
         </Panel>
       </div>
 
-      {user.role === "admin" && selectedAsset && <Panel title="Customer gateway administration">
+      {telemetryAvailable && user.role === "admin" && selectedAsset && <Panel title="Customer gateway administration">
         <p className="mb-3 text-xs text-slate-600">Register an Ed25519 public key and explicitly allowed tags. Never paste a private key or password here. One gateway source per equipment is supported.</p>
         <details className="mb-4 rounded border p-3">
           <summary className="cursor-pointer text-xs font-semibold">Configure a read-only telemetry tag</summary>
@@ -982,7 +1000,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
           <span className="rounded bg-slate-100 px-2 py-1">{formatDisplayLabel(selectedOrderStatus)}</span>
           <span>Due {format(detail.workOrder.due_at)}</span>
           <span>Assigned to {format(detail.workOrder.assigneeName)}</span>
-          <span>Total net cost ${Number(detail.workOrder.totalCost ?? 0).toFixed(2)}</span>
+          <span>Total net cost {format(detail.workOrder.totalCost)}</span>
           <Button tone="secondary" disabled={busy} onClick={() => { setSelectedWorkOrderId(""); setWorkOrderDetail(null); }}>Close details</Button>
           {!controlledOrder && selectedOrderStatus === "scheduled" && <Button disabled={busy || (user.role === "viewer" && selectedOrderAssignee !== user.id)}
             onClick={() => void run(() => api(`/api/operations/maintenance/work-orders/${selectedWorkOrderId}`, {
@@ -1007,6 +1025,10 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             }}>{transition.label}</Button>
           )}
         </div>
+        {Array.isArray(detail.agreementCoverage) && <section className="mb-4 space-y-2" aria-labelledby="maintenance-agreement-coverage">
+          <h3 className="text-sm font-semibold" id="maintenance-agreement-coverage">Active customer coverage</h3>
+          <EquipmentAgreementCoverage agreements={detail.agreementCoverage}/>
+        </section>}
         {controlledOrder && <div className="mb-4 space-y-3 text-sm">
           {typeof detail.workOrder.scheduled_start_at === "string" && <p>Scheduled {format(detail.workOrder.scheduled_start_at)} to {format(detail.workOrder.scheduled_end_at)}</p>}
           {typeof detail.workOrder.completion_notes === "string" && detail.workOrder.completion_notes && <p className="break-words">Completion notes: {detail.workOrder.completion_notes}</p>}

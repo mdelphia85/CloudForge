@@ -12,7 +12,10 @@ async function handleGET(request: Request, { params }: Context) {
     const user = await requireUser(request);
     const { id } = await params;
     const allowed = verifiedRouteModules(request);
-    return NextResponse.json(await listServiceWork(requireUuid(id, "serviceJobId"), user, allowed?.has("engineering") ?? true), {
+    return NextResponse.json(await listServiceWork(requireUuid(id, "serviceJobId"), user, {
+      programsEnabled: allowed?.has("engineering") ?? true,
+      coverageAvailable: allowed?.has("crm") ?? true,
+    }), {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {

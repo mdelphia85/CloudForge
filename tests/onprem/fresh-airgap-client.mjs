@@ -446,6 +446,8 @@ if (input.phase === "bootstrap") {
     const { data: orderDetail } = await request("/api/operations/maintenance/work-orders/" + operational.workOrderId, 200, undefined, cookie);
     assert.equal(orderDetail.workOrder.status, "closed");
     assert.equal(orderDetail.workOrder.totalCost, "0.0000");
+    assert.deepEqual(orderDetail.agreementCoverage.map(entry=>[entry.code,entry.revision,entry.scope]),
+      [["AIRGAP-WARRANTY",1,"equipment"]]);
     const equipmentDowntimePath = `/api/operations/equipment/${operational.equipmentId}/downtime`;
     const { data: downtime } = await request(equipmentDowntimePath,200,undefined,cookie);
     const repairDowntime = downtime.downtime.find(event => event.id === operational.downtimeId);
@@ -489,6 +491,8 @@ if (input.phase === "bootstrap") {
       assert.equal(stored.service.find(job => job.id === id)?.status, "completed");
       const { data: worklog } = await request(`/api/operations/service/${id}/worklog`, 200, undefined, cookie);
       assert.deepEqual(worklog.updates.map(update => update.status).sort(), ["completed", "in_progress", "scheduled"]);
+      assert.deepEqual(worklog.agreementCoverage.map(entry=>[entry.code,entry.revision,entry.scope]),
+        [["AIRGAP-WARRANTY",1,"equipment"]]);
       const { data: labor } = await request(`/api/operations/service/${id}/labor`,200,undefined,cookie);
       assert.equal(labor.minutes,"45");
       assert.deepEqual(labor.totals,[{currency:"USD",amount:"66.8426",minutes:"45"}]);

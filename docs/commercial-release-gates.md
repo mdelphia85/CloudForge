@@ -2820,3 +2820,64 @@ After wiring the prepared projections to the production setting,
 the local full PostgreSQL suite passed 223 tests with three live
 ClamAV cases reserved for hosted CI. Lint, type checking and all
 57 unit tests passed.
+
+Hosted run 49106957267 on commit
+`021590ce5ffaf573069f398548a22176bc63a7fd` completed all five
+jobs. Actual logs show 57 unit, 226 PostgreSQL, six gateway and six
+antivirus archive tests, for 295 passes with zero failures or skips.
+Scoped dependency checks reported zero findings.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49106957267)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49106957267/artifacts/16673338325)
+
+The matching public standard-runner capacity run used PostgreSQL 18.7,
+two licensed synthetic tenants and the same production HTTP mix of reads
+and controlled CRM and CMMS writes. Each row below used one replica and
+ten database connections. Each run reconciled both tenants with zero
+unexpected errors, including the expected denial and replay outcomes.
+
+| Clients | Prepared reads | Measured seconds | Requests/s | P50 | P95 | P99 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | Off | 30.23 | 407.3 | 121 ms | 160 ms | 218 ms |
+| 100 | Off | 30.37 | 412.6 | 240 ms | 306 ms | 406 ms |
+| 200 | Off | 30.70 | 415.1 | 474 ms | 597 ms | 813 ms |
+| 200 repeat | Off | 30.70 | 418.2 | 470 ms | 594 ms | 755 ms |
+| 200 | On | 30.43 | 520.1 | 377 ms | 486 ms | 691 ms |
+| 200 repeat | On | 30.47 | 510.2 | 385 ms | 496 ms | 705 ms |
+
+Both prepared 200-client windows met the 500 ms P95 objective.
+The default and two-replica 200-client profiles exceeded it.
+The results qualify the short test windows and profile above.
+Final-candidate endurance and supported-capacity qualification remain open.
+[Capacity run and raw metrics](https://github.com/mdelphia85/CloudForge/actions/runs/49106953233)
+
+### Approved agreement coverage on operational work orders
+
+Maintenance and Field Service staff with CRM entitlement can view
+references to the current approved agreements that explicitly cover the
+work order’s equipment or customer facility. The work order returns only
+the reference, type, revision, scope and effective dates. Assigned viewers
+and the customer portal receive no staff agreement details.
+
+An equipment-only tenant's administrator previously received a licensing
+error and an empty equipment screen when the dashboard loaded gateway
+administration alongside maintenance. The standalone Chromium fixture
+reproduced the failure using a signed entitlement. The corrected dashboard
+keeps equipment, downtime and maintenance available and explains the
+Telemetry entitlement. The APIs for equipment telemetry and alarm reads and
+writes enforce that entitlement alongside Equipment.
+
+The PostgreSQL 18.7 integration suite passed 224 tests. Three live scanner
+tests remained for hosted CI. A targeted run of the updated license
+regression verified 403 for telemetry and alarm reads, 200 for the
+equipment list and downtime, and persisted maintenance coverage under the
+same license. The same test checked exact approved revisions, cross-tenant
+and role restrictions, the maintenance reassignment lock, and archive
+withdrawal. Standalone Chromium and scoped axe verified both work-order
+surfaces at seven viewport widths. The native encrypted restore recovered
+the authorized agreement references and reconciled the synthetic workflow:
+218 ms for the archive and 3,885 ms to an authenticated business read.
+
+See `agreement-coverage-licensed-*`, the tested patch, and the
+`customer-coverage-*` screenshots in the shared evidence. Full
+production-equivalent qualification and first-customer acceptance remain
+open. This increment adds no migrations or routes.

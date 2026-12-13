@@ -1,4 +1,4 @@
-import { withOrganizationRoute } from "@/server/tenant-context";
+import { verifiedRouteModules, withOrganizationRoute } from "@/server/tenant-context";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/server/auth";
 import { errorResponse, readJson, requireSameOrigin } from "@/server/errors";
@@ -8,7 +8,8 @@ import { createEquipment, listEquipment } from "@/server/phase4/equipment";
 async function handleGET(request: Request) {
   try {
     const user = await requireUser(request);
-    return NextResponse.json(await listEquipment(user), { headers: { "Cache-Control": "no-store" } });
+    const telemetryAvailable = verifiedRouteModules(request)?.has("telemetry") ?? true;
+    return NextResponse.json({ ...await listEquipment(user), telemetryAvailable }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

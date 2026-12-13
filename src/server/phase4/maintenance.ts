@@ -1,4 +1,5 @@
 import "server-only";
+import { listEffectiveEquipmentAgreements } from "@/server/agreement-coverage";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "@/server/auth";
@@ -87,11 +88,11 @@ async function requireWorkOrder(
   client: PoolClient,
   workOrderId: string,
   user: AuthenticatedUser,
-  lock = false,
+  lock: boolean | "share" = false,
 ): Promise<MaintenanceWorkOrder> {
   const result = await client.query<MaintenanceWorkOrder>(
     `SELECT id,asset_id,project_id,assigned_to,status,work_type,controlled_workflow,completed_by,scheduled_start_at,scheduled_end_at
-       FROM maintenance_work_orders WHERE id=$1 AND organization_id=$2${lock ? " FOR UPDATE" : ""}`,
+       FROM maintenance_work_orders WHERE id=$1 AND organization_id=$2${lock==="share" ? " FOR SHARE" : lock ? " FOR UPDATE" : ""}`,
     [workOrderId,user.organizationId],
   );
   if (!result.rowCount) throw new HttpError(404, "WORK_ORDER_NOT_FOUND", "Maintenance work order not found.");
@@ -302,10 +303,10 @@ export async function createMaintenanceWorkOrder(body: Record<string, unknown>, 
 
 export async function getMaintenanceWorkOrder(workOrderId: string, user: AuthenticatedUser) {
   return inTransaction(async (client) => {
-    const current = await requireWorkOrder(client, workOrderId, user);
     const licenseRequired = process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" ||
       process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
     const modules = licenseRequired ? (await requireValidatedOrganizationLicense(client,user.organizationId)).claims.modules : null;
+    const current = await requireWorkOrder(client, workOrderId, user, "share");
     const includeProcedures = !modules || modules.includes("engineering");
     const includeReservations = !modules || modules.includes("inventory");
     const includePurchasing = !modules || modules.includes("purchasing");
@@ -371,8 +372,11 @@ export async function getMaintenanceWorkOrder(workOrderId: string, user: Authent
       [user.organizationId,workOrderId],
     )).rows : [];
     const canPlanMaterials = user.role !== "viewer" && materialPlanningStates.includes(current.status);
+    const agreementCoverage = user.role !== "viewer" && (!modules || modules.includes("crm"))
+      ? await listEffectiveEquipmentAgreements(client,user.organizationId,current.asset_id)
+      : null;
     return { workOrder: order.rows[0], checklist: checklist.rows, parts: parts.rows, costs: costs.rows, events: events.rows,
-      attachments: attachments.rows, procedures, proceduresAvailable: includeProcedures, reservations,
+      attachments: attachments.rows, procedures, proceduresAvailable: includeProcedures, reservations, agreementCoverage,
       canReserveParts: includeReservations && canPlanMaterials, purchaseRequests,
       canRecordParts: includeReservations && ["in_progress","completed"].includes(current.status),
       canRequestParts: includePurchasing && includeReservations && canPlanMaterials };

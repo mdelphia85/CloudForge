@@ -1,6 +1,7 @@
 "use client";
 
 import CloudForgeBrand from "@/components/cloudforge-brand";
+import EquipmentAgreementCoverage from "@/components/equipment-agreement-coverage";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
@@ -8,6 +9,7 @@ import { fetchOperationsOverview } from "@/lib/operations-overview";
 import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
 import { normalizeOperationDecimal, prepareBrowserReplay } from "@/lib/browser-operation-replay";
 import type { LicenseModule } from "@/server/licensing";
+import type { EquipmentAgreementReference } from "@/server/agreement-coverage";
 
 type Row = Record<string, unknown>;
 type User = { id: string; organizationId: string; displayName: string; role: "admin" | "operator" | "viewer" };
@@ -978,6 +980,9 @@ export default function Phase3Workspace() {
             ]}/></div>
           </Panel>
           {user && <ServiceLaborPanel key={serviceId} jobId={serviceId} status={value(service.job as Row,"status")} user={user} team={userOptions}/>}
+          {Array.isArray(service.agreementCoverage) && <Panel title="Active customer coverage">
+            <EquipmentAgreementCoverage agreements={service.agreementCoverage as EquipmentAgreementReference[]}/>
+          </Panel>}
           <Panel title="Parts used and returned">{serviceIsOpen && !canUseInventory &&
             <p className="text-sm text-slate-600">Recording parts requires the Inventory entitlement.</p>}
           {serviceIsOpen && canUseInventory && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">

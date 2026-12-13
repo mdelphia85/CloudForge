@@ -119,8 +119,10 @@ async function enforceRouteLicense(organizationId: string, requestUrl: string, a
       "The requested operation has not been approved for multi-organization licensing.");
   }
   const { claims } = await inTransaction(client => requireLicensedModule(client, organizationId, licensedModule));
-  if (additionalModule && !claims.modules.includes(additionalModule)) {
-    throw new HttpError(403, "MODULE_NOT_LICENSED", `The ${additionalModule} module is also required for this operation.`);
+  const equipmentTelemetry = /^\/api\/operations\/equipment\/[^/]+\/(?:telemetry|alarms)(?:\/|$)/.test(path);
+  const linkedModule = additionalModule ?? (equipmentTelemetry ? "telemetry" : undefined);
+  if (linkedModule && !claims.modules.includes(linkedModule)) {
+    throw new HttpError(403, "MODULE_NOT_LICENSED", `The ${linkedModule} module is also required for this operation.`);
   }
   return claims.modules;
 }

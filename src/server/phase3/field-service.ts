@@ -4,6 +4,7 @@ import { inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
 import { deductAvailableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
+import { listEffectiveEquipmentAgreements } from "@/server/agreement-coverage";
 import { audit, positive, requireUuid, shortText } from "./shared";
 
 type ServiceJob = { id: string; assigned_to: string | null; status: string; project_id: string | null };
@@ -27,7 +28,11 @@ export async function requireServiceAccess(
   return job;
 }
 
-export async function listServiceWork(jobId: string, user: AuthenticatedUser, programsEnabled: boolean) {
+export async function listServiceWork(
+  jobId: string, user: AuthenticatedUser, { programsEnabled, coverageAvailable }: {
+    programsEnabled: boolean; coverageAvailable: boolean;
+  },
+) {
   return inTransaction(async client => {
     // Keep assignment stable while assembling the response. Reassignment and
     // worklog writes lock the same job, and concurrent reads can share it.
@@ -68,7 +73,10 @@ export async function listServiceWork(jobId: string, user: AuthenticatedUser, pr
         "WHERE i.service_job_id=$1 ORDER BY i.performed_at DESC LIMIT 100",
       [jobId],
     )).rows : [];
-    return { job, parts: parts.rows, updates: updates.rows, programsEnabled, approvedPrograms: programs, installs };
+    const agreementCoverage = coverageAvailable && user.role !== "viewer"
+      ? await listEffectiveEquipmentAgreements(client,user.organizationId,job.asset_id)
+      : null;
+    return { job, parts: parts.rows, updates: updates.rows, programsEnabled, approvedPrograms: programs, installs, agreementCoverage };
   });
 }
 

@@ -7,6 +7,14 @@ Select an active staff technician and add a schedule and work instructions.
 An accepted CRM quote can also create a work order for serviceable equipment
 linked to that customer. Customer portal requests appear as work orders.
 
+With a CRM entitlement, administrators and operators can review **Active
+customer coverage** on the Field Service or maintenance work order. The
+work order shows the code, agreement type, approved revision, coverage
+dates and whether the agreement names the equipment or its facility.
+Dates are evaluated in UTC. Draft revisions and archived or expired
+agreements are excluded. Use the customer record in CRM to review the
+agreement terms and supporting documents.
+
 Select the work order, then record a status update to schedule or start it.
 Use **Work order and updates** to record what happened. Use **Parts used and
 returned** to post inventory activity when the Inventory entitlement is
