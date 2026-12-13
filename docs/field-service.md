@@ -1,0 +1,35 @@
+# Field Service work orders and labor
+
+## Open and carry out a work order
+
+In **Operations → Field Service**, create a work order for the equipment.
+Select an active staff technician and add a schedule and work instructions.
+An accepted CRM quote can also create a work order for serviceable equipment
+linked to that customer. Customer portal requests appear as work orders.
+
+Select the work order, then record a status update to schedule or start it.
+Use **Work order and updates** to record what happened. Use **Parts used and
+returned** to post inventory activity when the Inventory entitlement is
+available. Engineering entitlement enables the approved program references
+and installation records. Download and installation recording are separate
+from programming an industrial device.
+
+## Record time and cost
+
+Once the work order is in progress, open **Labor time and costs**. Supply the
+UTC work date, whole minutes and a short description. Assigned technicians
+can record and read their own time. Authorized operators and administrators
+can select active staff and add an hourly rate with a three-letter currency
+code. Record time without a rate if the cost is unknown.
+
+Each work order shows recorded minutes. Staff can also see exact costs by
+currency and the minutes that have no rate. The amount for an entry is
+whole minutes multiplied by the hourly rate, divided by 60 and rounded
+to four decimal places. Currency totals stay separate.
+
+If a record needs correction, an operator or administrator can choose
+**Reverse entry**, give a reason and enter the corrected time if needed.
+A reversal offsets the original time and cost and retains both records.
+Staff can reconcile labor after work is marked completed. Customers can
+follow their service request status through the portal. Labor entries and
+internal rates are kept in the staff workspace.

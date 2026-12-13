@@ -203,6 +203,11 @@ try {
        WHERE c.code='AIRGAP-CUSTOMER' AND s.status='completed' AND s.portal_request_key='airgap-portal-service-request';`,
     restored), "1");
     assert.equal(sql(`
+      SELECT count(*) FROM field_service_labor_events e JOIN field_service_jobs j
+        ON (j.organization_id,j.id)=(e.organization_id,e.service_job_id)
+       WHERE j.status='completed' AND e.minutes=45 AND e.amount=66.8426 AND e.currency='USD';`,
+    restored),"2");
+    assert.equal(sql(`
       SELECT w.status,w.completed_by<>w.verified_by,r.status,p.status,count(c.id),sum(c.amount)::text
         FROM maintenance_work_orders w
         JOIN inventory_reservations r ON r.organization_id=w.organization_id AND r.maintenance_work_order_id=w.id

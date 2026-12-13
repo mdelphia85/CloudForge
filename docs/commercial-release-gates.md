@@ -2736,3 +2736,40 @@ check passed. The scoped application and gateway dependency audits
 and final container scans reported zero findings.
 [Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49024583044)
 [Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49024583044/artifacts/16638383491)
+
+### Field Service labor and costs
+
+Migration 047 adds tenant-scoped labor time, exact decimal costs and
+append-only corrections to the existing Field Service job. Assigned
+technicians can record and retrieve their own time. Operators and
+administrators manage rates and corrections. Cost totals remain
+separate by currency and disclose unpriced minutes. Customer portal
+accounts are excluded from staff work assignment.
+
+The restricted PostgreSQL fixture on the patch based on
+`ab4ddd82b413d9caef3540cf58f54f97eca497d3` covered signed entitlement,
+foreign tenant and role denials, exact pricing, competing duplicate
+submissions, audit rollback and replay, closed jobs and reversal
+reconciliation. Chromium recorded technician time, replayed a
+committed response that it had discarded and completed a reversal.
+Scoped axe checks and seven viewports passed. The encrypted native
+simulation restored two completed jobs and each exact 45-minute,
+USD 66.8426 labor entry. It took 170 ms to write the archive and
+2,952 ms to reach the restored authenticated read. See
+`047-field-labor-targeted.log`, `047-field-labor-full-postgresql.log`,
+`047-field-labor-browser.log`, and `047-field-labor-offline-restore.log`.
+Full Field Service reporting and customer-site qualification are open.
+
+The full local regression passed 222 PostgreSQL tests, with three
+live-scanner tests reserved for hosted CI. The isolated browser and
+native restore fixtures passed. Application lint, type checking and
+the standalone production build passed.
+
+Exact CI on `ab4ddd82b413d9caef3540cf58f54f97eca497d3` passed all
+five jobs. The principal suites passed 57 unit, 224 PostgreSQL, six
+gateway and six antivirus archive tests. The hosted disposable
+production build exercised browser workflows, a real ClamAV scanner
+and restored operational records. The current application and
+gateway audits reported zero scoped dependency findings.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49025745502)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49025745502/artifacts/16638958319)

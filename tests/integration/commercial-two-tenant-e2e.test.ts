@@ -52,6 +52,7 @@ import * as fieldServiceUpdate from "@/app/api/operations/service/[id]/updates/r
 import * as fieldServiceParts from "@/app/api/operations/service/[id]/parts/route";
 import * as fieldServiceWorklog from "@/app/api/operations/service/[id]/worklog/route";
 import * as fieldServiceInstalls from "@/app/api/operations/service/[id]/installs/route";
+import * as fieldServiceLabor from "@/app/api/operations/service/[id]/labor/route";
 import * as equipment from "@/app/api/operations/equipment/[id]/route";
 import * as alarms from "@/app/api/operations/equipment/[id]/alarms/route";
 import * as suppliers from "@/app/api/operations/suppliers/route";
@@ -2277,6 +2278,13 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const auth = await login(totpAt(enrolled.body.secret,counter+1));
     expect(auth.status,JSON.stringify(auth.body)).toBe(200);
     const cookie = auth.sessionCookie!;
+    const operationalOptions=await call(phaseOptions.GET,{path:"/api/operations/phase3/options",cookie:a.admin.cookie});
+    expect(operationalOptions.status).toBe(200);
+    expect(operationalOptions.body.users.some((entry:{id:string})=>entry.id===portalUserId)).toBe(false);
+    expect(await call(req=>resources.POST(req,{params:Promise.resolve({resource:"service"})}),{
+      path:"/api/operations/service",method:"POST",cookie:a.admin.cookie,
+      body:{asset_id:mineAsset,assigned_to:portalUserId,title:"Customer account cannot be a technician"},
+    })).toMatchObject({status:400,body:{code:"INVALID_REFERENCE"}});
     expect((await sharedQuotes(a.admin.cookie)).status).toBe(401);
     const listed = await sharedQuotes(cookie);
     expect(listed.status,JSON.stringify(listed.body)).toBe(200);
@@ -2862,4 +2870,102 @@ it("keeps an interrupted worklog read private and restores access for the assign
   expect((await testPool().query(
     "SELECT notes FROM field_service_updates WHERE organization_id=$1 AND service_job_id=$2",[aOrg,id],
   )).rows).toEqual([{notes}]);
+});
+
+it("records exact Field Service labor, scopes technician visibility and reconciles corrections",async()=>{
+  const {rows:[viewer]}=await testPool().query<{id:string}>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
+  const add=(resource:string,body:Record<string,unknown>)=>call(req=>resources.POST(req,{params:Promise.resolve({resource})}),{
+    path:"/api/operations/"+resource,method:"POST",cookie:a.admin.cookie,body,
+  });
+  const asset=await add("assets",{asset_tag:"FIELD-LABOR",name:"Synthetic service labor fixture",customer_site:"Fixture site"});
+  expect(asset.status).toBe(201);
+  const service=await add("service",{asset_id:asset.body.id,assigned_to:viewer.id,title:"Synthetic labor job"});
+  expect(service.status).toBe(201);
+  const id=String(service.body.id);
+  const path="/api/operations/service/"+id;
+  const params={params:Promise.resolve({id})};
+  const update=(status:string)=>call(req=>fieldServiceUpdate.POST(req,params),{
+    method:"POST",path:path+"/updates",cookie:a.admin.cookie,body:{updateType:"status",status,notes:"Fixture transition"},
+  });
+  const post=(body:Record<string,unknown>,cookie=a.admin.cookie)=>call(req=>fieldServiceLabor.POST(req,params),{
+    method:"POST",path:path+"/labor",cookie,body,
+  });
+  const get=(cookie:string,after="")=>call(req=>fieldServiceLabor.GET(req,params),{
+    path:path+"/labor"+(after?"?after="+after:""),cookie,
+  });
+  const minutes={action:"record",workedOn:new Date().toISOString().slice(0,10),minutes:"17",description:"Inspect cabinet",
+    idempotencyKey:"field-labor-technician-minutes"};
+  expect((await post(minutes,a.viewer.cookie)).status).toBe(409);
+  expect((await update("in_progress")).status).toBe(201);
+  expect((await post({...minutes,minutes:true},a.viewer.cookie)).status).toBe(400);
+  expect((await post({...minutes,hourlyRate:"20",currency:"USD"},a.viewer.cookie)).status).toBe(403);
+  expect((await post({...minutes,technicianId:bUserId},a.viewer.cookie)).status).toBe(403);
+  expect((await post({...minutes,technicianId:bUserId})).status).toBe(404);
+  expect((await post({...minutes,workedOn:"2099-01-01"})).status).toBe(400);
+  expect((await get("")).status).toBe(401);
+  expect((await get(bCookie)).status).toBe(404);
+  const fieldServiceDenied=await license(aOrg,6,allModules.filter(module=>module!=="field_service"),0);
+  try {
+    expect(await get(a.viewer.cookie)).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+    expect(await post(minutes,a.viewer.cookie)).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[fieldServiceDenied]);
+  }
+  const own=await post(minutes,a.viewer.cookie);
+  expect(own.status,JSON.stringify(own.body)).toBe(201);
+  expect(await post({...minutes,minutes:17},a.viewer.cookie)).toMatchObject({status:200,body:{id:own.body.id,replayed:true}});
+
+  const cost={...minutes,minutes:75,technicianId:viewer.id,hourlyRate:"91.1251",currency:"usd",description:"Replace components",
+    idempotencyKey:"field-labor-staff-cost"};
+  await testPool().query("ALTER TABLE audit_events ADD CONSTRAINT fail_field_labor_audit CHECK (action<>'field_service.labor.recorded') NOT VALID");
+  try {
+    expect((await post(cost)).status).toBe(500);
+    expect((await testPool().query("SELECT count(*)::int AS count FROM field_service_labor_events WHERE service_job_id=$1",[id])).rows)
+      .toEqual([{count:1}]);
+  } finally {
+    await testPool().query("ALTER TABLE audit_events DROP CONSTRAINT fail_field_labor_audit");
+  }
+  const concurrent=await Promise.all([post(cost),post({...cost,currency:"USD"})]);
+  expect(concurrent.map(result=>result.status).sort()).toEqual([200,201]);
+  const costId=concurrent[0].body.id;
+  expect(concurrent[1].body.id).toBe(costId);
+  expect((await post({...cost,minutes:76})).status).toBe(409);
+  expect((await post({...cost,technicianId:a.admin.id,hourlyRate:"71.35",currency:"EUR",minutes:60,
+    description:"Private staff labor",idempotencyKey:"field-labor-other-technician"})).status).toBe(201);
+  const operatorPage=await get(a.operator.cookie);
+  expect(operatorPage.body).toMatchObject({minutes:"152",showCosts:true,totals:[
+    {currency:"EUR",amount:"71.3500",minutes:"60"},
+    {currency:"USD",amount:"113.9064",minutes:"75"},
+    {currency:null,amount:null,minutes:"17"},
+  ]});
+  const viewerPage=await get(a.viewer.cookie);
+  expect(viewerPage.body).toMatchObject({minutes:"92",showCosts:false,totals:[],entries:[
+    {id:costId,hourlyRate:null,currency:null,amount:null},
+    {id:own.body.id,hourlyRate:null,currency:null,amount:null},
+  ]});
+  expect(JSON.stringify(viewerPage.body)).not.toContain("Private staff labor");
+  expect((await get(a.viewer.cookie,"invalid-cursor")).status).toBe(400);
+
+  expect((await update("completed")).status).toBe(201);
+  expect((await post({...minutes,idempotencyKey:"completed-labor-record"},a.viewer.cookie)).status).toBe(409);
+  const correction={action:"reverse",reversesId:costId,description:"Correct the duplicate time allocation",idempotencyKey:"labour-cost-reversal"};
+  expect((await post(correction,a.viewer.cookie)).status).toBe(403);
+  const reversed=await post(correction);
+  expect(reversed.status,JSON.stringify(reversed.body)).toBe(201);
+  expect(await post(correction)).toMatchObject({status:200,body:{id:reversed.body.id,replayed:true}});
+  expect((await post({...correction,idempotencyKey:"labour-other-reversal"})).status).toBe(409);
+  expect((await get(a.admin.cookie)).body).toMatchObject({minutes:"77",totals:[
+    {currency:"EUR",amount:"71.3500",minutes:"60"},
+    {currency:"USD",amount:"0.0000",minutes:"0"},
+    {currency:null,amount:null,minutes:"17"},
+  ]});
+  const raw=await testPool().query(
+    `SELECT amount::text,minutes,reverses_id FROM field_service_labor_events WHERE organization_id=$1 AND service_job_id=$2 AND id=$3`,
+    [aOrg,id,reversed.body.id],
+  );
+  expect(raw.rows).toEqual([{amount:"113.9064",minutes:75,reverses_id:costId}]);
+  expect((await testPool().query(`
+    SELECT action FROM audit_events WHERE organization_id=$1 AND entity_id=$2 AND action LIKE 'field_service.labor.%'
+    ORDER BY occurred_at,id`,[aOrg,id])).rows.map(row=>row.action))
+    .toEqual(["field_service.labor.recorded","field_service.labor.recorded","field_service.labor.recorded","field_service.labor.reversed"]);
 });

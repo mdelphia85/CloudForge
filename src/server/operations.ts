@@ -245,11 +245,12 @@ export async function createResource(resource: Resource, payload: Record<string,
           "The selected "+key+" does not belong to your organization.");
       } else if (ownerReferences.has(key)) {
         const found=await client.query(
-          "SELECT 1 FROM organization_memberships WHERE user_id=$1 AND organization_id=$2",
+          "SELECT 1 FROM organization_memberships m JOIN users u ON u.id=m.user_id " +
+          "WHERE m.user_id=$1 AND m.organization_id=$2 AND u.is_active AND u.account_kind='staff' FOR SHARE OF m,u",
           [reference,user.organizationId],
         );
         if (!found.rowCount) throw new HttpError(400,"INVALID_REFERENCE",
-          "The selected user does not belong to your organization.");
+          "Choose an active staff member in your organization.");
       }
     }
     if (resource==="documents" && fields.includes("project_id") && fields.includes("asset_id")) {

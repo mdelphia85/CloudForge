@@ -12,7 +12,7 @@ async function handleGET(request: Request) {
       `SELECT COALESCE((SELECT json_agg(eligible ORDER BY eligible."displayName") FROM (
           SELECT u.id,u.display_name AS "displayName",m.role
             FROM users u JOIN organization_memberships m ON m.user_id=u.id
-           WHERE u.is_active AND m.organization_id=$1
+           WHERE u.is_active AND u.account_kind='staff' AND m.organization_id=$1
         ) eligible),'[]'::json) AS users,
         CASE WHEN $2 THEN COALESCE((SELECT json_agg(eligible ORDER BY eligible.sku) FROM (
           SELECT id,sku,name,unit FROM inventory_items WHERE is_active AND organization_id=$1

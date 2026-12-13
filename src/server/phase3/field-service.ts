@@ -8,15 +8,16 @@ import { audit, positive, requireUuid, shortText } from "./shared";
 
 type ServiceJob = { id: string; assigned_to: string | null; status: string; project_id: string | null };
 
-async function requireServiceAccess(
+export async function requireServiceAccess(
   client: import("pg").PoolClient,
   jobId: string,
   user: AuthenticatedUser,
-  lock = false,
+  lock: "share" | "update" = "share",
 ): Promise<ServiceJob> {
   const result = await client.query<ServiceJob>(
-    `SELECT id,assigned_to,status,project_id FROM field_service_jobs WHERE id=$1${lock ? " FOR UPDATE" : ""}`,
-    [jobId],
+    `SELECT id,assigned_to,status,project_id FROM field_service_jobs WHERE id=$1 AND organization_id=$2
+       ${lock==="update" ? "FOR UPDATE" : "FOR SHARE"}`,
+    [jobId,user.organizationId],
   );
   if (!result.rowCount) throw new HttpError(404, "SERVICE_JOB_NOT_FOUND", "Field-service job not found.");
   const job = result.rows[0];
@@ -73,7 +74,7 @@ export async function listServiceWork(jobId: string, user: AuthenticatedUser, pr
 
 export async function listServiceInstalls(jobId: string, user: AuthenticatedUser) {
   return inTransaction(async (client) => {
-    await requireServiceAccess(client, jobId, user, true);
+    await requireServiceAccess(client, jobId, user, "share");
     const installs = await client.query(
       "SELECT i.id,i.result,i.notes,i.performed_at,u.display_name AS technician," +
         "r.revision,r.file_name,r.sha256,d.kind,d.title AS document_title " +
@@ -99,7 +100,7 @@ export async function recordServicePart(jobId: string, body: Record<string, unkn
   if (key.length < 8) throw new HttpError(400, "INVALID_KEY", "An idempotency key of at least 8 characters is required.");
   return inTransaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["service-part:" + key]);
-    const job = await requireServiceAccess(client, jobId, user, true);
+    const job = await requireServiceAccess(client, jobId, user, "update");
     const previous = await client.query<{
       id: string; service_job_id: string; item_id: string; action: string; location: string; bin: string; notes: string;
     }>(
@@ -191,7 +192,7 @@ export async function recordServiceUpdate(jobId: string, body: Record<string, un
     throw new HttpError(400, "INVALID_KEY", "An idempotency key of at least 8 characters is required.");
   }
   return inTransaction(async (client) => {
-    const job = await requireServiceAccess(client, jobId, user, true);
+    const job = await requireServiceAccess(client, jobId, user, "update");
     if (key !== null) {
       const previous = await client.query<{
         id: string; update_type: string; status: string | null; notes: string; actor_id: string;

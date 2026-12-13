@@ -428,3 +428,9 @@ customer acceptance and the resulting Field Service conversion. Customer
 portal module qualification remains open. The previously qualified eight
 handlers, 14 methods and two isolated module lifecycles retain their
 existing scope.
+
+Migration 047 adds GET and POST on a single Field Service labor handler.
+The inventory is 101 handler files, 143 methods, 13 pages and eight
+gateway interfaces. The labor methods add isolated lifecycle evidence.
+Eight handlers, 14 methods and two complete lifecycles retain isolated
+qualification within their verified scope.

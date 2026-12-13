@@ -113,6 +113,14 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
       const { data: saved } = await request(`/api/operations/service/${id}/updates`, 201, transition, operatorCookie);
       const { data: replay } = await request(`/api/operations/service/${id}/updates`, 200, transition, operatorCookie);
       assert.deepEqual(replay, { id: saved.id, status, replayed: true });
+      if (status === "in_progress") {
+        const labor = {action:"record",workedOn:new Date().toISOString().slice(0,10),minutes:45,
+          hourlyRate:"89.1234",currency:"USD",description:"Synthetic service inspection",idempotencyKey:"offline-service-labor"};
+        const laborPath = `/api/operations/service/${id}/labor`;
+        const recorded = await request(laborPath,201,labor,operatorCookie);
+        assert.deepEqual((await request(laborPath,200,labor,operatorCookie)).data,{id:recorded.data.id,replayed:true});
+        await request(laborPath,401,undefined,portalCookie);
+      }
     }
   };
   await finishService(service.serviceJobId);
@@ -481,6 +489,9 @@ if (input.phase === "bootstrap") {
       assert.equal(stored.service.find(job => job.id === id)?.status, "completed");
       const { data: worklog } = await request(`/api/operations/service/${id}/worklog`, 200, undefined, cookie);
       assert.deepEqual(worklog.updates.map(update => update.status).sort(), ["completed", "in_progress", "scheduled"]);
+      const { data: labor } = await request(`/api/operations/service/${id}/labor`,200,undefined,cookie);
+      assert.equal(labor.minutes,"45");
+      assert.deepEqual(labor.totals,[{currency:"USD",amount:"66.8426",minutes:"45"}]);
     }
     const { data: agreements } = await request(`/api/customers/${operational.customerId}/agreements`, 200, undefined, cookie);
     assert.equal(agreements.agreements.find(agreement => agreement.id === operational.agreementId)?.published_revision, 1);

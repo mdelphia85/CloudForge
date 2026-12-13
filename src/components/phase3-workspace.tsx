@@ -14,6 +14,10 @@ type User = { id: string; organizationId: string; displayName: string; role: "ad
 type Tab = "purchasing" | "engineering" | "projects" | "production" | "service";
 type OrderFilter = { number: string; status: string; cursors: string[] };
 type OrderPage = { purchaseOrders: Row[]; nextCursor: string | null };
+type LaborPage = {
+  entries: Row[]; next: string | null; minutes: string; showCosts: boolean;
+  totals: { currency: string | null; amount: string | null; minutes: string }[];
+};
 
 const tabs: { id: Tab; label: string; modules: LicenseModule[] }[] = [
   { id: "purchasing", label: "Inventory & Purchasing", modules: ["inventory", "purchasing"] },
@@ -111,6 +115,128 @@ function Table({ rows, columns, actions }: {
       </tbody>
     </table>
   </div>;
+}
+
+function ServiceLaborPanel({jobId,status,user,team}:{
+  jobId:string;status:string;user:User;team:{value:string;label:string}[];
+}) {
+  const [page,setPage]=useState<LaborPage>();
+  const [cursor,setCursor]=useState<string|null>(null);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [reversal,setReversal]=useState<Row>();
+  const pending=useRef(false);
+  const replayKeys=useRef(new Map<string,string>());
+  const path=`/api/operations/service/${jobId}/labor`;
+  useEffect(()=>{
+    let active=true;
+    void api<LaborPage>(path).then(data=>{if(active) setPage(data);},reason=>{
+      if(active) setError(reason instanceof Error?reason.message:"Unable to load labor.");
+    });
+    return ()=>{active=false;};
+  },[path]);
+
+  async function load(after:string|null) {
+    try {
+      const data=await api<LaborPage>(after?`${path}?after=${encodeURIComponent(after)}`:path);
+      setPage(data);
+      setCursor(after);
+    } catch(reason) {
+      setPage(undefined);
+      throw reason;
+    }
+  }
+
+  async function changePage(after:string|null) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setReversal(undefined);
+    try { await load(after); }
+    catch (reason) { setError(reason instanceof Error?reason.message:"Unable to load labor."); }
+    finally {setBusy(false);}
+  }
+
+  function save(event:FormEvent<HTMLFormElement>, original?:Row) {
+    event.preventDefault();
+    if(pending.current)return;
+    pending.current=true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const form=event.currentTarget;
+    const data=new FormData(form);
+    const body:Record<string,string>={action:original?"reverse":"record",description:String(data.get("description")??"").trim()};
+    if(original) body.reversesId=String(original.id);
+    else {
+      body.workedOn=String(data.get("workedOn")??"");
+      body.minutes=String(Number(data.get("minutes")));
+      const rate=String(data.get("hourlyRate")??"").trim();
+      if(data.get("technicianId"))body.technicianId=String(data.get("technicianId"));
+      if(rate)body.hourlyRate=normalizeOperationDecimal(rate,4);
+      if(data.get("currency"))body.currency=String(data.get("currency")).trim().toUpperCase();
+    }
+    const fingerprint=JSON.stringify([user.organizationId,user.id,jobId,body]);
+    void (async()=>{
+      try{
+        const attempt=await prepareBrowserReplay(replayKeys.current,"cloudforge.service-labor.",fingerprint);
+        await api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,idempotencyKey:attempt.key})});
+        await load(null);
+        attempt.acknowledge();
+        form.reset();
+        setReversal(undefined);
+        setNotice(original?"Labor entry reversed.":"Labor time recorded.");
+      }catch(reason){setError(reason instanceof Error?reason.message:"Unable to save labor.");}
+      finally{pending.current=false;setBusy(false);}
+    })();
+  }
+
+  const managesCosts=page?.showCosts===true;
+  const canRecord=status==="in_progress" || (status==="completed"&&managesCosts);
+  const modelColumns:[string,string][]=[["workedOn","Date worked"],["technician","Technician"],["signedMinutes","Minutes"],["description","Work performed"]];
+  if(managesCosts) modelColumns.push(["hourlyRate","Hourly rate"],["cost","Labor cost"]);
+  const rows=(page?.entries??[]).map(entry=>({...entry,signedMinutes:entry.reversesId?`-${entry.minutes}`:entry.minutes,
+    cost:entry.currency?`${entry.currency} ${entry.reversesId?"-":""}${entry.amount}`:null}));
+  const pager="rounded-md border border-slate-400 px-3 py-1 text-xs font-semibold text-slate-800 disabled:opacity-50";
+  return <Panel title="Labor time and costs">
+    {error && <p role="alert" className="mb-3 text-sm text-rose-800">{error}</p>}
+    {notice && <p role="status" className="mb-3 text-sm text-teal-900">{notice}</p>}
+    {!page && !error && <p role="status" className="text-sm">Loading labor…</p>}
+    {page && <>
+      <p className="mb-2 text-sm font-semibold">{page.minutes} recorded minutes</p>
+      {managesCosts && page.totals.length>0 && <ul className="mb-3 space-y-1 text-sm">
+        {page.totals.map(total=><li key={total.currency??"unpriced"}>{total.currency?`${total.currency} ${total.amount} · ${total.minutes} minutes`:`${total.minutes} minutes without a rate`}</li>)}
+      </ul>}
+      {canRecord && !reversal && <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+        <TextField name="workedOn" label="Date worked (UTC)" type="date" max={new Date().toISOString().slice(0,10)} required/>
+        <TextField name="minutes" label="Whole minutes" type="number" min="1" max="1440" step="1" required/>
+        {managesCosts && <>
+          <SelectField name="technicianId" label="Technician" options={team} defaultValue={user.id} required/>
+          <TextField name="hourlyRate" label="Hourly rate" type="number" min="0" step="0.0001"/>
+          <TextField name="currency" label="Currency code"/>
+        </>}
+        <TextField name="description" label="Work performed" required/>
+        <div className="sm:col-span-2"><Submit disabled={busy}>Record labor</Submit></div>
+      </form>}
+      {reversal && managesCosts && <form className="space-y-2" onSubmit={event=>save(event,reversal)}>
+        <p className="text-sm">Reverse {value(reversal,"minutes")} minutes for {value(reversal,"technician")} on {value(reversal,"workedOn")}.</p>
+        <TextField name="description" label="Reason for reversal" required/>
+        <div className="flex flex-wrap gap-2">
+          <Submit disabled={busy}>Confirm reversal</Submit>
+          <button className={pager} type="button" disabled={busy} onClick={()=>setReversal(undefined)}>Cancel reversal</button>
+        </div>
+      </form>}
+      <div className="mt-4"><Table rows={rows} columns={modelColumns}
+        actions={canRecord&&managesCosts ? entry=>!entry.reversesId&&!entry.isReversed &&
+          <button className={pager} type="button" disabled={busy} onClick={()=>setReversal(entry)}>Reverse entry</button> : undefined}/></div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className={pager} disabled={busy} type="button" onClick={()=>void changePage(null)}>{cursor?"First labor page":"Refresh labor"}</button>
+        {page.next && <button className={pager} disabled={busy} type="button" onClick={()=>void changePage(page.next)}>Next labor page</button>}
+      </div>
+    </>}
+    {!page && error && <button className={pager} type="button" disabled={busy} onClick={()=>void changePage(null)}>Retry loading labor</button>}
+  </Panel>;
 }
 
 export default function Phase3Workspace() {
@@ -851,6 +977,7 @@ export default function Phase3Workspace() {
               ["updateType","Type"],["status","Status"],["notes","Notes"],["actorName","Technician"],["createdAt","Recorded"],
             ]}/></div>
           </Panel>
+          {user && <ServiceLaborPanel key={serviceId} jobId={serviceId} status={value(service.job as Row,"status")} user={user} team={userOptions}/>}
           <Panel title="Parts used and returned">{serviceIsOpen && !canUseInventory &&
             <p className="text-sm text-slate-600">Recording parts requires the Inventory entitlement.</p>}
           {serviceIsOpen && canUseInventory && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">

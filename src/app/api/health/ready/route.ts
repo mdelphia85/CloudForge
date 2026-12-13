@@ -51,6 +51,7 @@ const requiredMigrations = [
   "044_equipment_downtime_replay.sql",
   "045_customer_quote_portal.sql",
   "046_offline_license_clock.sql",
+  "047_field_service_labor.sql",
 ];
 
 function readinessResponse(ready: boolean) {

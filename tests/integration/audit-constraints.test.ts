@@ -208,6 +208,7 @@ describe("migrations", () => {
       "044_equipment_downtime_replay.sql",
       "045_customer_quote_portal.sql",
       "046_offline_license_clock.sql",
+      "047_field_service_labor.sql",
     ]);
     const again = runMigrations();
     expect(again.status).toBe(0);
@@ -232,7 +233,7 @@ describe("migrations", () => {
       "engineering_change_implementation_evidence", "engineering_change_links", "engineering_change_orders",
       "engineering_documents", "engineering_revisions", "equipment_alarm_events",
       "equipment_alarm_rule_source_state", "equipment_alarm_rules", "equipment_alarms",
-      "field_program_installs", "field_service_jobs", "field_service_parts", "field_service_updates",
+      "field_program_installs", "field_service_jobs", "field_service_labor_events", "field_service_parts", "field_service_updates",
       "gateway_allowed_tags", "gateway_telemetry_batches", "industrial_gateways",
       "inventory_items", "inventory_movements", "inventory_reservations", "inventory_stock",
       "maintenance_plan_checklist", "maintenance_plans", "maintenance_work_order_attachments", "maintenance_work_order_checklist",
@@ -258,6 +259,7 @@ describe("migrations", () => {
       "maintenance_plans_due_idx", "maintenance_work_orders_asset_idx",
       "diagnostic_requests_asset", "diagnostic_requests_actor", "sop_asset_retrieval",
       "customer_quotes_portal_list",
+      "field_service_labor_events_page",
     ]) {
       expect(names).toContain(expected);
     }
