@@ -27,6 +27,19 @@ import {
 } from "./shared";
 
 type PlanTrigger = "calendar" | "runtime" | "cycle";
+
+async function maintenanceCounterAvailable(client: PoolClient, organizationId: string) {
+  if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED !== "true" && process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED !== "true") return true;
+  const { claims } = await requireLicensedModule(client, organizationId, "equipment");
+  return claims.modules.includes("telemetry");
+}
+
+async function requireMaintenanceCounter(client: PoolClient, organizationId: string) {
+  if (!await maintenanceCounterAvailable(client, organizationId)) {
+    throw new HttpError(403, "MODULE_NOT_LICENSED", "The Telemetry entitlement is required for meter-based maintenance plans.");
+  }
+}
+
 const materialPlanningStates = ["approved", "planned", "scheduled", "assigned", "in_progress", "awaiting_parts", "on_hold"];
 type MaintenanceWorkOrder = {
   id: string;
@@ -154,6 +167,7 @@ export async function createMaintenancePlan(body: Record<string, unknown>, user:
   return inTransaction(async (client) => {
     const asset = await requireAssetAccess(client, assetId, user, true);
     if (asset.status === "retired") throw new HttpError(409, "EQUIPMENT_RETIRED", "Maintenance plans cannot be created for retired equipment.");
+    if (triggerType !== "calendar") await requireMaintenanceCounter(client, user.organizationId);
     if (assignedTo) await requireActiveAssignee(client, user.organizationId, assignedTo);
     if (sourceId) {
       if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
@@ -189,12 +203,15 @@ export async function updateMaintenancePlan(planId: string, body: Record<string,
   }
   const assignedTo = body.assignedTo === undefined ? undefined : parseAssignedTo(body.assignedTo);
   return inTransaction(async (client) => {
-    const plan = await client.query<{ asset_id: string; is_active: boolean; source_sop_revision_id: string | null }>(
-      "SELECT asset_id,is_active,source_sop_revision_id FROM maintenance_plans WHERE id=$1 FOR UPDATE",
+    const plan = await client.query<{ asset_id: string; is_active: boolean; trigger_type: PlanTrigger; source_sop_revision_id: string | null }>(
+      "SELECT asset_id,is_active,trigger_type,source_sop_revision_id FROM maintenance_plans WHERE id=$1 FOR UPDATE",
       [planId],
     );
     if (!plan.rowCount) throw new HttpError(404, "PLAN_NOT_FOUND", "Maintenance plan not found.");
     await requireAssetAccess(client, plan.rows[0].asset_id, user);
+    if (body.isActive === true && plan.rows[0].trigger_type !== "calendar") {
+      await requireMaintenanceCounter(client, user.organizationId);
+    }
     const sourceId = plan.rows[0].source_sop_revision_id;
     if (body.isActive === true && sourceId && !await reviewableDraftSource(client,user.organizationId,sourceId,plan.rows[0].asset_id)) {
       throw new HttpError(409, "SOP_SOURCE_OBSOLETE", "Create a reviewed plan with a currently published procedure before resuming this schedule.");
@@ -971,6 +988,7 @@ async function createDueWorkOrder(
 export async function generateDueMaintenanceWorkOrders(user: AuthenticatedUser) {
   requireOperationsRole(user);
   return inTransaction(async (client) => {
+    const counterAvailable = await maintenanceCounterAvailable(client, user.organizationId);
     const plans = await client.query<{
       id: string; asset_id: string; project_id: string | null; name: string; description: string; priority: string;
       trigger_type: PlanTrigger; interval_days: number | null; interval_value: string | null;
@@ -980,7 +998,9 @@ export async function generateDueMaintenanceWorkOrders(user: AuthenticatedUser) 
       "SELECT p.id,p.asset_id,a.project_id,p.name,p.description,p.priority,p.trigger_type,p.interval_days, " +
         "p.interval_value::text,p.next_due_at,p.next_due_value::text,p.assigned_to,p.source_sop_revision_id " +
         "FROM maintenance_plans p JOIN engineering_assets a ON a.id=p.asset_id " +
-        "WHERE p.is_active AND a.status<>'retired' ORDER BY p.id FOR UPDATE OF p SKIP LOCKED",
+      "WHERE p.is_active AND a.status<>'retired' AND ($1::boolean OR p.trigger_type='calendar') " +
+        "ORDER BY p.id FOR UPDATE OF p SKIP LOCKED",
+      [counterAvailable],
     );
     let generated = 0;
     let scanned = 0;

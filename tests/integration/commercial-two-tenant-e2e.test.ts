@@ -3100,6 +3100,50 @@ it("keeps prepared business projections tenant-scoped under skewed record counts
   }
 });
 
+it("runs calendar maintenance while counter plans wait for the Telemetry entitlement", async () => {
+  const cookie = a.admin.cookie;
+  const asset = await call(equipmentRegistry.POST, {
+    path: "/api/operations/equipment", method: "POST", cookie,
+    body: { assetTag: "METER-LICENSE-FIXTURE", name: "Synthetic counter equipment", customerSite: "Fixture" },
+  });
+  expect(asset.status).toBe(201);
+  const assetId = String(asset.body.id);
+  await testPool().query("UPDATE engineering_assets SET created_at=now()-interval '4 minutes' WHERE id=$1", [assetId]);
+  expect((await call(simulate.POST, { path: "/api/operations/telemetry/simulate", method: "POST", cookie,
+    body: { assetId, mode: "normal" },
+  })).status).toBe(200);
+  const plansPath = "/api/operations/maintenance/plans";
+  const create = (body: Record<string, unknown>) => call(maintenancePlans.POST, { path: plansPath, method: "POST", cookie, body });
+  const change = (id: string, isActive: boolean) => call(req => maintenancePlan.PATCH(req, { params: Promise.resolve({ id }) }),
+    { path: `${plansPath}/${id}`, method: "PATCH", cookie, body: { isActive } });
+  const generate = () => call(maintenanceScheduler.POST, { path: "/api/operations/maintenance/scheduler", method: "POST", cookie });
+  const meter = { assetId, name: "Counter maintenance", triggerType: "cycle", intervalValue: "1000", nextDueValue: "1" };
+  const counter = await create(meter);
+  expect(counter.status).toBe(201);
+  const counterId = String(counter.body.id);
+  const withoutTelemetry = await license(aOrg, 6, allModules.filter(module => module !== "telemetry"), 0);
+  try {
+    expect(await create(meter)).toMatchObject({ status: 403, body: { code: "MODULE_NOT_LICENSED" } });
+    const calendar = await create({ assetId, name: "Calendar maintenance", triggerType: "calendar", intervalDays: 30,
+      nextDueAt: new Date(Date.now() - 60_000).toISOString() });
+    expect(calendar.status).toBe(201);
+    expect((await generate()).status).toBe(200);
+    const due = await testPool().query("SELECT plan_id FROM maintenance_work_orders WHERE asset_id=$1", [assetId]);
+    expect(due.rows).toEqual([{ plan_id: calendar.body.id }]);
+    expect((await testPool().query("SELECT next_due_value FROM maintenance_plans WHERE id=$1", [counterId])).rows)
+      .toEqual([{ next_due_value: "1.000" }]);
+    expect((await change(counterId, false)).status).toBe(200);
+    expect(await change(counterId, true)).toMatchObject({ status: 403, body: { code: "MODULE_NOT_LICENSED" } });
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1", [withoutTelemetry]);
+  }
+  expect((await change(counterId, true)).status).toBe(200);
+  const runs = await Promise.all([generate(), generate()]);
+  expect(runs.map(run => run.status)).toEqual([200, 200]);
+  expect((await testPool().query("SELECT due_instance FROM maintenance_work_orders WHERE plan_id=$1", [counterId])).rows)
+    .toEqual([{ due_instance: "cycle:1.000" }]);
+});
+
 it("projects only approved effective customer agreement coverage into licensed operational work orders",async()=>{
   const addCustomer=(code:string,cookie:string)=>call(customers.POST,{
     path:"/api/customers",method:"POST",cookie,body:{code,company_name:code,status:"active"},
@@ -3115,11 +3159,13 @@ it("projects only approved effective customer agreement coverage into licensed o
   const facility=await change(customerId,{action:"facility",code:"AGREEMENT-FLOOR",name:"Authorized facility"});
   expect(facility.status).toBe(200);
   const {rows:[viewer]}=await testPool().query<{id:string}>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
-  const {rows:[asset]}=await testPool().query<{id:string}>(`
-    INSERT INTO engineering_assets(organization_id,customer_id,customer_facility_id,asset_tag,name,customer_site,created_by)
-    VALUES($1,$2,$3,'COVERED-FIXTURE','Covered synthetic workcell','Fixture',$4) RETURNING id`,
-    [aOrg,customerId,facility.body.id,a.admin.id],
-  );
+  const registered=await call(equipmentRegistry.POST,{
+    path:"/api/operations/equipment",method:"POST",cookie:a.admin.cookie,
+    body:{assetTag:"COVERED-FIXTURE",name:"Covered synthetic workcell",customerSite:"Fixture"},
+  });
+  expect(registered.status).toBe(201);
+  const asset={id:String(registered.body.id)};
+  expect((await change(customerId,{action:"link",resource:"equipment",id:asset.id,facility_id:facility.body.id})).status).toBe(200);
   const service=await call(req=>resources.POST(req,{params:Promise.resolve({resource:"service"})}),{
     path:"/api/operations/service",method:"POST",cookie:a.admin.cookie,
     body:{asset_id:asset.id,assigned_to:viewer.id,title:"Agreement-scoped service"},
@@ -3187,15 +3233,30 @@ it("projects only approved effective customer agreement coverage into licensed o
   } finally {
     await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutCrm]);
   }
+  const assetPath="/api/operations/equipment/"+asset.id;
+  const params={params:Promise.resolve({id:asset.id})};
+  const readAsset=(cookie:string)=>call(req=>equipment.GET(req,params),{path:assetPath,cookie});
+  expect((await call(simulate.POST,{path:"/api/operations/telemetry/simulate",method:"POST",cookie:a.admin.cookie,
+    body:{assetId:asset.id,mode:"stopped"},
+  })).status).toBe(200);
+  expect(await readAsset(a.admin.cookie)).toMatchObject({
+    status:200,body:{
+      telemetry:expect.arrayContaining([expect.objectContaining({value:"stopped"})]),
+      audit:expect.arrayContaining([expect.objectContaining({action:"telemetry.simulation.ingested"})]),
+    },
+  });
   const withoutTelemetry=await license(aOrg,6,allModules.filter(module=>module!=="telemetry"),0);
   try {
     const cookie=a.admin.cookie;
     expect(await call(equipmentRegistry.GET,{path:"/api/operations/equipment",cookie})).toMatchObject({
-      status:200,body:{telemetryAvailable:false,equipment:expect.arrayContaining([expect.objectContaining({id:asset.id})])},
+      status:200,body:{telemetryAvailable:false,equipment:expect.arrayContaining([expect.objectContaining({
+        id:asset.id,connectionState:null,lastSeenAt:null,machineState:null,stateQuality:null,stateObservedAt:null,
+      })])},
     });
     expect((await readMaintenance(cookie)).body.agreementCoverage.map((entry:{id:string})=>entry.id)).toEqual([facilityMatch]);
-    const assetPath="/api/operations/equipment/"+asset.id;
-    const params={params:Promise.resolve({id:asset.id})};
+    const assetWithoutTelemetry=await readAsset(cookie);
+    expect(assetWithoutTelemetry).toMatchObject({status:200,body:{telemetry:[]}});
+    expect(assetWithoutTelemetry.body.audit.map((entry:{action:string})=>entry.action)).not.toContain("telemetry.simulation.ingested");
     expect((await call(req=>equipmentDowntime.GET(req,params),{path:assetPath+"/downtime",cookie})).status).toBe(200);
     for (const [suffix,get] of [
       ["/telemetry",equipmentTelemetry.GET],["/telemetry/history",equipmentTelemetryHistory.GET],["/alarms",alarms.GET],
@@ -3208,7 +3269,7 @@ it("projects only approved effective customer agreement coverage into licensed o
     await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[withoutTelemetry]);
   }
   expect(await call(equipmentRegistry.GET,{path:"/api/operations/equipment",cookie:a.admin.cookie})).toMatchObject({
-    status:200,body:{telemetryAvailable:true},
+    status:200,body:{telemetryAvailable:true,equipment:expect.arrayContaining([expect.objectContaining({id:asset.id,machineState:"stopped"})])},
   });
   const checklistBarrier=await testPool().connect();
   const reassignment=await testPool().connect();

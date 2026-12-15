@@ -116,7 +116,7 @@ async function validateAssetRelations(
   }
 }
 
-export async function listEquipment(user: AuthenticatedUser) {
+export async function listEquipment(user: AuthenticatedUser, telemetryAvailable: boolean) {
   const result = await getPool().query(
     "SELECT a.id,a.project_id AS \"projectId\",p.code AS \"projectCode\",a.parent_asset_id AS \"parentAssetId\", " +
       "parent.asset_tag AS \"parentAssetTag\",a.asset_tag AS \"assetTag\",a.name,a.customer_site AS \"customerSite\", " +
@@ -132,13 +132,13 @@ export async function listEquipment(user: AuthenticatedUser) {
       "LEFT JOIN LATERAL (SELECT s.id,s.last_seen_at,CASE WHEN s.provider='gateway' AND " +
         "(NOT g.enabled OR g.revoked_at IS NOT NULL OR g.expires_at<=now()) THEN 'disconnected' ELSE s.connection_state END AS connection_state " +
         "FROM asset_telemetry_sources s LEFT JOIN industrial_gateways g ON g.id=s.gateway_id " +
-        "WHERE s.asset_id=a.id ORDER BY (s.provider='gateway') DESC LIMIT 1) src ON true " +
+        "WHERE $4::boolean AND s.asset_id=a.id ORDER BY (s.provider='gateway') DESC LIMIT 1) src ON true " +
       "LEFT JOIN LATERAL (SELECT s.value,s.quality,s.observed_at FROM asset_telemetry_samples s " +
         "JOIN asset_telemetry_tags t ON t.id=s.tag_id WHERE t.asset_id=a.id AND s.source_id=src.id AND t.semantic_type='state' " +
         "ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 1) state ON true " +
       `WHERE a.organization_id=$3 AND ($1 <> 'viewer' OR ${assetViewerScope("a", "$2")}) ` +
       "ORDER BY a.asset_tag LIMIT 500",
-    [user.role, user.id,user.organizationId],
+    [user.role,user.id,user.organizationId,telemetryAvailable],
   );
   return { equipment: result.rows };
 }
@@ -164,7 +164,7 @@ export async function createEquipment(body: Record<string, unknown>, user: Authe
   });
 }
 
-export async function getEquipment(assetId: string, user: AuthenticatedUser) {
+export async function getEquipment(assetId: string, user: AuthenticatedUser, telemetryAvailable: boolean) {
   return inTransaction(async (client) => {
     await requireAssetAccess(client, assetId, user);
     const asset = await client.query(
@@ -187,7 +187,7 @@ export async function getEquipment(assetId: string, user: AuthenticatedUser) {
         "ORDER BY occurred_at DESC LIMIT 100",
       [assetId],
     );
-    const telemetry = await client.query(
+    const telemetry = telemetryAvailable ? await client.query(
       "SELECT t.id,t.tag_name AS \"tagName\",t.label,t.data_type AS \"dataType\",t.semantic_type AS \"semanticType\",t.unit, " +
         "latest.value,latest.numeric_value AS \"numericValue\",latest.quality,latest.observed_at AS \"observedAt\",latest.received_at AS \"receivedAt\" " +
         "FROM asset_telemetry_tags t LEFT JOIN LATERAL (SELECT s.value,s.numeric_value,s.quality,s.observed_at,s.received_at " +
@@ -195,7 +195,7 @@ export async function getEquipment(assetId: string, user: AuthenticatedUser) {
         "WHERE asset_id=$1 ORDER BY (provider='gateway') DESC LIMIT 1) ORDER BY s.received_at DESC,s.observed_at DESC LIMIT 1) latest ON true " +
         "WHERE t.asset_id=$1 AND t.enabled ORDER BY t.tag_name",
       [assetId],
-    );
+    ) : null;
     const workOrders = await client.query(
       "SELECT m.id,m.title,m.work_type AS \"workType\",m.status,m.priority,m.due_at AS \"dueAt\",m.started_at AS \"startedAt\", " +
         "m.completed_at AS \"completedAt\",u.display_name AS \"assignedToName\" FROM maintenance_work_orders m " +
@@ -211,13 +211,14 @@ export async function getEquipment(assetId: string, user: AuthenticatedUser) {
     const auditTrail = await client.query(
       "SELECT e.action,e.details,e.occurred_at AS \"occurredAt\",u.display_name AS actor FROM audit_events e " +
         "JOIN users u ON u.id=e.actor_user_id WHERE e.entity_type='engineering_asset' AND e.entity_id=$1 AND e.organization_id=$2 " +
+        "AND ($3::boolean OR e.action NOT LIKE 'telemetry.%') " +
         "ORDER BY e.occurred_at DESC LIMIT 50",
-      [assetId,user.organizationId],
+      [assetId,user.organizationId,telemetryAvailable],
     );
     return {
       equipment: asset.rows[0],
       relationships: relationships.rows,
-      telemetry: telemetry.rows,
+      telemetry: telemetry?.rows ?? [],
       workOrders: workOrders.rows,
       downtime: downtime.rows,
       audit: auditTrail.rows,

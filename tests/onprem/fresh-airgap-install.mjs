@@ -218,6 +218,13 @@ try {
        WHERE w.title='Offline equipment inspection'
        GROUP BY w.status,w.completed_by,w.verified_by,r.status,p.status;`,
     restored), "closed|t|released|received|2|0.0000");
+    assert.equal(sql(`
+      SELECT count(*) FROM maintenance_work_orders w
+        JOIN maintenance_plans p ON (p.organization_id,p.id)=(w.organization_id,w.plan_id)
+        JOIN maintenance_work_order_checklist c ON (c.organization_id,c.work_order_id)=(w.organization_id,w.id)
+       WHERE p.name='Reviewed offline preventive plan' AND w.status='scheduled'
+         AND p.next_due_at=w.due_at+interval '30 days' AND c.label='Record the review.' AND c.required;`,
+    restored), "1");
   }
   assert.ok(Number(sql("SELECT count(*) FROM audit_events;", restored)) > 0);
   const restoredAt = Number(sql("SELECT (extract(epoch FROM created_at)*1000)::bigint FROM inventory_items WHERE sku='AIRGAP-BOOT';", restored));

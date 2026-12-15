@@ -6,8 +6,10 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tarfile
+import tempfile
 
 
 APPLICATION = "cloudforge-onprem:local"
@@ -99,12 +101,29 @@ def write_manifest(archive, destination, commit, version, platform):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def verify_manifest(archive, destination, expected_digest, commit, platform):
+def verify_signature(data, signature, public_key):
+    # OpenSSL's one-shot Ed25519 operation needs a seekable input file.
+    with tempfile.NamedTemporaryFile(prefix="cloudforge-manifest-") as checked_manifest:
+        checked_manifest.write(data)
+        checked_manifest.flush()
+        result = subprocess.run([
+            "openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(public_key),
+            "-sigfile", str(signature), "-in", checked_manifest.name,
+        ], capture_output=True, timeout=15)
+    if result.returncode != 0:
+        raise ValueError("Release manifest signature verification failed.")
+
+
+def verify_manifest(archive, destination, expected_digest, commit, platform, signature=None, public_key=None):
     if destination.stat().st_size > MAX_METADATA_BYTES or not DIGEST.fullmatch(expected_digest):
         raise ValueError("Provide the approved manifest SHA-256 digest.")
     data = destination.read_bytes()
     if hashlib.sha256(data).hexdigest() != expected_digest:
         raise ValueError("Release manifest checksum mismatch.")
+    if (signature is None) != (public_key is None):
+        raise ValueError("Provide both a detached signature and a trusted release public key.")
+    if signature is not None:
+        verify_signature(data, signature, public_key)
     manifest = json.loads(data)
     if not isinstance(manifest, dict) or manifest.get("schema") != 1 or manifest.get("commit") != commit:
         raise ValueError("Release manifest schema or source commit mismatch.")
@@ -130,14 +149,17 @@ def main():
         command.add_argument("--platform", default="linux/amd64")
     create.add_argument("--version", required=True)
     verify.add_argument("--manifest-sha256", required=True)
+    verify.add_argument("--signature", type=Path)
+    verify.add_argument("--release-public-key", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "create":
             print(write_manifest(args.archive, args.manifest, args.commit, args.version, args.platform))
         else:
-            verify_manifest(args.archive, args.manifest, args.manifest_sha256, args.commit, args.platform)
+            verify_manifest(args.archive, args.manifest, args.manifest_sha256, args.commit, args.platform,
+                            args.signature, args.release_public_key)
             print("CloudForge image archive, exact commit and platform verified.")
-    except (OSError, ValueError, KeyError, tarfile.TarError) as error:
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.TimeoutExpired) as error:
         print(f"CloudForge image verification failed: {error}", file=sys.stderr)
         return 1
     return 0

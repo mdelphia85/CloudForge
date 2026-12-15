@@ -884,14 +884,16 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             <Field label="Plan name" name="name" required/>
             <Select label="Trigger" name="triggerType" required options={[
               { value: "calendar", label: "Calendar interval" },
-              { value: "runtime", label: "Runtime counter" },
-              { value: "cycle", label: "Cycle counter" },
+              ...(telemetryAvailable ? [{ value: "runtime", label: "Runtime counter" }, { value: "cycle", label: "Cycle counter" }] : []),
             ]}/>
             <Select label="Priority" name="priority" options={["low","normal","high","critical"].map((value) => ({ value,label:value }))}/>
             <Field label="Calendar interval (days)" name="intervalDays" type="number" min="1"/>
             <Field label="First due date/time" name="nextDueAt" type="datetime-local"/>
-            <Field label="Runtime / cycle interval" name="intervalValue" type="number" min="0.001" step="0.001"/>
-            <Field label="First counter threshold" name="nextDueValue" type="number" min="0.001" step="0.001"/>
+            {telemetryAvailable && <>
+              <Field label="Runtime / cycle interval" name="intervalValue" type="number" min="0.001" step="0.001"/>
+              <Field label="First counter threshold" name="nextDueValue" type="number" min="0.001" step="0.001"/>
+            </>}
+            {!telemetryAvailable && <p className="text-xs text-slate-600 md:col-span-2">Meter-based plans require the Telemetry entitlement.</p>}
             <Select label="Default assignee" name="assignedTo" options={options.users.map((member) => ({
               value: String(member.id), label: `${String(member.displayName)} · ${String(member.role)}`,
             }))}/>
@@ -929,8 +931,8 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
                 <td className="p-2">{String(plan.assetTag)} · {String(plan.name)}</td>
                 <td className="p-2">{String(plan.triggerType)} · {format(plan.intervalDays ?? plan.intervalValue)}</td>
                 <td className="p-2">{format(plan.nextDueAt ?? plan.nextDueValue)}</td>
-                <td className="p-2">{plan.sourceCurrent === false ? "Procedure review required" : plan.isActive ? "Active" : "Paused"} · {String(plan.checklistCount)} checklist items</td>
-                <td className="p-2"><button disabled={busy || (!plan.isActive && plan.sourceCurrent === false)} className="text-teal-800 underline disabled:opacity-50" onClick={() => void run(() =>
+                <td className="p-2">{plan.sourceCurrent === false ? "Procedure review required" : !telemetryAvailable && plan.triggerType !== "calendar" ? "Telemetry required" : plan.isActive ? "Active" : "Paused"} · {String(plan.checklistCount)} checklist items</td>
+                <td className="p-2"><button disabled={busy || (!plan.isActive && (plan.sourceCurrent === false || (!telemetryAvailable && plan.triggerType !== "calendar")))} className="text-teal-800 underline disabled:opacity-50" onClick={() => void run(() =>
                   api(`/api/operations/maintenance/plans/${String(plan.id)}`, {
                     method: "PATCH", headers: { "content-type": "application/json" },
                     body: JSON.stringify({ isActive: !plan.isActive }),

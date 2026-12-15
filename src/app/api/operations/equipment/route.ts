@@ -9,7 +9,7 @@ async function handleGET(request: Request) {
   try {
     const user = await requireUser(request);
     const telemetryAvailable = verifiedRouteModules(request)?.has("telemetry") ?? true;
-    return NextResponse.json({ ...await listEquipment(user), telemetryAvailable }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ...await listEquipment(user, telemetryAvailable), telemetryAvailable }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

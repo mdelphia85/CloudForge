@@ -255,6 +255,13 @@ provider contract returns step numbers in `stepNumbers`, for example
 120 per organization per hour across SOP and maintenance assistance.
 Manual checklists and scheduling work with the provider unconfigured.
 
+Calendar plans remain available under the Equipment entitlement.
+Creating or activating runtime and cycle plans also requires Telemetry.
+If Telemetry expires or is removed, the scheduler skips those plans and
+preserves their pending thresholds. The plan list shows **Telemetry
+required**. Staff can pause those plans and resume them after the license
+is restored. Existing work-order history remains available.
+
 ## Equipment maintenance costs
 
 Select an asset in Equipment and maintenance and open **Equipment

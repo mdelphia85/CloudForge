@@ -237,11 +237,20 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
   await request("/api/operations/maintenance/plans/assist", 503, {
     assetId, sourceId: planSource.revisionId, goal: "Select a fixture checklist step.",
   }, operatorCookie);
+  const firstDue = new Date(Date.now() - 60_000).toISOString();
   const { data: preventivePlan } = await request("/api/operations/maintenance/plans", 201, {
     assetId, name: "Reviewed offline preventive plan", triggerType: "calendar", intervalDays: 30,
-    nextDueAt: "2099-01-01T00:00:00Z", sourceSopRevisionId: planSource.revisionId, reviewed: true,
+    nextDueAt: firstDue, sourceSopRevisionId: planSource.revisionId, reviewed: true,
     checklist: [{ label: "Record the review.", required: true }],
   }, operatorCookie);
+  const schedulerPath = "/api/operations/maintenance/scheduler";
+  const runs = await Promise.all([request(schedulerPath, 200, {}, operatorCookie), request(schedulerPath, 200, {}, operatorCookie)]);
+  assert.equal(runs.reduce((total, run) => total + run.data.workOrdersGenerated, 0), 1);
+  const { data: orders } = await request("/api/operations/maintenance/work-orders", 200, undefined, operatorCookie);
+  const plannedOrders = orders.workOrders.filter(order => order.planId === preventivePlan.id);
+  assert.equal(plannedOrders.length, 1);
+  assert.equal(plannedOrders[0].dueAt, firstDue);
+  assert.equal(plannedOrders[0].pendingChecklistCount, 1);
 
   const equipmentPath = "/api/operations/equipment/" + assetId;
   const { data: telemetry } = await request(equipmentPath + "/telemetry", 200, undefined, operatorCookie);
@@ -263,7 +272,8 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
   const { data: diagnosticDenial } = await request("/api/diagnostics", 403, undefined, operatorCookie);
   assert.equal(diagnosticDenial.code, "DIAGNOSTICS_TLS_REQUIRED");
   return { procedureId: procedure.revisionId, alertOrderId: alertOrder.id, alarmId: alarm.id,
-    preventivePlanId: preventivePlan.id, preventiveSourceId: planSource.revisionId };
+    preventivePlanId: preventivePlan.id, preventiveSourceId: planSource.revisionId,
+    preventiveOrderId: plannedOrders[0].id, preventiveFirstDue: firstDue };
 }
 
 async function qualifyProductionFlow(cookie, assetId, projectId) {
@@ -445,7 +455,8 @@ if (input.phase === "bootstrap") {
     assert.deepEqual(stored.contacts.map(contact => contact.email), ["offline-contact@example.test"]);
     assert.deepEqual(stored.projects.map(project => project.id).sort(), [operational.projectId, operational.convertedProjectId].sort());
     assert.deepEqual(stored.equipment.map(equipment => equipment.id), [operational.equipmentId]);
-    assert.deepEqual(stored.maintenance.map(order => order.id).sort(), [operational.workOrderId, operational.alertOrderId].sort());
+    assert.deepEqual(stored.maintenance.map(order => order.id).sort(),
+      [operational.workOrderId, operational.alertOrderId, operational.preventiveOrderId].sort());
     const { data: orderDetail } = await request("/api/operations/maintenance/work-orders/" + operational.workOrderId, 200, undefined, cookie);
     assert.equal(orderDetail.workOrder.status, "closed");
     assert.equal(orderDetail.workOrder.totalCost, "0.0000");
@@ -470,6 +481,15 @@ if (input.phase === "bootstrap") {
     assert.equal(schedule.sourceCurrent, true);
     assert.equal(schedule.isActive, true);
     assert.equal(schedules.draftAssistanceAvailable, false);
+    const nextDue = new Date(operational.preventiveFirstDue);
+    nextDue.setUTCDate(nextDue.getUTCDate() + 30);
+    assert.equal(schedule.nextDueAt, nextDue.toISOString());
+    const { data: retry } = await request("/api/operations/maintenance/scheduler", 200, {}, cookie);
+    assert.equal(retry.workOrdersGenerated, 0);
+    const { data: maintenanceOrders } = await request("/api/operations/maintenance/work-orders", 200, undefined, cookie);
+    const generated = maintenanceOrders.workOrders.filter(order => order.planId === schedule.id);
+    assert.deepEqual(generated.map(order => [order.id, order.dueAt, order.status, order.pendingChecklistCount]),
+      [[operational.preventiveOrderId, operational.preventiveFirstDue, "scheduled", 1]]);
     const today = new Date().toISOString().slice(0, 10);
     const from = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const costsPath = `/api/operations/analytics/maintenance-costs?assetId=${operational.equipmentId}&from=${from}&through=${today}`;

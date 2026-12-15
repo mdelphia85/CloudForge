@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -92,6 +93,32 @@ class AirgapImageManifestTest(unittest.TestCase):
         self.create_archive(version="0.0.9")
         with self.assertRaisesRegex(ValueError, "image source or package version"):
             self.write()
+
+    def test_verifies_release_signature_and_rejects_a_different_key_or_changed_bytes(self):
+        digest = self.write()
+        signature = self.manifest.with_suffix(".sig")
+
+        def key_pair(name):
+            private = self.manifest.with_name(name + ".pem")
+            public = self.manifest.with_name(name + "-public.pem")
+            subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", str(private)], check=True)
+            subprocess.run(["openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public)], check=True)
+            return private, public
+
+        private, public = key_pair("release")
+        _, other_public = key_pair("other")
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(private), "-in",
+                        str(self.manifest), "-out", str(signature)], check=True)
+        bundle.verify_manifest(self.archive, self.manifest, digest, COMMIT, "linux/amd64", signature, public)
+        with self.assertRaisesRegex(ValueError, "signature verification failed"):
+            bundle.verify_manifest(self.archive, self.manifest, digest, COMMIT, "linux/amd64", signature, other_public)
+        with self.assertRaisesRegex(ValueError, "both a detached signature"):
+            bundle.verify_manifest(self.archive, self.manifest, digest, COMMIT, "linux/amd64", signature)
+        changed = self.manifest.read_bytes() + b" "
+        self.manifest.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, "signature verification failed"):
+            bundle.verify_manifest(self.archive, self.manifest, hashlib.sha256(changed).hexdigest(),
+                                   COMMIT, "linux/amd64", signature, public)
 
 
 if __name__ == "__main__":

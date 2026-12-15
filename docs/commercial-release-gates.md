@@ -2996,3 +2996,52 @@ write cycle. The isolated four-client run completed 1,803 requests in
 six report audit receipts per tenant alongside stock and operational
 records. See `report-pilot.BLiK7L`. Sustained endurance requires
 the two-hour hosted run.
+
+Exact CI for `638b67c8cb5d3118f5489cb93f9848c3f00316a9` passed all five
+jobs. The principal suites passed 68 application unit, 229 PostgreSQL,
+six gateway and six antivirus archive tests. The hosted fresh-air-gap
+restore reconciled the closed Field Service records. The isolated
+fresh and predecessor fixtures reached authenticated recovery in 5,264
+and 3,539 ms. The dependency audits and scoped blocking container policy
+passed. The current endurance run and complete first-customer acceptance
+remain open.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49455863251)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49455863251/artifacts/16839229753)
+
+### Equipment telemetry and preventive-plan entitlements
+
+Equipment list and detail routes now withhold machine readings, connection
+state and telemetry audit events when the organization's signed license does
+not include Telemetry. Equipment records, scheduled maintenance, downtime
+and agreement coverage retain their own permissions. The scheduler skips
+meter-based plans when Telemetry is unavailable, preserves their next
+threshold and continues calendar maintenance. Meter-based plan creation
+and activation require Telemetry. Pausing an existing plan remains available.
+
+The PostgreSQL fixture removes and restores Telemetry on two separate
+workflows. It checks that the existing machine readings become unavailable,
+the calendar job is generated while the meter threshold is preserved, and
+two simultaneous runs after renewal generate exactly one meter work order.
+The fresh-customer fixture also checks calendar generation, repeated runs,
+the copied checklist and authenticated recovery of the saved schedule.
+Local PostgreSQL 18.7 passed 227 tests across 29 files. The three live
+ClamAV cases run in hosted CI. All 68 unit tests passed, and the
+standalone build, lint and type checks succeeded. The focused static
+scan found zero findings across 79 rules and 11 files. The native
+encrypted backup took 184 ms, and the restored tenant continued normal
+authenticated reads in 4,752 ms, including the scheduled work order.
+See `telemetry-and-meter-*` in the shared qualification evidence directory.
+
+### Release signature and software inventory
+
+The air-gap installer accepts a detached Ed25519 manifest signature and
+a release public key obtained through a trusted channel. Six local
+manifest tests passed, including denial of the wrong key and a manifest
+whose bytes changed after signing. CI rehearses verification with a
+temporary key and publishes checksum manifests with the application and
+gateway lockfile inventories and CycloneDX inventories for the three
+preloaded images. The local lockfile procedure produced 506 application
+components and 147 gateway components and verified their SHA-256 lists.
+The image inventory must pass on the candidate's exact hosted run.
+Production signing-key custody and distribution require owner approval.
+[Customer installation procedure](on-premises.md#verify-a-preloaded-image-bundle)

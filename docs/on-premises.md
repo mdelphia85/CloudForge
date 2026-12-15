@@ -156,23 +156,26 @@ target installation.
 
 ### Verify a preloaded image bundle
 
-Obtain the image archive, its JSON manifest, the approved full release
-commit and the manifest SHA-256 from the release distributor. Confirm the
-commit and checksum through the approved release channel. Run the check
-with Python 3 before loading any images:
+Obtain the image archive, its JSON manifest and the detached signature
+from the release distributor. Obtain the trusted Ed25519 public key,
+full release commit and manifest SHA-256 through the approved release
+channel. Verify the bundle with Python 3 and OpenSSL before loading it.
 
 ```sh
 python3 deploy/onprem/airgap-image-manifest.py verify \
   cloudforge-images.tar cloudforge-image-manifest.json \
   --commit "$CLOUDFORGE_RELEASE_COMMIT" \
-  --manifest-sha256 "$CLOUDFORGE_RELEASE_MANIFEST_SHA256"
+  --manifest-sha256 "$CLOUDFORGE_RELEASE_MANIFEST_SHA256" \
+  --signature cloudforge-image-manifest.sig \
+  --release-public-key "$CLOUDFORGE_TRUSTED_RELEASE_PUBLIC_KEY"
 docker image load -i cloudforge-images.tar
 ```
 
-The verifier checks the manifest, full archive checksum, image configuration digests
-and Linux amd64 platform. Replace a bundle that fails verification before
-attempting installation. For an approved deployment on another architecture,
-use its matching bundle and specify the platform.
+The verifier checks the manifest signature and checksum, full archive
+checksum, image configuration digests and Linux amd64 platform. Replace a
+bundle that fails verification before attempting installation. For an
+approved deployment on another architecture, use its matching bundle
+and specify the platform.
 
 To assemble a candidate bundle on a release build host, check out the
 exact candidate and pass its commit and package version when building the
@@ -193,6 +196,27 @@ python3 deploy/onprem/airgap-image-manifest.py create \
 The manifest command prints the SHA-256 to include in the release record.
 Package the matching Compose override, installer and administrator
 documentation from the same commit.
+
+For a commercial handoff, have the designated signer create a detached
+signature over the verified image manifest with the approved release key.
+Use the Ed25519 release key kept in the approved signing environment.
+Keep its private key separate from the installation package and the
+offline license-signing keys.
+
+```sh
+openssl pkeyutl -sign -rawin -inkey "$CLOUDFORGE_RELEASE_SIGNING_KEY" \
+  -in cloudforge-image-manifest.json -out cloudforge-image-manifest.sig
+```
+
+Include the detached signature with the archive and publish the approved
+commit and manifest checksum through the release channel.
+
+The exact-candidate CI artifacts include CycloneDX inventories for the
+application and gateway lockfiles, plus separate inventories for the
+three preloaded images. The image inventory includes the matching image
+manifest. Each artifact contains `SHA256SUMS`. Check these files before
+submitting the package for review. CI signs only its disposable verification
+fixture. Commercial signatures come from the designated signer.
 
 ## Encrypted customer backups and isolated restoration
 
