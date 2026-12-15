@@ -108,6 +108,8 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
 .stock-item-button:focus-visible { outline: 2px solid #285e58; outline-offset: 3px; border-radius: 3px; }
 
 .equipment-scroll th,
-.phase3-table th {
+.phase3-table th,
+.operational-report-table th {
   color: #334155;
 }
+.operational-report-table { min-width: 0; }

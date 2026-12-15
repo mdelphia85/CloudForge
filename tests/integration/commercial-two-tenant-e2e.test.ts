@@ -43,6 +43,7 @@ import * as maintenanceDraft from "@/app/api/operations/maintenance/plans/assist
 import * as maintenanceScheduler from "@/app/api/operations/maintenance/scheduler/route";
 import * as maintenancePlan from "@/app/api/operations/maintenance/plans/[id]/route";
 import * as maintenanceCostReport from "@/app/api/operations/analytics/maintenance-costs/route";
+import * as operationalQuestions from "@/app/api/operations/analytics/questions/route";
 import * as workOrders from "@/app/api/operations/maintenance/work-orders/route";
 import * as workOrder from "@/app/api/operations/maintenance/work-orders/[id]/route";
 import * as workOrderChecklist from "@/app/api/operations/maintenance/work-orders/[id]/checklist/[checklistId]/route";
@@ -3322,4 +3323,64 @@ it("reconciles retired parts and closes Field Service work orders once under sta
     "SELECT 1 FROM audit_events WHERE organization_id=$1 AND action='field_service.status' AND entity_id=$2 AND details->>'status'='closed'",
     [aOrg,id],
   )).rowCount).toBe(1);
+});
+
+it("answers only licensed operational questions with reconciled counts and tenant-specific audit history", async () => {
+  const path="/api/operations/analytics/questions";
+  const ask=(question:string,cookie=a.admin.cookie)=>call(operationalQuestions.POST,{path,cookie,method:"POST",body:{question}});
+  const list=(cookie?:string)=>call(operationalQuestions.GET,{path,cookie});
+  expect((await list()).status).toBe(401);
+  expect((await list(a.viewer.cookie)).status).toBe(403);
+  expect((await ask("Show maintenance work orders by status",a.viewer.cookie)).status).toBe(403);
+  expect((await ask("Show maintenance work orders by status for another organization")).status).toBe(422);
+  expect((await ask("x".repeat(241))).status).toBe(400);
+
+  const fixture = "REPORT-LOW-INVENTORY";
+  for(const cookie of [a.admin.cookie,bCookie]) {
+    const item=await call(inventory.POST,{path:"/api/inventory",method:"POST",cookie,
+      body:itemBody({sku:fixture,onHand:cookie===bCookie?"7":"0.5",reorder:"2"})});
+    expect(item.status).toBe(201);
+  }
+  async function directInventory(org:string) {
+    const {rows:[data]}=await testPool().query<{count:string}>(`SELECT count(*)::text
+      FROM inventory_items i WHERE i.organization_id=$1 AND i.is_active AND
+        (SELECT COALESCE(sum(s.on_hand),0) FROM inventory_stock s WHERE (s.organization_id,s.item_id)=(i.organization_id,i.id))<=i.reorder_point`,[org]);
+    return data.count==="0"?[]:[{category:"At or below reorder point",count:data.count}];
+  }
+  for (const [organizationId,cookie] of [[aOrg,a.operator.cookie],[bOrg,bCookie]]) {
+    const counted=await ask("How many inventory items are at or below their reorder point?",cookie);
+    expect(counted.status,JSON.stringify(counted.body)).toBe(200);
+    expect(counted.body).toMatchObject({report:"inventory-reorder",counts:await directInventory(organizationId),source:{path:"/"}});
+    const maintenance=await ask("Show maintenance work orders by status",cookie);
+    const expected=await testPool().query("SELECT status AS category,count(*)::text AS count FROM maintenance_work_orders WHERE organization_id=$1 GROUP BY status ORDER BY status",[organizationId]);
+    expect(maintenance.body).toMatchObject({report:"maintenance-status",counts:expected.rows});
+    expect(counted.cacheControl).toBe("private, no-store");
+  }
+
+  const limited=await license(aOrg,6,["inventory"],0);
+  try {
+    expect(await list(a.admin.cookie)).toMatchObject({status:200,body:{questions:[{id:"inventory-reorder"}]}});
+    expect((await ask("How many inventory items are at or below their reorder point?")).status).toBe(200);
+    expect(await ask("Show purchase orders by status")).toMatchObject({status:403,body:{code:"MODULE_NOT_LICENSED"}});
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[limited]);
+  }
+  const lock=await testPool().connect();
+  try {
+    await lock.query("BEGIN; LOCK TABLE maintenance_work_orders IN ACCESS EXCLUSIVE MODE");
+    expect(await ask("How many maintenance work orders are overdue?")).toMatchObject({status:503,body:{code:"REPORT_QUERY_TIMEOUT"}});
+  } finally {
+    await lock.query("ROLLBACK");
+    lock.release();
+  }
+  const audited=await testPool().query(
+    `SELECT organization_id,details->>'report' AS report FROM audit_events
+      WHERE action='operations.report_question_viewed' ORDER BY occurred_at`);
+  expect(audited.rows).toEqual([
+    {organization_id:aOrg,report:"inventory-reorder"},
+    {organization_id:aOrg,report:"maintenance-status"},
+    {organization_id:bOrg,report:"inventory-reorder"},
+    {organization_id:bOrg,report:"maintenance-status"},
+    {organization_id:aOrg,report:"inventory-reorder"},
+  ]);
 });

@@ -119,7 +119,8 @@ async function enforceRouteLicense(organizationId: string, requestUrl: string, a
   // Aggregate handlers filter their payloads by the active signed license.
   // Validate the organization entitlement here before executing either query.
   if (path === "/api/operations/overview" ||
-      path === "/api/operations/phase3/options") {
+      path === "/api/operations/phase3/options" ||
+      path === "/api/operations/analytics/questions") {
     const { claims } = await inTransaction(client => requireValidatedOrganizationLicense(client,organizationId));
     return claims.modules;
   }

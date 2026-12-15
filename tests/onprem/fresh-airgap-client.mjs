@@ -191,6 +191,7 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   const closedRequest = completed.requests.find(entry => entry.id === serviceRequest.id);
   assert.equal(closedRequest?.status, "closed");
   assert.ok(!Object.hasOwn(closedRequest, "closed_by"));
+  await request("/api/operations/analytics/questions", 401, undefined, portalCookie);
   return { opportunityId: opportunity.id, quoteId: quote.id, quoteDecisionId: decision.id, convertedProjectId: converted.projectId, quoteServiceId: service.serviceJobId,
     agreementId: agreement.id, attachmentPath: filePath + "/" + attachment.id, serviceRequestId: serviceRequest.id };
 }
@@ -500,6 +501,13 @@ if (input.phase === "bootstrap") {
       assert.equal(labor.minutes,"45");
       assert.deepEqual(labor.totals,[{currency:"USD",amount:"66.8426",minutes:"45"}]);
     }
+    const reportPath = "/api/operations/analytics/questions";
+    const { data: reports } = await request(reportPath, 200, undefined, cookie);
+    assert.ok(reports.questions.some(report => report.id === "service-status"));
+    const { data: statusReport } = await request(reportPath, 200, {
+      question: "Show field service work orders by status",
+    }, cookie);
+    assert.deepEqual(statusReport.counts, [{category:"closed",count:"2"}]);
     const { data: agreements } = await request(`/api/customers/${operational.customerId}/agreements`, 200, undefined, cookie);
     assert.equal(agreements.agreements.find(agreement => agreement.id === operational.agreementId)?.published_revision, 1);
     const agreementFile = await fetch(application + operational.attachmentPath,

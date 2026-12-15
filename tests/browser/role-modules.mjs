@@ -888,6 +888,22 @@ try {
         const requisition = await verifyMaintenanceLedgerRetry(page, origin, retryJobId, "BROWSER-STOCK", "Warehouse", "B01");
         await verifyMaintenancePurchaseConversion(page, origin, requisition, retryJobId, "Warehouse", "B01");
 
+        await page.goto(origin + "/operations");
+        await page.getByRole("link", { name: "Operational reports", exact: true }).click();
+        await page.getByRole("button", { name: "Show maintenance work orders by status", exact: true }).press("Enter");
+        const runQuestion = page.getByRole("button", { name: "Run report", exact: true });
+        await runQuestion.press("Enter");
+        const answer = page.getByRole("region", { name: "Maintenance work orders by status", exact: true });
+        await answer.getByRole("table").waitFor();
+        await answer.getByRole("rowheader", { name: "In Progress", exact: true }).waitFor();
+        assert.equal(await answer.getByRole("link", { name: "View source in Maintenance work orders" }).getAttribute("href"),
+          "/operations/equipment");
+        await verifyWorkspaceWidth(page, "Operational reports");
+        if (screenshots) {
+          await auditBrandControls(page, answer);
+          await captureCompactBrand(page, "operational-reports", "Operational reports", runQuestion);
+        }
+
         await page.goto(origin);
         await page.getByRole("button", { name: "Enable MFA", exact: true }).click();
         if (screenshots) await captureCompactBrand(page, "mfa-enrollment", "Set up multi-factor authentication",

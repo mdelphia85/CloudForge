@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
 import { fieldServiceAcceptsWork } from "@/lib/field-service-workflow";
+import { operationalReportEntitlements } from "@/lib/operational-questions";
 import { operationalSopHref, type SopContextKind } from "@/lib/sop-links";
 import { fetchOperationsOverview, OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
 import { LayoutDashboard, FolderKanban, Wrench, Factory, Package,
@@ -106,6 +107,7 @@ export default function OperationsWorkspace(){
   const router=useRouter();
   const [user,setUser]=useState<User|null>(null);
   const [canOpenCustomers,setCanOpenCustomers]=useState(false);
+  const [canOpenReports,setCanOpenReports]=useState(false);
   const [loading,setLoading]=useState(true);
   const [overview,setOverview]=useState<Overview|null>(null);
   const [stock,setStock]=useState<{sku:string;name:string}[]>([]);
@@ -137,6 +139,7 @@ export default function OperationsWorkspace(){
       engineering ? request<{files:Release[]}>("/api/engineering/field-schematics") : undefined,
     ]);
     setOverview(data);
+    setCanOpenReports(Object.values(operationalReportEntitlements).some(hasModule));
     setAvailableResources(ORDER.filter(resource => hasModule(OPERATIONS_RESOURCE_MODULES[resource])));
     setInventoryLicensed(inventory);
     setEngineeringLicensed(engineering);
@@ -272,6 +275,7 @@ export default function OperationsWorkspace(){
       <Link href="/operations/phase3" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Factory size={17}/> Phase 3 workflows</Link>
       <Link href="/operations/equipment" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700"><Wrench size={17}/> Equipment &amp; maintenance</Link>
       {canOpenCustomers&&<Link href="/operations/customers" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700">Customers &amp; CRM</Link>}
+      {user.role!=="viewer"&&canOpenReports&&<Link href="/operations/reports" className="flex items-center gap-2 p-3 text-sm rounded-md hover:bg-slate-700">Operational reports</Link>}
       <div className="text-[10px] tracking-widest uppercase text-slate-300 font-bold mt-3 mb-1">Integrated operations</div>
       <nav className="flex flex-row lg:flex-col flex-wrap gap-1" aria-label="Operations modules">
         {availableResources.map(k=><button key={k} onClick={()=>{setSelectedResource(k);setShowForm(false);setError("");setNotice("");}}

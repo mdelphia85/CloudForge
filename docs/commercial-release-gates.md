@@ -2957,3 +2957,42 @@ authenticated business read completed in 12,056 ms.
 See `048-field-service-closure-*` and `048-closure-and-report-targeted.log`
 in the shared evidence. These isolated measurements record the tested
 scenario. Connected disaster-recovery qualification remains open.
+
+Hosted run 49454553932 passed four jobs for
+`f9e26117e0aa1b92e2fca3ee1605d6db8b182e69`. PostgreSQL ran all
+228 integration tests successfully. The on-premises job stopped after
+restoring the database because three SQL assertions still required
+`completed` for service jobs now deliberately closed by the fixture.
+The assertions now require `closed`, confirm the closure actor and
+timestamp on both orders, and verify that their labor totals survived.
+[Hosted run and failure log](https://github.com/mdelphia85/CloudForge/actions/runs/49454553932)
+
+### Operational questions and charts
+
+The reporting workspace recognizes six supported natural-language
+questions about maintenance, Field Service, purchasing, production and
+inventory. Each answer uses a fixed PostgreSQL query against the current
+tenant and includes the source workspace. The API checks the staff role,
+current session and signed entitlement and records only the report type
+in the audit. It rejects unsupported questions and limits query time.
+The application handles these requests locally in disconnected deployments.
+
+Local PostgreSQL passed 226 tests across 29 files with three live ClamAV
+cases reserved for CI. All 68 unit tests passed. The browser fixture
+found table contrast and mobile overflow problems. After correction,
+Chromium confirmed keyboard operation, exact chart counts, source navigation,
+staff-only access, scoped axe checks and all seven viewport widths.
+The native encrypted restore returned the expected two closed service
+orders to the report and denied access to a customer portal account.
+That fixture measured 325 ms for backup creation and 4,132 ms to an
+authenticated business read. See `operational-reports-*` for local
+evidence. Full production workload and broader reporting qualification
+remain open.
+
+The revised endurance pilot also checks one authorized report per tenant
+write cycle. The isolated four-client run completed 1,803 requests in
+10.021 measured seconds, with 50 ms P95, zero unexpected errors,
+48 expected denials and 24 replay outcomes. PostgreSQL reconciled
+six report audit receipts per tenant alongside stock and operational
+records. See `report-pilot.BLiK7L`. Sustained endurance requires
+the two-hour hosted run.

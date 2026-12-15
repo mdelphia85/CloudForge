@@ -10,7 +10,8 @@ The job builds the exact SHA, starts the candidate PostgreSQL 18.7 image,
 checks post-build disk space, and performs a 30-second HTTP pilot. The measured
 run uses a fresh database schema, two signed synthetic licenses, the restricted
 application role, and 50 clients. It warms up for a minute, runs for two measured
-one-hour windows, and restarts the standalone application between windows.
+one-hour windows with prepared PostgreSQL reads enabled, and restarts the
+standalone application between windows.
 The restart time is recorded separately. A 2 GiB free-disk floor ends the run
 early with a failure result.
 
@@ -18,8 +19,10 @@ Inventory receipts are bounded to one successful receipt per tenant per
 15 seconds. The workload also checks duplicate rejection, unauthorized tenant
 switch rejection, project and inventory isolation, and maintenance scheduling.
 It reads purchasing, engineering documents, production resources, service,
-reporting, administration options and session tenant selection. It reconciles
-stock, movement counts and exactly one scheduled work order per synthetic plan.
+reporting, administration options and session tenant selection. Each write
+cycle also checks the licensed Field Service status report. The reconciliation
+matches the report audit receipts, stock, movements, CRM activity, controlled
+maintenance intake, and exactly one scheduled work order per synthetic plan.
 
 The artifact retains application logs, response latency and throughput,
 reconciliation, PostgreSQL connections and lock waits, database and WAL bytes,

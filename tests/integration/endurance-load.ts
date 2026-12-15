@@ -8,7 +8,7 @@ import { STRONG_PASSWORD, testPool } from "./harness";
 
 type Tenant = {
   id: string; email: string; location: string; cookie: string; receipts: number; planId: string;
-  customerId: string; assetId: string; workRequests: number; crmActivities: number;
+  customerId: string; assetId: string; workRequests: number; crmActivities: number; reports: number;
 };
 type RequestOptions = { cookie?: string; data?: object; status?: number; method?: "PATCH" };
 const origin = "http://127.0.0.1:3024";
@@ -33,7 +33,7 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
   const tenants: Tenant[] = ids.map((id, index) => ({
     id, email: index ? "second-tenant-admin@example.test" : firstEmail,
     location: "Endurance Plant " + index, cookie: "", receipts: 0, planId: "",
-    customerId: "", assetId: "", workRequests: 0, crmActivities: 0,
+    customerId: "", assetId: "", workRequests: 0, crmActivities: 0, reports: 0,
   }));
   const clients = short ? Number(process.env.CLOUDFORGE_ENDURANCE_PILOT_CLIENTS ?? "4") : 50;
   assert.ok([4,50,100,200].includes(clients), "Pilot client count must be 4, 50, 100 or 200.");
@@ -62,7 +62,8 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     databasePoolSize: poolTotal, poolPerReplica, replicas,
     preparedAuthorizationReads: process.env.DATABASE_PREPARE_READS === "true",
     cpuQuota: linuxCounter("/sys/fs/cgroup/cpu.max"), memoryLimit: linuxCounter("/sys/fs/cgroup/memory.max"),
-    readRoutes: [...reads, "/api/customers/[id]"], controlledWorkOrderWrites: true, controlledCrmActivityWrites: true });
+    readRoutes: [...reads, "/api/customers/[id]", "/api/operations/analytics/questions"],
+    controlledWorkOrderWrites: true, controlledCrmActivityWrites: true });
 
   let children: ChildProcess[] = [];
   async function startReplica(index: number) {
@@ -255,6 +256,10 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
                 const note = { action: "activity", kind: "note", summary: "Endurance synthetic account activity" };
                 await recordWork("/api/customers/" + tenant.customerId, { cookie: tenant.cookie, method: "PATCH", data: note });
                 tenant.crmActivities++;
+                const report = await recordWork("/api/operations/analytics/questions", { cookie: tenant.cookie,
+                  data: { question: "Show field service work orders by status" } });
+                assert.deepEqual(report.body.counts, [{ category: "open", count: "1" }]);
+                tenant.reports++;
                 await recordWork("/api/inventory", { status: 401 });
                 denials++;
                 await recordWork("/api/auth/organization", { cookie: tenant.cookie,
@@ -333,6 +338,14 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
     assert.deepEqual(crm.rows, tenants.map(tenant => ({
       organization_id: tenant.id, customer_id: tenant.customerId, activities: tenant.crmActivities,
     })).sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
+    const reports = await database.query(
+      `SELECT organization_id,count(*)::int AS reports FROM audit_events
+       WHERE organization_id=ANY($1::uuid[]) AND action='operations.report_question_viewed' AND details->>'report'='service-status'
+       GROUP BY organization_id ORDER BY organization_id`, [tenants.map(tenant => tenant.id)],
+    );
+    assert.deepEqual(reports.rows, tenants.map(tenant => ({
+      organization_id: tenant.id, reports: tenant.reports,
+    })).sort((a,b) => a.organization_id.localeCompare(b.organization_id)));
     const poolConfigurations = readFileSync(join(evidenceDirectory, "pool.jsonl"), "utf8").trim().split("\n")
       .map(line => JSON.parse(line) as { pid: number; configuredPoolSize?: number })
       .filter(record => record.configuredPoolSize !== undefined);
@@ -340,7 +353,8 @@ export async function runEndurance(root: string, ids: [string, string], firstEma
       "Every application process before and after restart must report its live connection limit.");
     assert.ok(poolConfigurations.every(record => record.configuredPoolSize === poolPerReplica),
       "Application connection limits must match the declared capacity workload.");
-    record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, crm: crm.rows, passed: true });
+    record("reconciliation", { tenants: expected, scheduled: scheduled.rows, controlled: controlled.rows, crm: crm.rows,
+      reports: reports.rows, passed: true });
     assert.ok(measuredByReplica.every(count => count > 0), "Every replica must serve measured requests.");
     assert.ok(measuredMs >= seconds * 1000);
   } catch (error) {

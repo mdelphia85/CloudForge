@@ -320,6 +320,8 @@ export default function Phase3Workspace() {
     void api<{ user: User | null }>("/api/auth/status").then(async (result) => {
       if (!active) return;
       setUser(result.user);
+      const linkedTab = tabs.find(tab => window.location.hash === "#"+tab.id);
+      if (linkedTab) setSelectedTab(linkedTab.id);
       if (result.user) await refresh();
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Unable to load the workspace.");

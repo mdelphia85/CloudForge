@@ -115,6 +115,7 @@ jobs:
         if: github.ref_name == 'qualification/cloudforge-endurance'
         env:
           CLOUDFORGE_ENDURANCE_SECONDS: '7200'
+          DATABASE_PREPARE_READS: 'true'
         run: npm run test:integration -- tests/integration/commercial-two-tenant-e2e.test.ts -t 'runs the dedicated production HTTP endurance workload'
       - name: Preserve metrics and reconciliation in workflow logs
         if: always()

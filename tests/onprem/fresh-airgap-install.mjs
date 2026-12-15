@@ -195,17 +195,19 @@ try {
         JOIN customer_portal_accounts a ON (a.organization_id,a.customer_id,a.user_id)=(d.organization_id,d.customer_id,d.actor_id)
        WHERE q.quote_number='AIRGAP-QUOTE' AND q.portal_revision=2 AND q.status='accepted'
          AND d.outcome='accepted' AND q.decision_reference='Customer portal decision '||d.id::text
-         AND o.stage='won' AND p.code='AIRGAP-QUOTE-PROJECT' AND s.status='completed';`,
+         AND o.stage='won' AND p.code='AIRGAP-QUOTE-PROJECT' AND s.status='closed'
+         AND s.closed_at IS NOT NULL AND s.closed_by IS NOT NULL;`,
     restored), "1");
     assert.equal(sql(`
       SELECT count(*) FROM field_service_jobs s JOIN customers c
         ON c.organization_id=s.organization_id AND c.id=s.portal_customer_id
-       WHERE c.code='AIRGAP-CUSTOMER' AND s.status='completed' AND s.portal_request_key='airgap-portal-service-request';`,
+       WHERE c.code='AIRGAP-CUSTOMER' AND s.status='closed' AND s.portal_request_key='airgap-portal-service-request'
+         AND s.closed_at IS NOT NULL AND s.closed_by IS NOT NULL;`,
     restored), "1");
     assert.equal(sql(`
       SELECT count(*) FROM field_service_labor_events e JOIN field_service_jobs j
         ON (j.organization_id,j.id)=(e.organization_id,e.service_job_id)
-       WHERE j.status='completed' AND e.minutes=45 AND e.amount=66.8426 AND e.currency='USD';`,
+       WHERE j.status='closed' AND e.minutes=45 AND e.amount=66.8426 AND e.currency='USD';`,
     restored),"2");
     assert.equal(sql(`
       SELECT w.status,w.completed_by<>w.verified_by,r.status,p.status,count(c.id),sum(c.amount)::text
