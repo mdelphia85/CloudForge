@@ -187,6 +187,7 @@ jobs:
             test "$(su-exec postgres id -un)" = postgres
             apk info -e libxml2=2.13.9-r5
             apk info -e su-exec=0.3-r0
+            apk info -e krb5-libs=1.22.4-r0
             postgres --version
           '
           legacy="$(mktemp -d)"

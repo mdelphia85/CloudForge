@@ -3118,3 +3118,40 @@ retained both sessions. These results apply to this SHA, hardware and
 50-client mix. Final-candidate evidence and the supported commercial
 capacity decision remain open.
 [Two-hour hosted evidence](https://github.com/mdelphia85/CloudForge/actions/runs/49455865493)
+
+### Hosted capacity and PostgreSQL security update
+
+All five CI jobs passed on `cd89680910a2bf3a6ccc7f795047724210fc3662`.
+The principal suites passed 68 unit, 231 PostgreSQL, six gateway and six
+antivirus archive tests with zero failures or skips. Hosted CI verified
+the signed offline image manifest, the scoped CycloneDX inventories,
+browser role workflows and the fresh-candidate and predecessor restores.
+The restores reached authenticated reads in 5,046 and 3,504 ms.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49610965819)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49610965819/artifacts/16913852806)
+
+The matched capacity test used PostgreSQL 18.7, two synthetic tenants,
+one replica and ten database connections. The two prepared-read windows
+at each concurrency yielded these P95 measurements.
+
+| Clients | P95, first window | P95, second window |
+| ---: | ---: | ---: |
+| 50 | 119 ms | 118 ms |
+| 100 | 244 ms | 229 ms |
+| 200 | 435 ms | 441 ms |
+
+All measured windows recorded zero unexpected errors and reconciled
+both tenants. The two 200-client prepared windows processed 596.07 and
+602.72 requests per second. The unprepared 200-client profiles exceeded
+500 ms. These windows qualify the tested workload and hardware profile.
+They do not qualify sustained production capacity.
+[Matched hosted workloads](https://github.com/mdelphia85/CloudForge/actions/runs/49610949417)
+
+The application and ClamAV images returned zero findings within the scan
+scope. The PostgreSQL image contained `krb5-libs` 1.22.3-r0, for which Trivy
+reported seven findings of unknown severity with an available Alpine
+update. The image recipe now requires signed `krb5-libs` 1.22.4-r0. CI checks
+the installed version and rescans the built image. The updated image
+requires exact-commit verification. Historical rollback-fixture dependency
+findings retain their own evidence.
+[Image scan and provenance](https://github.com/mdelphia85/CloudForge/actions/runs/49610965819/artifacts/16912968422)

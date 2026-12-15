@@ -2,7 +2,7 @@ FROM postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb715
 
 # Direct package paths avoid a stale Alpine index without weakening APK verification.
 RUN --mount=type=bind,source=install-pinned-openssl.sh,target=/tmp/install-pinned-openssl.sh \
-    sh /tmp/install-pinned-openssl.sh 'libxml2=2.13.9-r5' 'su-exec=0.3-r0' \
+    sh /tmp/install-pinned-openssl.sh 'libxml2=2.13.9-r5' 'su-exec=0.3-r0' 'krb5-libs=1.22.4-r0' \
     && sed -i 's/exec gosu postgres/exec su-exec postgres/' /usr/local/bin/docker-entrypoint.sh \
     && grep -Fq 'exec su-exec postgres' /usr/local/bin/docker-entrypoint.sh \
     && rm /usr/local/bin/gosu
