@@ -1,4 +1,5 @@
 import { withOrganizationRoute } from "@/server/tenant-context";
+import { fieldServiceAcceptsWork } from "@/lib/field-service-workflow";
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { requireUser } from "@/server/auth";
@@ -58,8 +59,8 @@ async function handlePOST(request:Request,{params}:Context) {
           throw new HttpError(409,"KEY_REUSED","The idempotency key was already used for a different installation record.");
         return {id:row.id,replayed:true};
       }
-      if(found.rows[0].status==="completed")
-        throw new HttpError(409,"JOB_CLOSED","Cannot record an installation on a completed service job.");
+      if(!fieldServiceAcceptsWork(found.rows[0].status))
+        throw new HttpError(409,"JOB_CLOSED","Cannot record an installation after a service job is completed.");
       const rev=await client.query<{status:string;asset_id:string|null;project_id:string|null;kind:string}>(
         "SELECT r.status,d.asset_id,d.project_id,d.kind "+
         "FROM engineering_revisions r JOIN engineering_documents d ON d.id=r.document_id WHERE r.id=$1",

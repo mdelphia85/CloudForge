@@ -212,7 +212,7 @@ describe("Phase 2 BOM migration provenance", () => {
         sessions: ["mfa_verified", "mfa_recovery_authenticated"],
         projects: ["customer_id"],
         engineering_assets: ["customer_id", "customer_facility_id", "diagnostic_scope_revision", "diagnostic_scope_started_at"],
-        field_service_jobs: ["portal_customer_id", "portal_request_key", "portal_request_sha256"],
+        field_service_jobs: ["portal_customer_id", "portal_request_key", "portal_request_sha256", "closed_at", "closed_by"],
       };
       const rows = await testPool().query(
         `SELECT to_jsonb(t) - 'organization_id' - $1::text[] AS data, organization_id FROM ${table} t ORDER BY 1`,
@@ -227,8 +227,12 @@ describe("Phase 2 BOM migration provenance", () => {
       "SELECT customer_id,customer_facility_id,diagnostic_scope_revision,diagnostic_scope_started_at FROM engineering_assets WHERE id=$1",
       [asset.rows[0].id],
     )).rows).toEqual([{ customer_id: null, customer_facility_id: null, diagnostic_scope_revision: "0", diagnostic_scope_started_at: null }]);
-    expect((await testPool().query("SELECT portal_customer_id,portal_request_key,portal_request_sha256 FROM field_service_jobs WHERE id=$1", [service.rows[0].id])).rows)
-      .toEqual([{ portal_customer_id: null, portal_request_key: null, portal_request_sha256: null }]);
+    expect((await testPool().query(
+      "SELECT portal_customer_id,portal_request_key,portal_request_sha256,closed_at,closed_by FROM field_service_jobs WHERE id=$1",
+      [service.rows[0].id],
+    )).rows).toEqual([{
+      portal_customer_id: null, portal_request_key: null, portal_request_sha256: null, closed_at: null, closed_by: null,
+    }]);
     const policy = await testPool().query(
       "SELECT auto_reorder_enabled, auto_reorder_quantity::text FROM inventory_items WHERE sku='LEGACY-1'",
     );

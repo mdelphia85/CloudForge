@@ -17,7 +17,7 @@ async function handleGET(request: Request) {
         "WHERE r.status='approved' AND d.organization_id=$3 AND d.kind IN ('electrical_schematic','mechanical_schematic') " +
         "AND ($1::text <> 'viewer' OR EXISTS (" +
           "SELECT 1 FROM field_service_jobs s WHERE s.assigned_to=$2 " +
-          "AND s.status<>'completed' " +
+          "AND s.status IN ('open','scheduled','in_progress') " +
           "AND (s.asset_id=d.asset_id OR (d.asset_id IS NULL AND s.project_id=d.project_id)))) " +
         "ORDER BY r.approved_at DESC LIMIT 200",
       [user.role,user.id,user.organizationId],

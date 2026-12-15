@@ -7,6 +7,7 @@ import EngineeringUploadPanel from "@/components/engineering-upload-panel";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { fieldServiceAcceptsWork } from "@/lib/field-service-workflow";
 import { operationalSopHref, type SopContextKind } from "@/lib/sop-links";
 import { fetchOperationsOverview, OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
 import { LayoutDashboard, FolderKanban, Wrench, Factory, Package,
@@ -437,7 +438,7 @@ export default function OperationsWorkspace(){
           <div className="flex justify-between items-center"><div><h2 className="font-bold text-lg">Customer field service · {display(selectedService?.asset_tag)}</h2>
             <p className="text-xs text-slate-500">Only approved programs mapped to this equipment or project are available.</p></div>
             <button onClick={()=>setFocusedService(null)} aria-label="Close service log"><ArrowLeft size={18}/></button></div>
-          {editable&&engineeringLicensed&&<form onSubmit={event=>void recordInstall(event)} className="grid md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-lg">
+          {editable&&engineeringLicensed&&fieldServiceAcceptsWork(String(selectedService?.status))&&<form onSubmit={event=>void recordInstall(event)} className="grid md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-lg">
             <label className="text-xs font-semibold md:col-span-2">Approved PLC/HMI revision
               <select name="revisionId" required defaultValue="" className="mt-1 block w-full p-2 border rounded-md bg-white">
                 <option value="">Choose approved revision</option>

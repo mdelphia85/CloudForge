@@ -108,7 +108,7 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
     ...quoteRevision, quote_action: "convert_service", asset_id: equipment.id,
   });
   const finishService = async id => {
-    for (const status of ["scheduled", "in_progress", "completed"]) {
+    for (const status of ["scheduled", "in_progress", "completed", "closed"]) {
       const transition = { updateType: "status", status, notes: "Synthetic offline acceptance fixture", idempotencyKey: `airgap-${status}` };
       const { data: saved } = await request(`/api/operations/service/${id}/updates`, 201, transition, operatorCookie);
       const { data: replay } = await request(`/api/operations/service/${id}/updates`, 200, transition, operatorCookie);
@@ -188,7 +188,9 @@ async function completeCustomerAndService(adminCookie, operatorCookie, customerP
   assert.equal(serviceRequest.id, duplicate.id);
   await finishService(serviceRequest.id);
   const { data: completed } = await request("/api/customer-portal", 200, undefined, portalCookie);
-  assert.equal(completed.requests.find(entry => entry.id === serviceRequest.id)?.status, "completed");
+  const closedRequest = completed.requests.find(entry => entry.id === serviceRequest.id);
+  assert.equal(closedRequest?.status, "closed");
+  assert.ok(!Object.hasOwn(closedRequest, "closed_by"));
   return { opportunityId: opportunity.id, quoteId: quote.id, quoteDecisionId: decision.id, convertedProjectId: converted.projectId, quoteServiceId: service.serviceJobId,
     agreementId: agreement.id, attachmentPath: filePath + "/" + attachment.id, serviceRequestId: serviceRequest.id };
 }
@@ -488,9 +490,10 @@ if (input.phase === "bootstrap") {
     assert.equal(savedQuote.service_job_id, operational.quoteServiceId);
     assert.equal(savedQuote.revisions.find(revision => revision.revision === 2).total, "35.91");
     for (const id of [operational.quoteServiceId, operational.serviceRequestId]) {
-      assert.equal(stored.service.find(job => job.id === id)?.status, "completed");
+      assert.equal(stored.service.find(job => job.id === id)?.status, "closed");
       const { data: worklog } = await request(`/api/operations/service/${id}/worklog`, 200, undefined, cookie);
-      assert.deepEqual(worklog.updates.map(update => update.status).sort(), ["completed", "in_progress", "scheduled"]);
+      assert.ok(worklog.job.closed_at && worklog.job.closed_by);
+      assert.deepEqual(worklog.updates.map(update => update.status).sort(), ["closed", "completed", "in_progress", "scheduled"]);
       assert.deepEqual(worklog.agreementCoverage.map(entry=>[entry.code,entry.revision,entry.scope]),
         [["AIRGAP-WARRANTY",1,"equipment"]]);
       const { data: labor } = await request(`/api/operations/service/${id}/labor`,200,undefined,cookie);

@@ -28,7 +28,7 @@ async function authorizeRevision(row:Revision,user:AuthenticatedUser,client?:Poo
     return;
   }
   const assigned = await (client ?? getPool()).query(
-    "SELECT 1 FROM field_service_jobs s WHERE s.assigned_to=$1 AND s.status<>'completed' "+
+    "SELECT 1 FROM field_service_jobs s WHERE s.assigned_to=$1 AND s.status IN ('open','scheduled','in_progress') "+
     "AND s.organization_id=$5 AND $2 IN ('plc','hmi','electrical_schematic','mechanical_schematic') "+
     "AND (s.asset_id=$3 OR ($3 IS NULL AND s.project_id=$4)) LIMIT 1" + (client ? " FOR SHARE" : ""),
     [user.id,row.kind,row.asset_id,row.project_id,user.organizationId],

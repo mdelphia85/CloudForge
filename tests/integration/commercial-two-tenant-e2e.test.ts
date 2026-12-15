@@ -8,7 +8,7 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assertSafeTestDatabaseUrl } from "./database-guard";
 import {
-  call, closeDatabases, hashToken, loadHandlers, ORIGIN, resetDatabase,
+  call, closeDatabases, hashToken, itemBody, loadHandlers, ORIGIN, resetDatabase,
   seedActors, STRONG_PASSWORD, testPool, type Actors, type Handlers,
 } from "./harness";
 import { hashPassword } from "@/server/password";
@@ -30,6 +30,7 @@ import { totpAt } from "@/server/mfa";
 import * as movements from "@/app/api/inventory/movements/route";
 import * as reorder from "@/app/api/inventory/reorder/route";
 import * as resources from "@/app/api/operations/[resource]/route";
+import * as resourceStatus from "@/app/api/operations/[resource]/[id]/route";
 import * as overview from "@/app/api/operations/overview/route";
 import * as uploader from "@/app/api/engineering/uploads/route";
 import * as uploadRevision from "@/app/api/engineering/documents/[id]/revisions/route";
@@ -3246,4 +3247,79 @@ it("projects only approved effective customer agreement coverage into licensed o
     checklistBarrier.release();
     reassignment.release();
   }
+});
+
+it("reconciles retired parts and closes Field Service work orders once under staff authority", async () => {
+  const admin = a.admin.cookie;
+  const viewer = a.viewer.cookie;
+  const { rows: [technician] } = await testPool().query<{id:string}>("SELECT id FROM users WHERE email=$1",[a.viewer.email]);
+  const asset = await call(equipmentRegistry.POST,{
+    path:"/api/operations/equipment",method:"POST",cookie:admin,
+    body:{assetTag:"FS-CLOSURE",name:"Closure equipment",customerSite:"Synthetic site"},
+  });
+  expect(asset.status).toBe(201);
+  const job = await call(req => resources.POST(req,{params:Promise.resolve({resource:"service"})}),{
+    path:"/api/operations/service",method:"POST",cookie:admin,
+    body:{asset_id:asset.body.id,title:"Reconcile and close service work",assigned_to:technician.id},
+  });
+  expect(job.status).toBe(201);
+  const id = String(job.body.id);
+  const handlerArgs = {params:Promise.resolve({id})};
+  const path = "/api/operations/service/"+id;
+  const status = (next:string, key:string, cookie=viewer) => call(req=>fieldServiceUpdate.POST(req,handlerArgs),{
+    path:path+"/updates",method:"POST",cookie,body:{updateType:"status",status:next,notes:"Synthetic approval "+next,idempotencyKey:key},
+  });
+  expect((await status("closed","before-complete",admin)).status).toBe(409);
+  expect((await status("in_progress","start-closure-fixture")).status).toBe(201);
+  const item = await call(inventory.POST,{path:"/api/inventory",method:"POST",cookie:admin,
+    body:itemBody({sku:"RETIRED-FS-FIXTURE",name:"Discontinued repair component",onHand:"5",reorder:"0"})});
+  expect(item.status).toBe(201);
+  const part = (action:string, quantity:string, key:string) => call(req=>fieldServiceParts.POST(req,handlerArgs),{
+    path:path+"/parts",method:"POST",cookie:viewer,
+    body:{action,sku:"RETIRED-FS-FIXTURE",quantity,location:"Main warehouse",bin:"A-01",idempotencyKey:key},
+  });
+  expect((await part("used","2","issued-service-part")).status).toBe(201);
+  await testPool().query("UPDATE inventory_items SET is_active=false WHERE organization_id=$1 AND sku=$2",[aOrg,"RETIRED-FS-FIXTURE"]);
+  expect((await part("used","1","inactive-service-issue")).status).toBe(404);
+  const returned = await Promise.all([part("returned","0.750","return-retired"),part("returned","0.75","return-retired")]);
+  expect(returned.map(entry=>entry.status).sort()).toEqual([200,201]);
+  expect(returned[0].body.id).toEqual(returned[1].body.id);
+  expect((await part("returned","1.251","excess-retired-return")).status).toBe(409);
+  const ledgerBody = {action:"record",workedOn:new Date().toISOString().slice(0,10),minutes:30,
+    description:"Reconciled time",hourlyRate:"93.2468",currency:"USD",idempotencyKey:"time-before-closure"};
+  const labor = (body:object) => call(req=>fieldServiceLabor.POST(req,handlerArgs),{
+    path:path+"/labor",method:"POST",cookie:admin,body,
+  });
+  const laborRecord = await labor(ledgerBody);
+  expect(laborRecord.status).toBe(201);
+
+  expect((await status("completed","complete-closure-fixture")).status).toBe(201);
+  expect((await status("closed","viewer-cannot-close")).status).toBe(403);
+  expect((await status("closed","foreign-cannot-close",bCookie)).status).toBe(404);
+  const closes=await Promise.all([status("closed","close-service-job",admin),status("closed","close-service-job",admin)]);
+  expect(closes.map(entry=>entry.status).sort()).toEqual([200,201]);
+  expect(closes[0].body.id).toBe(closes[1].body.id);
+  expect((await status("closed","new-closure",admin)).status).toBe(409);
+  expect((await part("returned","1","after-closure")).status).toBe(409);
+  expect(await labor(ledgerBody)).toMatchObject({status:200,body:{id:laborRecord.body.id,replayed:true}});
+  expect((await labor({...ledgerBody,idempotencyKey:"after-closure-labor"})).status).toBe(409);
+  expect((await call(req=>fieldServiceInstalls.POST(req,handlerArgs),{
+    path:path+"/installs",method:"POST",cookie:viewer,body:{revisionId:randomUUID(),result:"installed",idempotencyKey:"after-closure-install"},
+  })).status).toBe(409);
+  expect((await call(req=>resourceStatus.PATCH(req,{params:Promise.resolve({id,resource:"service"})}),{
+    path,method:"PATCH",cookie:admin,body:{status:"in_progress"},
+  })).status).toBe(409);
+  const work = await call(req=>fieldServiceWorklog.GET(req,handlerArgs),{path:path+"/worklog",cookie:admin});
+  expect(work.body.job).toMatchObject({status:"closed",closed_at:expect.any(String),closed_by:a.admin.id});
+  expect(work.body.updates.filter((entry:{status:string})=>entry.status==="closed")).toEqual([
+    expect.objectContaining({id:closes[0].body.id,notes:"Synthetic approval closed"}),
+  ]);
+  expect((await testPool().query(
+    "SELECT on_hand::text,is_active FROM inventory_stock s JOIN inventory_items i ON i.id=s.item_id WHERE i.organization_id=$1 AND i.sku=$2",
+    [aOrg,"RETIRED-FS-FIXTURE"],
+  )).rows).toEqual([{on_hand:"3.750",is_active:false}]);
+  expect((await testPool().query(
+    "SELECT 1 FROM audit_events WHERE organization_id=$1 AND action='field_service.status' AND entity_id=$2 AND details->>'status'='closed'",
+    [aOrg,id],
+  )).rowCount).toBe(1);
 });

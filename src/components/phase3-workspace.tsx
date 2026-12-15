@@ -5,6 +5,7 @@ import EquipmentAgreementCoverage from "@/components/equipment-agreement-coverag
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDisplayLabel } from "@/lib/display-label";
+import { fieldServiceAcceptsWork, fieldServiceNextStatuses } from "@/lib/field-service-workflow";
 import { fetchOperationsOverview } from "@/lib/operations-overview";
 import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
 import { normalizeOperationDecimal, prepareBrowserReplay } from "@/lib/browser-operation-replay";
@@ -262,6 +263,7 @@ export default function Phase3Workspace() {
   const [planning, setPlanning] = useState<Record<string, unknown> | null>(null);
   const [serviceId, setServiceId] = useState("");
   const [service, setService] = useState<Record<string, unknown> | null>(null);
+  const [servicePartAction, setServicePartAction] = useState("");
   const [selectedTab, setSelectedTab] = useState<Tab>("purchasing");
   const [availableTabs, setAvailableTabs] = useState<typeof tabs>([]);
   const [canUseInventory, setCanUseInventory] = useState(false);
@@ -351,10 +353,15 @@ export default function Phase3Workspace() {
   const items = inventory;
   const jobs = overview.production ?? [];
   const serviceJobs = (overview.service ?? []).filter((row) => user?.role !== "viewer" || row.assigned_to === user.id);
-  const serviceIsOpen = service && (service.job as Row).status !== "completed";
+  const serviceStatus = service ? value(service.job as Row, "status") : "";
+  const serviceIsOpen = fieldServiceAcceptsWork(serviceStatus);
   const users = team;
   const assets = overview.assets ?? [];
   const canEdit = user?.role === "admin" || user?.role === "operator";
+  const serviceNextStatuses = fieldServiceNextStatuses(serviceStatus, canEdit);
+  const serviceParts = (service?.parts as Row[] | undefined) ?? [];
+  const returnItems = Array.from(new Map(serviceParts.filter(part => part.action === "used")
+    .map(part => [String(part.sku), { value: String(part.sku), label: `${value(part, "sku")} · ${value(part, "itemName")}` }])).values());
   const tab = availableTabs.find(item => item.id === selectedTab)?.id ?? availableTabs[0]?.id;
 
   async function mutate<T>(url: string, body: Record<string, unknown>, success: string, method = "POST"): Promise<T | undefined> {
@@ -960,20 +967,25 @@ export default function Phase3Workspace() {
           <TextField name="notes" label="Work instructions"/>
           <div className="md:col-span-2"><Submit>Create work order</Submit></div>
         </form></Panel>}
-        <Panel title="Select field-service work order"><select aria-label="Field-service work order" value={serviceId} onChange={(event) => { setService(null); setServiceId(event.target.value); }} className="h-10 w-full rounded-md border bg-white px-2 text-sm">
+        <Panel title="Select field-service work order"><select aria-label="Field-service work order" value={serviceId} disabled={busy} onChange={(event) => { setService(null); setServiceId(event.target.value); setServicePartAction(""); }} className="h-10 w-full rounded-md border bg-white px-2 text-sm">
           <option value="">Select a service job…</option>{serviceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select></Panel>
         {serviceId && service && <div className="grid gap-5 xl:grid-cols-2">
-          <Panel title="Work order and updates"><div className="mb-3 text-sm font-semibold">{value(service.job as Row, "title")} · {value(service.job as Row, "status")}</div>
+          <Panel title="Work order and updates"><div className="mb-3 text-sm font-semibold">{value(service.job as Row, "title")} · {formatDisplayLabel(serviceStatus)}</div>
             <p className="mb-3 text-xs text-slate-500">{value(service.job as Row, "asset_tag")} · {value(service.job as Row, "asset_name")} · {value(service.job as Row, "customer_site")} · Assigned to {value(service.job as Row, "technician_name")}</p>
+            {serviceStatus === "closed" && <p className="mb-3 text-sm text-slate-700">Closed {value(service.job as Row, "closed_at")}</p>}
             {serviceIsOpen && <form onSubmit={(event) => void submitServiceWork(event, "updates", "Service update recorded.")} className="grid gap-3 md:grid-cols-2">
               <SelectField name="updateType" label="Update type" required options={[
                 { value: "note", label: "Note" }, { value: "outcome", label: "Outcome" }, { value: "status", label: "Status" },
               ]}/>
-              <SelectField name="status" label="New status" options={[
-                { value: "scheduled", label: "Scheduled" }, { value: "in_progress", label: "In progress" }, { value: "completed", label: "Completed" },
-              ]}/>
+              <SelectField name="status" label="New status" options={serviceNextStatuses.map(status => ({ value: status, label: formatDisplayLabel(status) }))}/>
               <TextField name="notes" label="Work notes" required/><div className="self-end"><Submit disabled={busy}>Add update</Submit></div>
+            </form>}
+            {serviceNextStatuses.includes("closed") && <form onSubmit={(event) => void submitServiceWork(event, "updates", "Field-service work order closed.")} className="space-y-3">
+              <input name="updateType" type="hidden" value="status"/>
+              <input name="status" type="hidden" value="closed"/>
+              <TextField name="notes" label="Closure notes" required/>
+              <Submit disabled={busy}>Close work order</Submit>
             </form>}
             <div className="mt-4"><Table rows={(service.updates as Row[]) ?? []} columns={[
               ["updateType","Type"],["status","Status"],["notes","Notes"],["actorName","Technician"],["createdAt","Recorded"],
@@ -986,13 +998,21 @@ export default function Phase3Workspace() {
           <Panel title="Parts used and returned">{serviceIsOpen && !canUseInventory &&
             <p className="text-sm text-slate-600">Recording parts requires the Inventory entitlement.</p>}
           {serviceIsOpen && canUseInventory && <form onSubmit={(event) => void submitServiceWork(event, "parts", "Part transaction posted to inventory.")} className="grid gap-3 md:grid-cols-2">
-            <SelectField name="action" label="Action" required options={[{ value: "used", label: "Used" }, { value: "returned", label: "Returned" }]}/>
-            <SelectField name="sku" label="Inventory item" options={itemOptions} required/>
+            <label className="block text-xs font-semibold text-slate-700">
+              <span className="mb-1 block">Action *</span>
+              <select name="action" required value={servicePartAction} onChange={event=>setServicePartAction(event.target.value)}
+                className="h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-sm">
+                <option value="">Select…</option><option value="used">Used</option><option value="returned">Returned</option>
+              </select>
+            </label>
+            <SelectField key={servicePartAction} name="sku" label="Inventory item" options={servicePartAction === "returned" ? returnItems : itemOptions} required/>
+            {servicePartAction === "returned" && !returnItems.length &&
+              <p className="text-sm text-slate-600 md:col-span-2">Record a part issue before returning parts to inventory.</p>}
             <TextField name="quantity" label="Quantity" type="number" min="0.001" step="0.001" required/>
             <TextField name="location" label="Location" required/><TextField name="bin" label="Bin" required/><TextField name="notes" label="Notes"/>
             <div className="md:col-span-2"><Submit disabled={busy}>Record part transaction</Submit></div>
           </form>}
-          <div className="mt-4"><Table rows={(service.parts as Row[]) ?? []} columns={[
+          <div className="mt-4"><Table rows={serviceParts} columns={[
             ["action","Action"],["sku","SKU"],["itemName","Item"],["quantity","Qty"],["location","Location"],["bin","Bin"],["actorName","Technician"],
           ]}/></div></Panel>
           {service.programsEnabled !== true && <Panel title="PLC/HMI programs">

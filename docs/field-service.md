@@ -22,6 +22,11 @@ available. Engineering entitlement enables the approved program references
 and installation records. Download and installation recording are separate
 from programming an industrial device.
 
+Use **Returned** to select a part previously issued on this work order.
+Return the available quantity to the original location and bin. Parts
+retired from the inventory catalog can still be returned. A retired
+item is unavailable for a new issue.
+
 ## Record time and cost
 
 Once the work order is in progress, open **Labor time and costs**. Supply the
@@ -41,3 +46,12 @@ A reversal offsets the original time and cost and retains both records.
 Staff can reconcile labor after work is marked completed. Customers can
 follow their service request status through the portal. Labor entries and
 internal rates are kept in the staff workspace.
+
+## Close completed work
+
+An administrator or operator can add **Closure notes** and select **Close
+work order** after reviewing completed work, parts and labor. CloudForge
+records who closed the order and when. The work log and recorded costs
+remain available to authorized staff. Closure stops new updates, parts,
+labor and installation records. Customers see the closed status of
+their own service requests in the portal.

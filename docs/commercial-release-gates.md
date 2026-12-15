@@ -2922,3 +2922,38 @@ completed in 7,953 ms.
 See `file-revalidation-*` in the shared evidence. The browser and
 native fixtures are isolated, and the full connected recovery objectives
 and independent security review remain open.
+
+Exact candidate `106ab08780f5ea4e5680b852a28c3e0397522cdc` passed
+all five hosted jobs. The logs confirm 57 unit tests, 227 PostgreSQL
+integration tests, six gateway tests, and six antivirus archive tests.
+All 296 counted tests passed. The on-premises job verified authenticator
+login, organization membership, an active license, and retained inventory
+after recovery. Scoped dependency checks reported zero findings.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49109098812)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49109098812/artifacts/16674960298)
+
+### Field Service closure and retired parts
+
+Migration 048 preserves historical completed records and requires a
+timestamp and staff identity on closed work orders. Authorized staff can
+close completed work. The customer portal exposes the request status.
+New parts, labor, installation and update writes are rejected after
+closure, and an existing request can recover its original receipt.
+Previously issued retired parts can be returned against the remaining
+quantity and original bin.
+
+PostgreSQL 18.7 fixtures verified concurrent closure and return replay,
+permission boundaries, exact stock balances and preservation of an existing
+completed order through upgrade and migration rollback. The first full
+local run found a historical comparison fixture that did not account for
+the two new nullable fields. It now verifies that the original fields
+match and that both new fields are null on the historical record. The
+corrected focused rerun passed. Chromium verified keyboard closure,
+retired-part return and seven viewport widths. The encrypted restore
+preserved the closed portal and quote-linked service orders, labor totals
+and related operational records. Backup creation took 1,177 ms and the
+authenticated business read completed in 12,056 ms.
+
+See `048-field-service-closure-*` and `048-closure-and-report-targeted.log`
+in the shared evidence. These isolated measurements record the tested
+scenario. Connected disaster-recovery qualification remains open.

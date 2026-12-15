@@ -5,6 +5,7 @@ import { HttpError } from "@/server/errors";
 import { deductAvailableStock } from "@/server/inventory-allocation";
 import { evaluateAutoReorder } from "@/server/auto-reorder";
 import { listEffectiveEquipmentAgreements } from "@/server/agreement-coverage";
+import { fieldServiceAcceptsWork, fieldServiceNextStatuses } from "@/lib/field-service-workflow";
 import { audit, positive, requireUuid, shortText } from "./shared";
 
 type ServiceJob = { id: string; assigned_to: string | null; status: string; project_id: string | null };
@@ -129,12 +130,12 @@ export async function recordServicePart(jobId: string, body: Record<string, unkn
       return { id: row.id, replayed: true };
     }
 
-    if (job.status === "completed") throw new HttpError(409, "JOB_CLOSED", "Parts cannot be recorded on a completed work order.");
+    if (!fieldServiceAcceptsWork(job.status)) throw new HttpError(409, "JOB_CLOSED", "Parts cannot be recorded after the work order is completed.");
     const item = await client.query<{ id: string }>(
-      "SELECT id FROM inventory_items WHERE sku=$1 AND organization_id=$2 AND is_active=true FOR UPDATE",
-      [sku,user.organizationId],
+      "SELECT id FROM inventory_items WHERE sku=$1 AND organization_id=$2 AND (is_active OR $3='returned') FOR UPDATE",
+      [sku,user.organizationId,action],
     );
-    if (!item.rowCount) throw new HttpError(404, "ITEM_NOT_FOUND", "Active inventory item not found.");
+    if (!item.rowCount) throw new HttpError(404, "ITEM_NOT_FOUND", action === "used" ? "Active inventory item not found." : "Inventory item not found.");
     let movement: { id: string };
     if (action === "used") {
       await deductAvailableStock(client, item.rows[0].id, location, bin, quantity, user.id, {
@@ -189,11 +190,14 @@ export async function recordServiceUpdate(jobId: string, body: Record<string, un
   }
   const notes = shortText(body.notes, "notes", 2000);
   const status = type === "status" ? body.status : null;
-  if (type === "status" && status !== "scheduled" && status !== "in_progress" && status !== "completed") {
+  if (type === "status" && status !== "scheduled" && status !== "in_progress" && status !== "completed" && status !== "closed") {
     throw new HttpError(400, "INVALID_STATUS", "Choose a valid field-service status.");
   }
   if (type !== "status" && body.status !== undefined && body.status !== null) {
     throw new HttpError(400, "INVALID_STATUS", "Status can only be set by a status update.");
+  }
+  if (status === "closed" && user.role === "viewer") {
+    throw new HttpError(403, "FORBIDDEN", "An administrator or operator must reconcile and close this work order.");
   }
   const key = body.idempotencyKey === undefined ? null : shortText(body.idempotencyKey, "idempotencyKey", 128);
   if (key !== null && key.length < 8) {
@@ -218,17 +222,18 @@ export async function recordServiceUpdate(jobId: string, body: Record<string, un
       }
     }
     if (type === "status") {
-      const allowed: Record<string, string[]> = {
-        open: ["scheduled", "in_progress"],
-        scheduled: ["in_progress"],
-        in_progress: ["completed"],
-      };
-      if (!allowed[job.status]?.includes(status as string)) {
+      if (!fieldServiceNextStatuses(job.status, user.role !== "viewer").includes(String(status))) {
         throw new HttpError(409, "INVALID_TRANSITION", `A ${job.status} work order cannot change to ${String(status)}.`);
       }
-      await client.query("UPDATE field_service_jobs SET status=$2 WHERE id=$1", [jobId, status]);
-    } else if (job.status === "completed") {
-      throw new HttpError(409, "JOB_CLOSED", "Completed work orders cannot be updated.");
+      await client.query(
+        `UPDATE field_service_jobs SET status=$2,
+         closed_at=CASE WHEN $2='closed' THEN now() END,
+         closed_by=CASE WHEN $2='closed' THEN $3::uuid END
+         WHERE id=$1 AND organization_id=$4`,
+        [jobId,status,user.id,user.organizationId],
+      );
+    } else if (!fieldServiceAcceptsWork(job.status)) {
+      throw new HttpError(409, "JOB_CLOSED", "Work orders cannot be updated after completion.");
     }
     const result = await client.query<{ id: string }>(
       "INSERT INTO field_service_updates(service_job_id,update_type,status,notes,actor_id,idempotency_key) " +
