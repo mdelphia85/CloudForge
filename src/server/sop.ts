@@ -202,15 +202,32 @@ export async function listSops(user: AuthenticatedUser, search: URLSearchParams)
       const params: (string | null)[] = [user.organizationId, scope.id, query, category];
       if (scope.kind === "maintenance") params.push(scope.assetId);
       const restrictViewer = bindViewerScope(user, params);
+      const equipmentSearch = scope.kind === "equipment";
       const rows = await client.query(
         `SELECT p.id,p.identifier,r.id AS revision_id,r.revision,r.title,r.category,r.status,r.is_template
+           ${equipmentSearch ? `,matched.step_number,matched.instruction` : ""}
          FROM sop_revisions r JOIN sop_procedures p ON p.id=r.procedure_id AND p.organization_id=r.organization_id
+         ${equipmentSearch ? `LEFT JOIN LATERAL (
+           SELECT step.position::int AS step_number, step.value->>'instruction' AS instruction
+           FROM jsonb_array_elements(r.content->'steps') WITH ORDINALITY AS step(value, position)
+           WHERE $3<>'' AND strpos(lower(concat_ws(' ',step.value->>'instruction',step.value->>'check')),lower($3))>0
+           ORDER BY step.position LIMIT 1
+         ) matched ON true` : ""}
          WHERE r.organization_id=$1 AND ${operationalPredicate(scope, "$2", "$5")}${restrictViewer}
-         AND ($3='' OR strpos(lower(r.title || ' ' || p.identifier), lower($3))>0)
+         AND ($3='' OR strpos(lower(r.title || ' ' || p.identifier), lower($3))>0
+           ${equipmentSearch ? "OR matched.step_number IS NOT NULL" : ""})
          AND ($4='' OR lower(r.category)=lower($4)) ORDER BY p.identifier LIMIT 200`, params,
       );
+      const manuals = equipmentSearch && editor(user) ? await client.query(
+        `SELECT d.title,r.id AS revision_id,r.revision,r.file_name
+         FROM engineering_documents d JOIN engineering_revisions r ON (r.organization_id,r.document_id)=(d.organization_id,d.id)
+         WHERE d.organization_id=$1 AND d.asset_id=$2 AND d.kind='manual' AND r.status='approved'
+         AND ($3='' OR strpos(lower(d.title || ' ' || r.file_name),lower($3))>0)
+         ORDER BY d.title,d.id LIMIT 100`, [user.organizationId,scope.id,query],
+      ) : undefined;
       return { procedures: rows.rows, equipment: [], projects: [], relatedOptions: {}, role: user.role,
-        assistanceSources: [], aiAvailable: false, operationalContext: sopContextLabels[scope.kind] };
+        assistanceSources: [], aiAvailable: false, operationalContext: sopContextLabels[scope.kind],
+        ...(manuals ? { manuals: manuals.rows } : {}) };
     }
     const rows = await client.query(
       `SELECT p.id, p.identifier, r.id AS revision_id, r.revision, r.title, r.category, r.status, r.is_template

@@ -234,6 +234,14 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
   await request(sourcePath, 200, { action: "submit", editVersion: 1 }, operatorCookie, "PATCH");
   await request(sourcePath, 200, { action: "approve", editVersion: 2 }, adminCookie, "PATCH");
   await request(sourcePath, 200, { action: "publish", editVersion: 3 }, adminCookie, "PATCH");
+  const manual = new FormData();
+  manual.set("kind", "manual");
+  manual.set("assetId", assetId);
+  manual.set("title", "Offline fixture operator manual");
+  manual.set("file", new File(["Offline equipment reference fixture."], "offline-equipment-manual.txt"));
+  const { data: uploadedManual } = await request("/api/engineering/uploads", 201, manual, operatorCookie);
+  const manualRevisionId = uploadedManual.revisionId;
+  await request(`/api/engineering/revisions/${manualRevisionId}`, 200, {}, adminCookie, "PATCH");
   await request("/api/operations/maintenance/plans/assist", 503, {
     assetId, sourceId: planSource.revisionId, goal: "Select a fixture checklist step.",
   }, operatorCookie);
@@ -273,7 +281,7 @@ async function qualifyIndustrialWorkflows(adminCookie, operatorCookie, assetId, 
   assert.equal(diagnosticDenial.code, "DIAGNOSTICS_TLS_REQUIRED");
   return { procedureId: procedure.revisionId, alertOrderId: alertOrder.id, alarmId: alarm.id,
     preventivePlanId: preventivePlan.id, preventiveSourceId: planSource.revisionId,
-    preventiveOrderId: plannedOrders[0].id, preventiveFirstDue: firstDue };
+    preventiveOrderId: plannedOrders[0].id, preventiveFirstDue: firstDue, manualRevisionId };
 }
 
 async function qualifyProductionFlow(cookie, assetId, projectId) {
@@ -490,6 +498,17 @@ if (input.phase === "bootstrap") {
     const generated = maintenanceOrders.workOrders.filter(order => order.planId === schedule.id);
     assert.deepEqual(generated.map(order => [order.id, order.dueAt, order.status, order.pendingChecklistCount]),
       [[operational.preventiveOrderId, operational.preventiveFirstDue, "scheduled", 1]]);
+    const referencePath = "/api/sop?" + new URLSearchParams({ recordKind: "equipment", recordId: operational.equipmentId });
+    const { data: references } = await request(referencePath, 200, undefined, cookie);
+    assert.deepEqual(references.manuals.map(manual => [manual.revision_id, manual.revision, manual.file_name]),
+      [[operational.manualRevisionId, 1, "offline-equipment-manual.txt"]]);
+    const { data: snippets } = await request(referencePath + "&q=inspection%20history", 200, undefined, cookie);
+    assert.deepEqual(snippets.procedures.map(source => [source.revision_id, source.step_number, source.instruction]),
+      [[operational.preventiveSourceId, 1, "Review the synthetic inspection history."]]);
+    const downloadedManual = await fetch(application + `/api/engineering/revisions/${operational.manualRevisionId}`,
+      { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000) });
+    assert.equal(downloadedManual.status, 200);
+    assert.equal(await downloadedManual.text(), "Offline equipment reference fixture.");
     const today = new Date().toISOString().slice(0, 10);
     const from = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const costsPath = `/api/operations/analytics/maintenance-costs?assetId=${operational.equipmentId}&from=${from}&through=${today}`;

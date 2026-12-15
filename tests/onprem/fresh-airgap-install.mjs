@@ -174,7 +174,7 @@ try {
   if (operational) assert.equal(sql("SELECT count(*) FROM offline_license_clock;",restored),"1");
   assert.equal(sql("SELECT count(*) FROM users WHERE mfa_enabled;", restored), operational ? "3" : "1");
   assert.equal(sql("SELECT count(*) FROM organization_memberships WHERE role='admin';", restored), "1");
-  assert.equal(sql("SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),'hex');", restored), "1");
+  assert.equal(sql("SELECT count(*) FROM engineering_revisions WHERE sha256=encode(sha256(file_data),'hex');", restored), operational ? "2" : "1");
   assert.equal(sql("SELECT count(*) FROM projects WHERE code='AIRGAP';", restored), "1");
   if (operational) {
     assert.equal(sql(`

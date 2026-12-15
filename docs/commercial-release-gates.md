@@ -2994,8 +2994,7 @@ write cycle. The isolated four-client run completed 1,803 requests in
 10.021 measured seconds, with 50 ms P95, zero unexpected errors,
 48 expected denials and 24 replay outcomes. PostgreSQL reconciled
 six report audit receipts per tenant alongside stock and operational
-records. See `report-pilot.BLiK7L`. Sustained endurance requires
-the two-hour hosted run.
+records. See `report-pilot.BLiK7L`.
 
 Exact CI for `638b67c8cb5d3118f5489cb93f9848c3f00316a9` passed all five
 jobs. The principal suites passed 68 application unit, 229 PostgreSQL,
@@ -3045,3 +3044,77 @@ components and 147 gateway components and verified their SHA-256 lists.
 The image inventory must pass on the candidate's exact hosted run.
 Production signing-key custody and distribution require owner approval.
 [Customer installation procedure](on-premises.md#verify-a-preloaded-image-bundle)
+
+CI for `56acc7b7a894e35b1629550ccea54190d69f999c` passed lint and unit,
+production build, dependency audit, and PostgreSQL. The fresh-air-gap
+fixture verified the detached signature, calendar work generation,
+and restart and restore. The on-premises job stopped before Trivy ran
+because its new identity check compared the Docker runtime image ID
+with the tar archive's configuration digest. These identify different
+objects on the hosted Docker image store. The follow-up records each
+runtime image ID immediately after the fingerprint-verified reload,
+requires the same ID at scan time, and includes the mapping in the
+inventory checksums. The high and critical vulnerability gate still
+applies to each release image. The lockfile inventory was uploaded by
+the successful dependency job.
+[Hosted run](https://github.com/mdelphia85/CloudForge/actions/runs/49457770947)
+[Lockfile inventory](https://github.com/mdelphia85/CloudForge/actions/runs/49457770947/artifacts/16841446594)
+
+### Equipment references and voice work requests
+
+Equipment procedure search returns literal excerpts from effective,
+published SOP revisions. Each result identifies the exact revision and
+step. Licensed staff can search approved equipment manuals by title or
+filename, then download the exact scanned revision. The operational
+SOP view directs administrators to SOP Builder for revision management.
+Drafts, superseded manuals, unrelated equipment and foreign tenants are
+excluded by the restricted PostgreSQL fixture. Assigned viewers can
+retrieve authorized procedures under the existing equipment permissions.
+The workflow works locally without an AI provider.
+
+The equipment form waits for on-device dictation to finish or be
+canceled before permitting work-order creation. A canceled capture
+cannot update the form. The Chromium fixture used a deterministic
+speech adapter and verified typed text, cancellation, an explicit
+submit action and the saved work order. Actual microphone and
+language support remain subject to device acceptance.
+
+Chromium verified manual upload, independent approval, authorized
+download, cited procedure lookup and seven responsive widths. It caught
+an operational SOP link that preserved the old read-only page state.
+After the link correction, it opened the exact revision in SOP Builder
+and confirmed archive controls are available there. Scoped accessibility
+checks passed for the source search. Local PostgreSQL passed 228 tests
+with three live scanner cases reserved for hosted CI. All 68 unit tests
+and six manifest tests passed. The native encrypted first-customer
+fixture recovered the exact manual,
+published source citation and existing business records. Its backup
+took 312 ms and the recovered authenticated business read took 5,020 ms.
+The focused 79-rule scan reported zero findings across four files.
+See `approved-source-retrieval-*` and `dictation-capture-*` in the shared
+qualification evidence directory.
+
+### Two-hour endurance on the operational-report candidate
+
+The standard hosted runner tested `638b67c8cb5d3118f5489cb93f9848c3f00316a9`
+with four logical CPUs, approximately 16 GiB RAM, PostgreSQL 18.7 and one
+production application replica. The test used 50 concurrent clients,
+prepared authorization reads and a ten-connection pool. Two synthetic
+tenants exercised the configured read, inventory, purchasing, CRM,
+maintenance and report mix in two measured windows with a restart.
+
+| Measured time | Requests | Requests/s | P50 | P95 | P99 | Unexpected errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120.002 min | 4,606,450 | 639.77 | 79 ms | 102 ms | 117 ms | 0 |
+
+The test recorded 3,840 expected denials and 1,920 expected replays.
+Both tenants reconciled with 480 stock units, 480 controlled work
+requests, 480 CRM activities, 480 report receipts and one scheduled
+work order each. PostgreSQL peaked at ten observed application
+connections and reported zero sampled lock waiters. Peak application
+RSS was approximately 438 MiB and the highest sampled pool acquisition
+P95 was 47 ms. The controlled application restart took 617 ms and
+retained both sessions. These results apply to this SHA, hardware and
+50-client mix. Final-candidate evidence and the supported commercial
+capacity decision remain open.
+[Two-hour hosted evidence](https://github.com/mdelphia85/CloudForge/actions/runs/49455865493)

@@ -47,7 +47,9 @@ is required before closing controlled requests.
 The description field accepts typed requests. Dictation requires a browser
 that reports its language pack as available locally and supports the on-device
 recognition flag. The browser asks for microphone permission only after
-starting dictation. The operator reviews the resulting text and submits the
+starting dictation. Finish or cancel the capture before creating the order.
+Canceling discards the pending transcript and preserves the text already
+in the form. The operator reviews the resulting text and submits the
 request with the standard equipment, type and priority controls. A repeated
 submission with the same request key returns the same work order. A reused
 key with a different payload is rejected.

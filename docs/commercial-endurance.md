@@ -32,6 +32,13 @@ uses the existing guarded database setup. A refused diagnostic or incomplete
 window fails the run. Neither the pilot nor a partial run qualifies as two
 hours or establishes production capacity.
 
+The separate `qualification/cloudforge-capacity` ref runs the same mixed
+workload in 30-second windows at 50, 100 and 200 clients. It repeats each
+concurrency with prepared reads enabled and the same ten-connection pool.
+The default, alternate pool size and two-replica measurements retain their
+own evidence. Compare latency and reconciliation within the tested profile
+and hardware. The capacity and endurance workflows share one runner queue.
+
 For local development, set the test database URL to a fresh guarded test
 database with PostgreSQL 18.7. Build the standalone app and copy its static and
 public assets as shown in the workflow. Select the single endurance test in

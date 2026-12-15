@@ -732,8 +732,9 @@ try {
       if (role === "operator") {
         const reviewer = await browser.newContext();
         try {
-          await signIn(await reviewer.newPage(), adminEmail, adminPassword);
-          await verifyEffectiveProjectProcedure(page, origin, reviewer.request, "Browser integration project", async control => {
+          const reviewerPage = await reviewer.newPage();
+          await signIn(reviewerPage, adminEmail, adminPassword);
+          await verifyEffectiveProjectProcedure(page, origin, reviewerPage, "Browser integration project", async control => {
             await verifyWorkspaceWidth(page, "Published procedures");
             if (screenshots) {
               await captureCompactBrand(page, "published-procedures", "Published procedures", control);
@@ -837,8 +838,45 @@ try {
         await form.locator('input[name="title"]').fill("Browser corrective work");
         await form.locator('select[name="workType"]').selectOption("corrective");
         await form.locator('textarea[name="checklist"]').fill("Inspect isolated fixture");
+        const description = form.locator('textarea[name="description"]');
+        await description.fill("Typed fixture observation.");
+        await page.evaluate(() => {
+          class LocalRecognitionFixture {
+            static async available(options) { return options.processLocally ? "available" : "unavailable"; }
+            processLocally = false;
+            start() {
+              if (!this.processLocally) throw new Error("The fixture requires on-device recognition.");
+              window.completeSpeechFixture = text => {
+                this.onresult?.({ results: [[{ transcript: text }]] });
+                this.onend?.();
+              };
+            }
+            abort() {}
+          }
+          Object.defineProperty(window, "SpeechRecognition", { configurable: true, value: LocalRecognitionFixture });
+        });
+        const dictate = form.getByRole("button", { name:"Dictate description", exact: true });
+        const cancelDictation = form.getByRole("button", { name:"Cancel dictation", exact: true });
+        await dictate.press("Enter");
+        await form.getByText("Listening on this device.", { exact: true }).waitFor();
+        assert.equal(await createWork.isEnabled(), false);
+        await cancelDictation.press("Enter");
+        await page.evaluate(() => window.completeSpeechFixture("Canceled synthetic transcription."));
+        assert.equal(await description.inputValue(), "Typed fixture observation.");
+        await dictate.press("Enter");
+        await form.getByText("Listening on this device.", { exact: true }).waitFor();
+        await page.evaluate(() => window.completeSpeechFixture("Reviewed synthetic transcription."));
+        await form.getByRole("status").filter({ hasText:"Review the transcription" }).waitFor();
+        assert.equal(await description.inputValue(), "Typed fixture observation. Reviewed synthetic transcription.");
+        const beforeRequest = await context.request.get(origin + "/api/operations/maintenance/work-orders");
+        assert.equal(beforeRequest.status(), 200);
+        assert.equal((await beforeRequest.json()).workOrders.some(order => order.title === "Browser corrective work"), false);
         await createWork.click();
         await page.getByText("Browser corrective work", { exact: true }).waitFor();
+        const workOrders = await context.request.get(origin + "/api/operations/maintenance/work-orders");
+        assert.equal(workOrders.status(), 200);
+        const recorded = (await workOrders.json()).workOrders.find(order => order.title === "Browser corrective work");
+        assert.equal(recorded?.description, "Typed fixture observation. Reviewed synthetic transcription.");
         const equipment = await context.request.get(origin + "/api/operations/equipment");
         assert.equal(equipment.status(), 200);
         const { equipment: assets } = await equipment.json();

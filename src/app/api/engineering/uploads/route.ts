@@ -10,7 +10,7 @@ import { scanEngineeringFile,validateEngineeringFileName } from "@/server/engine
 // An interim limit while opaque binaries are stored in PostgreSQL. For larger CAD/project
 // archives, move to durable private object storage with a streamed ingestion pipeline.
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-const KINDS = ["plc", "hmi", "electrical_schematic", "mechanical_schematic"] as const;
+const KINDS = ["plc", "hmi", "electrical_schematic", "mechanical_schematic", "manual"] as const;
 type Kind = typeof KINDS[number];
 
 function getOptionalId(value: FormDataEntryValue | null, label: string): string | null {
@@ -46,7 +46,7 @@ async function handlePOST(request: Request) {
 
     const kindInput = form.get("kind");
     if (typeof kindInput !== "string" || !KINDS.includes(kindInput as Kind)) {
-      throw new HttpError(400, "INVALID_KIND", "Choose PLC code, HMI code, electrical schematics, or mechanical schematics.");
+      throw new HttpError(400, "INVALID_KIND", "Choose PLC code, HMI code, a schematic, or an equipment manual.");
     }
     const kind = kindInput as Kind;
     const title = requiredFormText(form.get("title"), "Title", 200);

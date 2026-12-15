@@ -3100,6 +3100,93 @@ it("keeps prepared business projections tenant-scoped under skewed record counts
   }
 });
 
+it("retrieves only authorized published equipment procedures and approved manual revisions", async () => {
+  const cookie = a.operator.cookie;
+  const admin = a.admin.cookie;
+  const createEquipment = (assetTag: string) => call(equipmentRegistry.POST, {
+    path: "/api/operations/equipment", method: "POST", cookie: admin,
+    body: { assetTag, name: "Reference fixture equipment", customerSite: "Fixture" },
+  });
+  const [asset, otherAsset] = await Promise.all([createEquipment("REFERENCE-CITED"), createEquipment("REFERENCE-OTHER")]);
+  expect([asset.status, otherAsset.status]).toEqual([201, 201]);
+  const assetId = String(asset.body.id);
+  const listPath = "/api/sop?" + new URLSearchParams({ recordKind: "equipment", recordId: assetId });
+  const search = (term: string, session = cookie) => call(sop.GET, { path: listPath + "&q=" + encodeURIComponent(term), cookie: session });
+  const instruction = "Document the synthetic fixture interlock inspection result.";
+  async function createProcedure(identifier: string, target: string, publish: boolean) {
+    const created = await call(sop.POST, { path: "/api/sop", method: "POST", cookie,
+      body: { assetId: target, identifier, title: "Equipment fixture procedure", steps: [{ instruction }] },
+    });
+    expect(created.status).toBe(201);
+    const id = String(created.body.revisionId);
+    const change = (action: string, editVersion: number, session: string) => call(
+      req => sopRevision.PATCH(req, { params: Promise.resolve({ id }) }),
+      { path: "/api/sop/" + id, method: "PATCH", cookie: session, body: { action, editVersion } },
+    );
+    if (publish) {
+      expect((await change("submit", 1, cookie)).status).toBe(200);
+      expect((await change("approve", 2, admin)).status).toBe(200);
+      expect((await change("publish", 3, admin)).status).toBe(200);
+    }
+    return id;
+  }
+  const effective = await createProcedure("REFERENCE-EFFECTIVE", assetId, true);
+  await createProcedure("REFERENCE-DRAFT", assetId, false);
+  await createProcedure("REFERENCE-OTHER-SOP", String(otherAsset.body.id), true);
+
+  const manual = new FormData();
+  const content = "Synthetic equipment reference document.";
+  manual.set("kind", "manual");
+  manual.set("title", "Authorized fixture manual");
+  manual.set("assetId", assetId);
+  manual.set("file", new File([content], "fixture-manual.txt"));
+  const upload = await uploader.POST(new Request(ORIGIN + "/api/engineering/uploads", { method: "POST", headers: { origin: ORIGIN, cookie }, body: manual }));
+  expect(upload.status).toBe(201);
+  const { documentId, revisionId } = await upload.json();
+  const approve = (id: string) => call(req => revision.PATCH(req, { params: Promise.resolve({ id }) }),
+    { path: "/api/engineering/revisions/" + id, method: "PATCH", cookie: admin, body: {} });
+  expect((await search("manual")).body.manuals).toEqual([]);
+  expect((await approve(revisionId)).status).toBe(200);
+  const nextManual = new FormData();
+  nextManual.set("file", new File([content + " Revised."], "fixture-manual-revised.txt"));
+  const updated = await uploadRevision.POST(new Request(ORIGIN + "/api/engineering/documents/" + documentId + "/revisions",
+    { method: "POST", headers: { origin: ORIGIN, cookie }, body: nextManual }), { params: Promise.resolve({ id: documentId }) });
+  expect(updated.status).toBe(201);
+  const nextId = String((await updated.json()).id);
+  expect((await approve(nextId)).status).toBe(200);
+  expect(await search("INTERLOCK INSPECTION")).toMatchObject({ status: 200, body: {
+    procedures: [{ revision_id: effective, revision: 1, step_number: 1, instruction }], manuals: [],
+  } });
+  const procedureScope = new URLSearchParams({ recordKind: "equipment", recordId: assetId });
+  expect(await call(req => sopRevision.PATCH(req, { params: Promise.resolve({ id: effective }) }),
+    { path: `/api/sop/${effective}?${procedureScope}`, method: "PATCH", cookie: admin, body: { action: "archive", editVersion: 4 } },
+  )).toMatchObject({ status: 403, body: { code: "SOP_OPERATIONAL_READ_ONLY" } });
+  expect(await search("fixture-manual")).toMatchObject({ status: 200, body: {
+    procedures: [], manuals: [{ revision_id: nextId, revision: 2, file_name: "fixture-manual-revised.txt" }],
+  } });
+  const path = "/api/engineering/revisions/" + nextId;
+  const bytes = await revision.GET(new Request(ORIGIN + path, { headers: { cookie } }), { params: Promise.resolve({ id: nextId }) });
+  expect(bytes.status).toBe(200);
+  expect(await bytes.text()).toBe(content + " Revised.");
+  expect((await search("manual", bCookie)).status).toBe(404);
+  expect((await search("manual", a.viewer.cookie)).status).toBe(403);
+  const { rows: [technician] } = await testPool().query<{id: string}>("SELECT id FROM users WHERE email=$1", [a.viewer.email]);
+  expect((await call(workOrders.POST, { path: "/api/operations/maintenance/work-orders", method: "POST", cookie,
+    body: { assetId, assignedTo: technician.id, workType: "corrective", title: "Reference assignment fixture" },
+  })).status).toBe(201);
+  const assigned = await search("interlock inspection", a.viewer.cookie);
+  expect(assigned).toMatchObject({ status: 200, body: { procedures: [{ revision_id: effective, instruction }] } });
+  expect(assigned.body).not.toHaveProperty("manuals");
+  expect((await revision.GET(new Request(ORIGIN + path, { headers: { cookie: a.viewer.cookie } }),
+    { params: Promise.resolve({ id: nextId }) })).status).toBe(403);
+  const nextLicense = await license(aOrg, 6, allModules.filter(module => module !== "engineering"), 0);
+  try {
+    expect(await search("manual")).toMatchObject({ status: 403, body: { code: "MODULE_NOT_LICENSED" } });
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1", [nextLicense]);
+  }
+});
+
 it("runs calendar maintenance while counter plans wait for the Telemetry entitlement", async () => {
   const cookie = a.admin.cookie;
   const asset = await call(equipmentRegistry.POST, {

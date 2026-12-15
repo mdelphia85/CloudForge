@@ -657,12 +657,15 @@ jobs:
             fi
           done
           docker image load -i "$archive"
+          : > "$evidence/verified-runtime-image-ids.tsv"
           for index in "${!images[@]}"; do
             image="${images[$index]}"
             if test "$(image_fingerprint "$image")" != "${expected[$index]}"; then
               echo "Loaded image fingerprint did not match: $image" >&2
               exit 1
             fi
+            runtime_id=$(docker image inspect --format '{{.Id}}' "$image")
+            printf '%s\t%s\n' "$image" "$runtime_id" >> "$evidence/verified-runtime-image-ids.tsv"
             docker image rm "cloudforge-airgap-ci-retain:$index"
           done
           echo "Loaded image configuration, platform and filesystem layers match the pre-export images."
@@ -681,12 +684,19 @@ jobs:
           tar -xzf "$scanner" -C "$scan_dir" trivy
           evidence="$RUNNER_TEMP/cloudforge-image-inventory"
           manifest="$evidence/cloudforge-image-manifest.json"
+          verified_ids="$evidence/verified-runtime-image-ids.tsv"
           test -s "$manifest"
+          test -s "$verified_ids"
           blocking_images=0
           for image in cloudforge-onprem:local "$POSTGRES_IMAGE_UNDER_TEST" cloudforge-clamav:1.5.5-alpine3.24; do
             image_id=$(docker image inspect --format '{{.Id}}' "$image")
-            test "$image_id" = "$(jq -er --arg image "$image" '.images[$image].configDigest' "$manifest")"
-            printf 'Scanning manifest image %s %s\n' "$image" "$image_id"
+            expected_id=$(awk -v image="$image" '$1==image { print $2 }' "$verified_ids")
+            if [[ "$image_id" != "$expected_id" ]]; then
+              printf 'Runtime image changed after verified archive reload: %s (%s, expected %s)\n' "$image" "$image_id" "$expected_id" >&2
+              exit 1
+            fi
+            config_digest=$(jq -er --arg image "$image" '.images[$image].configDigest' "$manifest")
+            printf 'Scanning verified image %s with runtime ID %s and archive config %s\n' "$image" "$image_id" "$config_digest"
             "$scan_dir/trivy" image --image-src docker --cache-dir "$scan_dir/cache" \
               --scanners vuln --list-all-pkgs --no-progress --format json --output "$scan_dir/report.json" "$image"
             "$scan_dir/trivy" convert --format table "$scan_dir/report.json"
@@ -709,7 +719,7 @@ jobs:
             fi
           done
           test "$blocking_images" -eq 0
-          (cd "$evidence" && sha256sum cloudforge-image-manifest.json ./*.cdx.json > SHA256SUMS)
+          (cd "$evidence" && sha256sum cloudforge-image-manifest.json verified-runtime-image-ids.tsv ./*.cdx.json > SHA256SUMS)
           (cd "$evidence" && sha256sum --check --strict SHA256SUMS)
       - name: Upload qualified image inventory
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

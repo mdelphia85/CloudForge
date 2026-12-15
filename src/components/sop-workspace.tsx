@@ -7,7 +7,8 @@ import { useEffect, useState, type FormEvent } from "react";
 type Step = { instruction: string; check: string };
 type Option = { id: string; name: string; code?: string; asset_tag?: string };
 type Suggestion = { source: { id: string; identifier: string; revision: number }; suggestions: (Step & { number: number })[] };
-type Procedure = { identifier: string; revision_id: string; revision: number; title: string; status: string; is_template: boolean };
+type Procedure = { identifier: string; revision_id: string; revision: number; title: string; status: string; is_template: boolean;
+  step_number?: number | null; instruction?: string | null };
 type Revision = {
   id: string; identifier: string; revision: number; edit_version: number; title: string; status: string;
   category: string; department: string; asset_id: string | null; project_id: string | null;
@@ -34,6 +35,7 @@ const relatedFields = [
 type Listing = {
   procedures: Procedure[]; equipment: Option[]; projects: Option[]; role: string; aiAvailable: boolean;
   operationalContext?: string;
+  manuals?: { title: string; revision_id: string; revision: number; file_name: string }[];
   relatedOptions: Partial<Record<typeof relatedFields[number][0], Option[]>>;
   assistanceSources: { id: string; identifier: string; title: string; revision: number }[];
 };
@@ -73,6 +75,7 @@ export default function SopWorkspace() {
   const [reviewNote, setReviewNote] = useState("");
   const operational = Boolean(listing?.operationalContext);
   const editor = !operational && (listing?.role === "admin" || listing?.role === "operator");
+  const adminReview = !operational && listing?.role === "admin";
 
   useEffect(() => {
     const route = new URLSearchParams(location.search);
@@ -195,7 +198,7 @@ export default function SopWorkspace() {
           const next = new URLSearchParams({ q: String(data.get("q")), category: String(data.get("category")) }).toString();
           void run(async () => { setFilters(next); await loadList(next); });
         }}>
-          <label>Search procedures <input name="q" maxLength={160} className={control}/></label>
+          <label>{listing.manuals ? "Search procedures and manuals" : "Search procedures"} <input name="q" maxLength={160} className={control}/></label>
           <label>Category <input name="category" maxLength={80} className={control}/></label>
           <button className={button} disabled={busy}>Search</button>
           {editor && <button className={button} type="button" onClick={() => edit()} disabled={busy}>New procedure</button>}
@@ -206,8 +209,20 @@ export default function SopWorkspace() {
             <button className="min-w-0 text-left font-semibold text-teal-900 underline [overflow-wrap:anywhere]" type="button" aria-current={item.revision_id === selected ? "true" : undefined}
               onClick={() => void run(() => open(item.revision_id))} disabled={busy}>{item.identifier} — {item.title}</button>
             <span className="text-sm">Revision {item.revision} · {item.status}{item.is_template && " · Template"}</span>
+            {item.step_number && item.instruction && <blockquote className="w-full border-l-2 border-slate-300 pl-3 text-sm [overflow-wrap:anywhere]">
+              <span className="font-semibold">Step {item.step_number}. </span>{item.instruction}
+            </blockquote>}
           </li>)}</ul>
         {listing.procedures.length === 0 && <p className="mt-4 text-sm text-slate-600">No matching procedures.</p>}
+        {listing.manuals && <section className="mt-6 border-t border-slate-200 pt-4" aria-label="Approved equipment manuals">
+          <h2 className="font-semibold">Approved equipment manuals</h2>
+          {listing.manuals.length === 0 ? <p className="mt-2 text-sm text-slate-600">No matching approved manuals.</p> :
+            <ul className="mt-2 space-y-2 text-sm">{listing.manuals.map(manual => <li key={manual.revision_id} className="[overflow-wrap:anywhere]">
+              <a className="font-semibold text-teal-900 underline" href={`/api/engineering/revisions/${manual.revision_id}`}>
+                {manual.title} · Revision {manual.revision}
+              </a> <span className="text-slate-600">{manual.file_name}</span>
+            </li>)}</ul>}
+        </section>}
       </section>}
       {form && <section className={panel}>
         <h2 className="text-lg font-bold">{form.revision ? "Edit draft" : "New procedure"}</h2>
@@ -296,15 +311,16 @@ export default function SopWorkspace() {
           {detail.canEdit && <button className={button} onClick={() => edit(revision)} disabled={busy}>Edit draft</button>}
           {detail.canEdit && revision.content.steps.length > 0 && <button className={button} onClick={() => action("submit")} disabled={busy}>Submit for review</button>}
           {detail.canApprove && <button className={button} onClick={() => action("approve")} disabled={busy}>Approve revision</button>}
-          {listing?.role === "admin" && revision.status === "review" && <button className={button} onClick={() => action("reject")} disabled={busy}>Reject revision</button>}
-          {listing?.role === "admin" && revision.status === "approved" && <button className={button} onClick={() => action("publish")} disabled={busy}>Publish revision</button>}
-          {listing?.role === "admin" && revision.status === "published" && <button className={button} onClick={() => action("archive")} disabled={busy}>Archive revision</button>}
+          {adminReview && revision.status === "review" && <button className={button} onClick={() => action("reject")} disabled={busy}>Reject revision</button>}
+          {adminReview && revision.status === "approved" && <button className={button} onClick={() => action("publish")} disabled={busy}>Publish revision</button>}
+          {adminReview && revision.status === "published" && <button className={button} onClick={() => action("archive")} disabled={busy}>Archive revision</button>}
+          {operational && listing?.role === "admin" && <a className={button} href={withQuery("/operations/sop", "", { revision: revision.id })}>Manage revision in SOP Builder</a>}
           {editor && !["draft","review","approved"].includes(revision.status) && <button className={button} onClick={() => action("revise")} disabled={busy}>Start new revision</button>}
           {editor && revision.is_template && <button className={button} onClick={() => edit(undefined, revision)} disabled={busy}>Use template</button>}
           {revision.status === "published" && !detail.acknowledged && <button className={button} onClick={() => action("acknowledge")} disabled={busy}>Acknowledge procedure</button>}
           {detail.acknowledged && <span>Acknowledged</span>}
         </div>
-        {listing?.role === "admin" && ["review", "approved", "published"].includes(revision.status) &&
+        {adminReview && ["review", "approved", "published"].includes(revision.status) &&
           <label className="mt-4 block">Review or publication note <textarea value={reviewNote} maxLength={1200} onChange={event => setReviewNote(event.target.value)} className={control}/></label>}
         {detail.history.length > 0 && <section className="mt-5 space-y-2">
           <h3 className="font-semibold">Revision history</h3>

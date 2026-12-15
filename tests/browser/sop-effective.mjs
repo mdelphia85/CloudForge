@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function verifyEffectiveProjectProcedure(page, origin, reviewer, projectName, capture) {
+export async function verifyEffectiveProjectProcedure(page, origin, reviewerPage, projectName, capture) {
   const header = { Origin: origin };
   await page.goto(origin + "/operations");
   const project = page.getByRole("row").filter({ hasText: projectName });
@@ -28,8 +28,18 @@ export async function verifyEffectiveProjectProcedure(page, origin, reviewer, pr
     assert.equal(response.status(), 200, await response.text());
   };
   await change(page.request, "submit", 1);
-  await change(reviewer, "approve", 2);
-  await change(reviewer, "publish", 3);
+  await change(reviewerPage.request, "approve", 2);
+  await change(reviewerPage.request, "publish", 3);
+  const reviewScope = new URLSearchParams(scope);
+  reviewScope.set("revision", revisionId);
+  await reviewerPage.goto(`${origin}/operations/sop?${reviewScope}`);
+  const manage = reviewerPage.getByRole("link", { name: "Manage revision in SOP Builder", exact: true });
+  await manage.waitFor();
+  const archive = reviewerPage.getByRole("button", { name: "Archive revision", exact: true });
+  assert.equal(await archive.count(), 0);
+  await manage.click();
+  await reviewerPage.getByRole("heading", { name: "SOP Builder", exact: true }).waitFor();
+  await archive.waitFor();
   await page.reload();
   await procedure.click();
   await step.waitFor();
@@ -45,7 +55,7 @@ export async function verifyEffectiveProjectProcedure(page, origin, reviewer, pr
   await procedure.click();
   await step.waitFor();
   await capture?.(procedure);
-  await change(reviewer, "archive", 4);
+  await change(reviewerPage.request, "archive", 4);
   assert.equal((await page.request.get(api + "?" + scope)).status(), 404);
   await page.reload();
   await list.getByText("No matching procedures.", { exact: true }).waitFor();

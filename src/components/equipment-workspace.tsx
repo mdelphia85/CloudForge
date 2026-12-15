@@ -133,6 +133,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
   const [selectedTagId, setSelectedTagId] = useState("");
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState("");
   const [workDescription, setWorkDescription] = useState("");
+  const [dictationPending, setDictationPending] = useState(false);
   const [workOrderDetail, setWorkOrderDetail] = useState<Row | null>(null);
   const [windowDays, setWindowDays] = useState(30);
   const [simulationMode, setSimulationMode] = useState("normal");
@@ -948,6 +949,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
         <Panel title="Maintenance work orders">
           {canManage && <form className="grid gap-3 md:grid-cols-2" onSubmit={event => {
             event.preventDefault();
+            if (dictationPending) return;
             const form = event.currentTarget;
             const values = formValues(form);
             const checklist = String(values.checklist ?? "").split(/\r?\n/).map((label) => label.trim()).filter(Boolean).map((label) => ({ label, required: true }));
@@ -972,10 +974,11 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
             <div className="space-y-2 md:col-span-2">
               <label className="block text-xs font-semibold">Description<textarea name="description" rows={3} maxLength={2000}
                 className="mt-1 w-full rounded-md border px-2 py-2 text-sm" value={workDescription} onChange={event => setWorkDescription(event.target.value)} /></label>
-              <LocalDictation disabled={busy} onTranscript={text => setWorkDescription(current => [current.trim(),text].filter(Boolean).join(" ").slice(0,2000))} />
+              <LocalDictation disabled={busy} onCaptureChange={setDictationPending}
+                onTranscript={text => setWorkDescription(current => [current.trim(),text].filter(Boolean).join(" ").slice(0,2000))} />
             </div>
             <label className="text-xs font-semibold md:col-span-2">Checklist (one step per line)<textarea name="checklist" rows={2} className="mt-1 w-full rounded-md border px-2 py-2 text-sm"/></label>
-            <div className="md:col-span-2"><Button type="submit" disabled={busy}>Create work order</Button></div>
+            <div className="md:col-span-2"><Button type="submit" disabled={busy || dictationPending}>Create work order</Button></div>
           </form>}
           <div className="mt-5">
             <label className="text-xs font-semibold">Open a work order<select value={selectedWorkOrderId} onChange={(event) => setSelectedWorkOrderId(event.target.value)}

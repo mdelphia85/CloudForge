@@ -4,13 +4,14 @@ import { useMemo, useState, type FormEvent } from "react";
 import { FileCode2, FilePenLine, Plus, UploadCloud, X } from "lucide-react";
 
 type Row = Record<string, unknown>;
-type Kind = "plc" | "hmi" | "electrical_schematic" | "mechanical_schematic";
+type Kind = "plc" | "hmi" | "electrical_schematic" | "mechanical_schematic" | "manual";
 
 const CATEGORY_ACTIONS: { kind: Kind; label: string; title: string }[] = [
   { kind: "plc", label: "Upload PLC Code", title: "PLC Code" },
   { kind: "hmi", label: "Upload HMI Code", title: "HMI Code" },
   { kind: "electrical_schematic", label: "Upload Electrical Schematics", title: "Electrical Schematics" },
   { kind: "mechanical_schematic", label: "Upload Mechanical Schematics", title: "Mechanical Schematics" },
+  { kind: "manual", label: "Upload Equipment Manual", title: "Equipment Manual" },
 ];
 
 async function post(url: string, body: BodyInit, headers?: HeadersInit): Promise<Record<string, unknown>> {
@@ -106,7 +107,7 @@ export default function EngineeringUploadPanel({
     <div>
       <h2 className="text-lg font-bold">Engineering File Uploads</h2>
       <p className="text-sm text-slate-500 mt-1">
-        Upload actual PLC/HMI project files or electrical/mechanical drawings. Files are stored unchanged with controlled revisions.
+        Upload PLC/HMI project files, drawings and equipment manuals. CloudForge preserves the original files and tracks revisions.
       </p>
     </div>
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -199,9 +200,9 @@ export default function EngineeringUploadPanel({
       </form>}
 
       <form onSubmit={(event) => void uploadInitialFile(event)} className="grid md:grid-cols-2 gap-4">
-        <label className="block text-sm font-semibold">Program / Drawing Title *
+        <label className="block text-sm font-semibold">{kind === "manual" ? "Manual title *" : "Program / Drawing Title *"}
           <input name="title" required minLength={2} maxLength={200} className={inputClass}
-            placeholder={kind === "plc" ? "Sanding Robot PLC Program" :
+            placeholder={kind === "manual" ? "Equipment operator manual" : kind === "plc" ? "Sanding Robot PLC Program" :
               kind === "hmi" ? "Sanding Robot HMI Project" :
                 kind === "electrical_schematic" ? "Sanding Robot Electrical Schematics" : "Sanding Robot Mechanical Schematics"}/>
         </label>

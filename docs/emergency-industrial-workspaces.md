@@ -22,6 +22,16 @@ Open **SOP Builder**. Operators and administrators create a procedure, save a dr
 
 Open **Published procedures** from a project, production job, engineering document, Field Service job or maintenance work order. In the equipment register, open **Equipment procedures**. These views show the effective published revision for the selected record. Work orders also include general procedures for their equipment. List, detail, attachment, export and acknowledgement requests recheck access to the originating record. If a linked revision has since been archived or superseded, reopen the current procedure list. Use SOP Builder for drafting and review.
 
+In **Equipment procedures**, enter text from a procedure title or step.
+A match within a step displays the exact text with its step number and
+published revision. Operators and administrators can also find approved
+equipment manuals by title or filename and download the cited revision.
+To add a manual, choose **Upload Equipment Manual** in the engineering
+library, select the equipment, then submit the new draft for approval.
+The download rechecks authorization and file integrity. Search works
+locally and covers manual titles and filenames. Open the cited manual to
+read its full contents.
+
 Viewers need a current assignment to open procedures linked to a
 maintenance or Field Service job. Procedures linked only to equipment
 use the same assignment rules as the equipment register. This rule also
