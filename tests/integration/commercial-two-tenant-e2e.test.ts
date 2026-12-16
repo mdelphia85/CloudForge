@@ -141,6 +141,15 @@ const resourceGet=(resource:string,cookie:string)=>
     cookie,path:"/api/operations/"+resource,
   });
 
+function delayedRequest(path: string, method: string, cookie: string, body: object, beforeBody: () => Promise<unknown>) {
+  const request = new Request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie } });
+  vi.spyOn(request, "text").mockImplementationOnce(async () => {
+    await beforeBody();
+    return JSON.stringify(body);
+  });
+  return request;
+}
+
 async function whileFileIsScanning(request: () => Promise<Response>, changeAccess: () => Promise<unknown>) {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -1250,14 +1259,6 @@ it("requires current staff authority and entitlement when an SOP mutation starts
     steps: [{ instruction: "Record the fixture result." }],
   };
   const { rows: [operator] } = await db.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [a.operator.email]);
-  function delayedRequest(path: string, method: string, cookie: string, body: object, beforeBody: () => Promise<unknown>) {
-    const request = new Request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie } });
-    vi.spyOn(request, "text").mockImplementationOnce(async () => {
-      await beforeBody();
-      return JSON.stringify(body);
-    });
-    return request;
-  }
   const setOperatorRole = async (role: "viewer" | "operator") => {
     const result = await db.query("UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2", [aOrg, operator.id, role]);
     expect(result.rowCount).toBe(1);
@@ -1680,6 +1681,73 @@ it("persists the customer, facility, contact, opportunity and activity lifecycle
   expect((await list(a.admin.cookie, "?status=archived")).body.customers).toMatchObject([{ id, status: "archived" }]);
   expect((await read(id, a.admin.cookie)).body.history.map((event: { action: string }) => event.action)).toContain("customer.archived");
   expect((await testPool().query("SELECT status,version FROM customers WHERE organization_id=$1 AND id=$2", [aOrg,id])).rows).toEqual([{status:"archived",version:4}]);
+});
+
+it("requires current staff authority and entitlement when a customer management mutation starts", async () => {
+  const db = testPool();
+  const path = "/api/customers";
+  const customer = { code: "CRM-CURRENT-AUTHORITY", company_name: "Synthetic customer", status: "active" };
+  const { rows: [operator] } = await db.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [a.operator.email]);
+  const setRole = async (role: "viewer" | "operator") => {
+    const result = await db.query("UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2", [aOrg, operator.id, role]);
+    expect(result.rowCount).toBe(1);
+  };
+  try {
+    const denied = await customers.POST(delayedRequest(path, "POST", a.operator.cookie, customer, () => setRole("viewer")));
+    expect(denied.status).toBe(403);
+    expect((await db.query("SELECT id FROM customers WHERE organization_id=$1 AND code=$2", [aOrg, customer.code])).rowCount).toBe(0);
+  } finally {
+    await setRole("operator");
+  }
+  const created = await call(customers.POST, { path, method: "POST", cookie: a.operator.cookie, body: customer });
+  expect(created.status).toBe(201);
+  const id = String(created.body.id);
+  const customerPath = path + "/" + id;
+  const params = { params: Promise.resolve({ id }) };
+  const archive = { action: "archive", version: 1 };
+  let replacement: string | undefined;
+  try {
+    const denied = await customerDetail.PATCH(delayedRequest(customerPath, "PATCH", a.admin.cookie, archive, async () => {
+      replacement = await license(aOrg, 3, ["equipment"], 7_000);
+    }), params);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ code: "MODULE_NOT_LICENSED" });
+  } finally {
+    if (replacement) await db.query("DELETE FROM organization_licenses WHERE license_id=$1", [replacement]);
+  }
+  const currentState = () => db.query("SELECT status,version FROM customers WHERE id=$1", [id]);
+  expect((await currentState()).rows).toEqual([{ status: "active", version: 1 }]);
+  const portalEmails = ["authority-portal-a@example.test", "authority-portal-b@example.test"];
+  const setAdminRole = (role: "admin" | "operator") =>
+    db.query("UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2", [aOrg, a.admin.id, role]);
+  const portalInvite = (email: string) => ({ action: "portal_invite", email });
+  const invitations = () => db.query("SELECT email FROM organization_invitations WHERE organization_id=$1 AND email=ANY($2::text[])", [aOrg, portalEmails]);
+  const singleAvailableSeat = await license(aOrg, 4, undefined, 8000);
+  try {
+    const denied = await customerDetail.PATCH(
+      delayedRequest(customerPath, "PATCH", a.admin.cookie, portalInvite(portalEmails[0]), () => setAdminRole("operator")), params,
+    );
+    expect(denied.status).toBe(403);
+    expect((await invitations()).rowCount).toBe(0);
+    await setAdminRole("admin");
+    const attempts = await Promise.all(portalEmails.map(email => call(request => customerDetail.PATCH(request, params), {
+      path: customerPath, method: "PATCH", cookie: a.admin.cookie, body: portalInvite(email),
+    })));
+    expect(attempts.map(attempt => attempt.status).sort()).toEqual([201, 409]);
+    expect(attempts.find(attempt => attempt.status === 409)?.body.code).toBe("SEAT_CAPACITY_RESERVED");
+    expect((await invitations()).rowCount).toBe(1);
+  } finally {
+    await setAdminRole("admin");
+    await db.query("UPDATE organization_invitations SET revoked_at=now() WHERE organization_id=$1 AND email=ANY($2::text[])", [aOrg, portalEmails]);
+    await db.query("DELETE FROM organization_licenses WHERE license_id=$1", [singleAvailableSeat]);
+  }
+  const archives = () => db.query("SELECT actor_user_id FROM audit_events WHERE entity_id=$1 AND action='customer.archived'", [id]);
+  expect((await archives()).rows).toEqual([]);
+  expect((await call(request => customerDetail.PATCH(request, params), {
+    path: customerPath, method: "PATCH", cookie: a.admin.cookie, body: archive,
+  })).status).toBe(200);
+  expect((await currentState()).rows).toEqual([{ status: "archived", version: 2 }]);
+  expect((await archives()).rows).toEqual([{ actor_user_id: a.admin.id }]);
 });
 
 it("links CRM to existing equipment and projects without assigning an asset to another customer's project", async () => {

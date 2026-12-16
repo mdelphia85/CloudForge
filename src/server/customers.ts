@@ -7,6 +7,7 @@ import { endCustomerPortalSessions, listPortalAccounts, setPortalAccountAccess }
 import { HttpError } from "@/server/errors";
 import { requireLicensedModule, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { audit, optionalText, parseDate, requireOperationsRole, requireUuid, shortText } from "@/server/phase4/shared";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 
 const statuses = ["prospective", "active", "inactive", "archived"] as const;
 const stages = ["lead", "contact", "qualified", "discovery", "demonstration", "proposal", "negotiation", "won", "lost"] as const;
@@ -129,10 +130,12 @@ export async function listCustomers(user: AuthenticatedUser, search: URLSearchPa
   return { customers: rows.slice(0, 50), next: rows.length > 50 ? rows[49].code : null, canEdit, isAdmin: user.role === "admin" };
 }
 
-export async function createCustomer(user: AuthenticatedUser, body: Body) {
-  requireOperationsRole(user);
+export async function createCustomer(request: Request, initialUser: AuthenticatedUser, body: Body) {
+  requireOperationsRole(initialUser);
   const fields = customerFields(body);
   return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, initialUser, "crm");
+    requireOperationsRole(user);
     await activeMember(client, user, fields.owner_user_id);
     const result = await insert(client, "customers", { organization_id: user.organizationId, code: code(body.code), ...fields, created_by: user.id });
     const id = result.rows[0].id;
@@ -358,9 +361,11 @@ async function linkRecord(client: PoolClient, user: AuthenticatedUser, customerI
   return { id };
 }
 
-export async function changeCustomer(user: AuthenticatedUser, id: string, body: Body) {
-  requireOperationsRole(user);
+export async function changeCustomer(request: Request, initialUser: AuthenticatedUser, id: string, body: Body) {
+  requireOperationsRole(initialUser);
   return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, initialUser, "crm");
+    requireOperationsRole(user);
     const record = await customer(client, user, id, true);
     if (record.status === "archived") throw new HttpError(409, "CUSTOMER_ARCHIVED", "This customer is archived.");
     switch (body.action) {

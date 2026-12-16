@@ -83,15 +83,18 @@ export async function requireLicensedModule(
   return { claims,status };
 }
 
-export async function requireAvailableSeat(client: PoolClient, organizationId: string): Promise<void> {
-  // Lock the organization row first in the caller transaction to serialize
-  // concurrent invitation acceptances and prevent seat-limit races.
+export async function lockOrganizationSeatAllocation(client: PoolClient, organizationId: string): Promise<void> {
   const organization = await client.query(
     "SELECT id FROM organizations WHERE id=$1 AND status='active' FOR UPDATE",
     [organizationId],
   );
   if (!organization.rowCount) throw new HttpError(403,"ORGANIZATION_SUSPENDED",
     "This organization is not active.");
+}
+
+export async function requireAvailableSeat(client: PoolClient, organizationId: string): Promise<void> {
+  // Serialize concurrent invitation acceptances and seat-limit checks.
+  await lockOrganizationSeatAllocation(client, organizationId);
   const {claims,status,seats} = await requireValidatedOrganizationLicense(client,organizationId);
   if (status !== "active") {
     throw new HttpError(402,"RENEW_LICENSE",

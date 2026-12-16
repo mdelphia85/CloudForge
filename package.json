@@ -37,6 +37,8 @@
     "@typescript-eslint/typescript-estree": {
       "minimatch": "11.0.10"
     },
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "semver@6": "6.3.2",
+    "semver@7": "7.8.6"
   }
 }

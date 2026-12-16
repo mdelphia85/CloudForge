@@ -17,11 +17,11 @@ export const PATCH = withOrganizationRoute(async (request, { params }: Context) 
     const id = requireUuid((await params).id, "Customer");
     const input = await readJson(request);
     if (input.action === "portal_invite") {
-      const invite = await invitePortalAccount(user,id,input.email);
+      const invite = await invitePortalAccount(request, user, id, input.email);
       const origin = process.env.APP_ORIGIN ?? new URL(request.url).origin;
       return Response.json({ inviteLink: origin + "/join#token=" + encodeURIComponent(invite.token), expiresAt: invite.expiresAt },{ status:201 });
     }
-    return Response.json(await changeCustomer(user,id,input));
+    return Response.json(await changeCustomer(request, user, id, input));
   } catch (error) {
     throw operationsError(error);
   }

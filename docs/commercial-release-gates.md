@@ -3240,3 +3240,82 @@ verified the effective published procedure from its project, protected
 the draft and archived revisions, inspected layout at all seven widths,
 and reconciled the final revision states in PostgreSQL.
 Full SOP and Issue #26 qualification remain open.
+
+### Matched prepared-read replica comparison
+
+Qualification-only commit `f10a04a055678d20ae9d4da592a91c369ff3db17`
+changed only the workflow and its evidence checker relative to
+`01cd34288e8c8e31d5a4f71a8b7879aad956dfda`. The job built the exact
+qualification commit and used a four-vCPU Intel Xeon 6975P-C standard
+Linux runner, PostgreSQL 18.7, two synthetic tenants, and ten total
+application connections. It alternated one and two replicas and reversed
+the order for each repeat. Both used prepared authorization reads and
+the same measured workload.
+
+| Clients | One replica P95, repeats | Two replicas P95, repeats |
+| ---: | ---: | ---: |
+| 50 | 105 / 106 ms | 120 / 122 ms |
+| 100 | 204 / 203 ms | 262 / 258 ms |
+| 200 | 399 / 395 ms | 363 / 373 ms |
+
+Both topologies met the 500 ms P95 objective in every measured window.
+Every window had zero unexpected errors and reconciled both tenants.
+At 200 clients, two replicas handled 718.22–722.69 requests/s with
+P99 of 472–476 ms. One replica handled 614.41–619.50 requests/s with
+P99 of 532–535 ms. The checker requires exact-SHA, profile and
+reconciliation evidence and fails when no topology meets the objective
+in all required windows. The earlier AMD EPYC 9V74 results and this
+Intel comparison apply to their tested hosts and application sources.
+The final exact-candidate capacity and sustained customer capacity
+decisions remain open.
+[Matched hosted run](https://github.com/mdelphia85/CloudForge/actions/runs/49739409886)
+
+### Exact SOP correction verification and dependency findings
+
+All five exact-SHA CI jobs passed on
+`7d645f169b0d0285508721352fdb81cbcc60603e`. The principal suites recorded
+68 unit, 232 PostgreSQL, six gateway and six antivirus archive passes
+with zero failures or skipped cases. The hosted role, scanner recovery,
+offline activation and renewal, isolated installation and restore
+checks passed. A separate native synthetic restore on the same source
+rejected an unrelated recovery key and truncated ciphertext. It
+restored the active license, the effective SOP and sole independent
+approval, the later draft, and linked business records. The native
+fixture recorded 238 ms to archive and 6,166 ms to an authenticated
+business read.
+[Exact candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/49740665357)
+[Branding evidence](https://github.com/mdelphia85/CloudForge/actions/runs/49740665357/artifacts/16972866287)
+
+The dependency audits returned zero findings within their scope. Trivy
+reported two medium-severity instances of CVE-2026-137201 in the final
+application image for `semver` 6.3.1 and 7.8.5. The final PostgreSQL and
+ClamAV scans reported zero findings. The application findings remain
+recorded against the tested image and require a patched image rescan.
+[Final image scan logs](https://github.com/mdelphia85/CloudForge/actions/runs/49740665357/job/153228303433)
+
+### CRM write authorization and release lockfile correction
+
+Customer creation, edits, contact and quote actions, account archival
+and portal grant administration use the current staff session, CRM
+entitlement and membership role inside the mutation transaction.
+Portal invitations use the same current authorization and acquire the
+organization seat lock before validation. In the restricted-role
+PostgreSQL fixture, demotion and replacement licensing blocked
+in-flight mutations. Two concurrent authorized invitations competing for
+one available seat returned one invitation and one capacity denial.
+The authorized customer archive recorded one audit event.
+
+The creation regression reproduced the stale authority defect on
+`7d645f169b0d0285508721352fdb81cbcc60603e`. With the correction, three
+targeted CRM, SOP and invitation tests and the full native PostgreSQL
+18.7 suite passed. The full suite ran 230 tests successfully across
+29 files, with three live-scanner-only checks reserved for hosted CI.
+Lint, type checking, the 68 unit cases and a standalone build passed.
+The scoped Semgrep security-audit scan reported zero findings from 22
+rules applied to 188 application source files, with approximately
+99.9 percent parsed.
+
+The application lockfile now resolves the affected major versions to
+`semver` 6.3.2 and 7.8.6. This preserves the major versions required by
+the application and tooling. Exact rebuilt-image scanning is required to
+verify remediation of the recorded CVE.

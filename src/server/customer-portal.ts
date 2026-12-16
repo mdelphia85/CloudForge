@@ -7,9 +7,10 @@ import { inTransaction } from "@/server/db";
 import { diagnosticsUsesTrustedTransport } from "@/server/diagnostics";
 import { scanEngineeringFile, validateEngineeringFileIntegrity } from "@/server/engineering-file-security";
 import { HttpError } from "@/server/errors";
-import { requireValidatedOrganizationLicense } from "@/server/license-entitlements";
+import { lockOrganizationSeatAllocation, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { issueOrganizationInvitation } from "@/server/organization-invitations";
 import { audit, idempotencyKey, optionalText, requireUuid, shortText } from "@/server/phase4/shared";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 
 async function requirePortalGrant(client: PoolClient, user: AuthenticatedUser) {
   if (!user.customerPortal || user.role !== "viewer") throw new HttpError(403,"PORTAL_FORBIDDEN","Customer access is unavailable.");
@@ -244,9 +245,15 @@ export async function submitPortalRequest(user: AuthenticatedUser, body: Record<
   });
 }
 
-export async function invitePortalAccount(user: AuthenticatedUser, customerId: string, email: unknown) {
-  requireRole(user,"admin");
-  return inTransaction(client => issueOrganizationInvitation(client,user.organizationId,email,"viewer",user.id,customerId));
+export async function invitePortalAccount(request: Request, initialUser: AuthenticatedUser, customerId: string, email: unknown) {
+  requireRole(initialUser, "admin");
+  return inTransaction(async client => {
+    // Take the allocation lock before authorization takes a shared organization lock.
+    await lockOrganizationSeatAllocation(client, initialUser.organizationId);
+    const user = await revalidateStaffOperation(client, request, initialUser, "crm");
+    requireRole(user, "admin");
+    return issueOrganizationInvitation(client, user.organizationId, email, "viewer", user.id, customerId);
+  });
 }
 
 export async function listPortalAccounts(client: PoolClient, user: AuthenticatedUser, customerId: string) {
