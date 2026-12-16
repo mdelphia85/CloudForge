@@ -3155,3 +3155,88 @@ the installed version and rescans the built image. The updated image
 requires exact-commit verification. Historical rollback-fixture dependency
 findings retain their own evidence.
 [Image scan and provenance](https://github.com/mdelphia85/CloudForge/actions/runs/49610965819/artifacts/16912968422)
+
+### Patched PostgreSQL candidate and two-hour endurance
+
+All five required jobs passed on
+`01cd34288e8c8e31d5a4f71a8b7879aad956dfda`. The principal suites passed
+68 unit, 231 PostgreSQL, six gateway and six antivirus archive tests
+with zero failures or skips. The final PostgreSQL image contained
+`krb5-libs` 1.22.4-r0. Its scan cleared the preceding seven Kerberos
+records. The application and gateway dependency audits and all three
+final image scans reported zero findings within their scope. The
+hosted browser, offline installation and restart, manifest verification
+and encrypted restorations passed. The fresh and predecessor restore
+fixtures reached authenticated reads in 4,843 and 3,538 ms.
+The downloaded branding archive contains 273 valid PNGs across 39
+scenes, with 39 screenshots at each of the seven supported widths. The
+review sampled authentication, artwork fallback, navigation, CRM,
+customer portal, reports, purchasing, Field Service and emergency
+workspaces at 320 and 1440 pixels. Manual accessibility and owner
+visual acceptance remain open.
+[Exact required CI](https://github.com/mdelphia85/CloudForge/actions/runs/49613713252)
+[Branding artifact](https://github.com/mdelphia85/CloudForge/actions/runs/49613713252/artifacts/16915871551)
+[Image inventories](https://github.com/mdelphia85/CloudForge/actions/runs/49613713252/artifacts/16916365072)
+
+On the same SHA, the standard four-vCPU AMD EPYC 9V74 Linux runner
+completed the representative endurance workload with one standalone
+replica, PostgreSQL 18.7, ten pooled app connections, prepared
+authorization reads and 50 concurrent clients. Both synthetic tenants
+reconciled stock, calendar and controlled maintenance work, CRM activity
+and report receipts. Both sessions remained usable after the measured
+application restart.
+
+| Measured seconds | Requests | Requests/s | P50 | P95 | P99 | Unexpected errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 7,200.307 | 3,093,988 | 429.70 | 109 ms | 164 ms | 365 ms | 0 |
+
+Expected outcomes included 3,824 access denials and 1,912 replays.
+Each tenant reconciled 478 stock units, 478 controlled work requests,
+478 CRM activities, 478 report receipts and one scheduled work order.
+[Exact endurance logs](https://github.com/mdelphia85/CloudForge/actions/runs/49614377872/job/152798749551)
+
+The two exact-SHA short-run capacity attempts reported the following
+prepared one-replica results on the AMD EPYC 9V74 runner. Both expected
+tenant reconciliations and the unexpected-error criterion passed.
+
+| Clients | Attempt 1 P95, repeats | Attempt 2 P95, repeats |
+| ---: | ---: | ---: |
+| 50 | 160 / 186 ms | 249 / 350 ms |
+| 100 | 342 / 396 ms | 455 / 516 ms |
+| 200 | 627 / 592 ms | 1,123 / 869 ms |
+
+The reported 50-client endurance passed. The 500 ms representative
+capacity objective remains open. At 200 clients, the second attempt
+recorded up to 190 waiting acquisitions and a peak sampled acquisition
+P95 of 875 ms. The same samples showed zero PostgreSQL lock waiters.
+Supported customer topology, repeatable 200-client capacity and broader
+software and customer-site qualification remain open.
+[First exact capacity attempt](https://github.com/mdelphia85/CloudForge/actions/runs/49614049784/attempts/1)
+[Repeat exact capacity attempt](https://github.com/mdelphia85/CloudForge/actions/runs/49614049784/attempts/2)
+
+### SOP authorization at mutation time
+
+SOP creation and revision changes now check the current staff session,
+organization membership, role and Engineering entitlement in the same
+transaction that writes the revision and its audit event. These routes
+use the same authorization helper as SOP attachments. This protects
+creation, review, publication, archival and acknowledgement when
+authorization changes while a request is in flight.
+
+The restricted-role PostgreSQL regression pauses an authorized request
+as its body is read, then commits an operator demotion, an expired
+reviewer session or a replacement license without Engineering. Each
+request is denied and the persisted draft or approval state and audit
+history remain correct. An injected approval-audit failure rolls back
+the state change. Two competing retries then yield one approval, one
+stale-version conflict and a single approval audit. The independent
+reviewer publishes the approved revision. The creation regression failed
+against `01cd34288e8c8e31d5a4f71a8b7879aad956dfda` and passed with the
+correction. Logs are preserved in the qualification evidence directory.
+The native PostgreSQL 18.7 run passed 229 tests across 29 files. Three
+live-scanner cases are covered by hosted CI. Lint, type checking, all 68
+unit tests and a local standalone production build passed. Chromium
+verified the effective published procedure from its project, protected
+the draft and archived revisions, inspected layout at all seven widths,
+and reconciled the final revision states in PostgreSQL.
+Full SOP and Issue #26 qualification remain open.

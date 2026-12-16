@@ -21,7 +21,7 @@ export const PATCH = withOrganizationRoute(async (request, context: Context) => 
   requireSameOrigin(request);
   try {
     return Response.json(await changeSop(
-      await requireUser(request), requireUuid((await context.params).id), await readJson(request), new URL(request.url).searchParams,
+      request, await requireUser(request), requireUuid((await context.params).id), await readJson(request),
     ));
   } catch (error) {
     throw operationsError(error);

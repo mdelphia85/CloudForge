@@ -1242,6 +1242,96 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect(events.rows.filter(row=>row.action==="sop.acknowledged")).toHaveLength(1);
 });
 
+it("requires current staff authority and entitlement when an SOP mutation starts", async () => {
+  const db = testPool();
+  const draft = {
+    identifier: "SOP-CURRENT-AUTHORITY",
+    title: "Synthetic review procedure",
+    steps: [{ instruction: "Record the fixture result." }],
+  };
+  const { rows: [operator] } = await db.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [a.operator.email]);
+  function delayedRequest(path: string, method: string, cookie: string, body: object, beforeBody: () => Promise<unknown>) {
+    const request = new Request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie } });
+    vi.spyOn(request, "text").mockImplementationOnce(async () => {
+      await beforeBody();
+      return JSON.stringify(body);
+    });
+    return request;
+  }
+  const setOperatorRole = async (role: "viewer" | "operator") => {
+    const result = await db.query("UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2", [aOrg, operator.id, role]);
+    expect(result.rowCount).toBe(1);
+  };
+  try {
+    const demoted = await sop.POST(delayedRequest("/api/sop", "POST", a.operator.cookie, draft, () => setOperatorRole("viewer")));
+    expect(demoted.status).toBe(403);
+    expect((await db.query("SELECT id FROM sop_procedures WHERE organization_id=$1 AND identifier=$2", [aOrg, draft.identifier])).rows).toEqual([]);
+  } finally {
+    await setOperatorRole("operator");
+  }
+  const created = await call(sop.POST, { path: "/api/sop", method: "POST", cookie: a.operator.cookie, body: draft });
+  expect(created.status).toBe(201);
+  const id = String(created.body.revisionId);
+  const path = "/api/sop/" + id;
+  const params = { params: Promise.resolve({ id }) };
+  const transition = (cookie: string, action: string, editVersion: number) => call(
+    request => sopRevision.PATCH(request, params), { path, method: "PATCH", cookie, body: { action, editVersion } },
+  );
+  expect((await transition(a.operator.cookie, "submit", 1)).status).toBe(200);
+  const approval = { action: "approve", editVersion: 2 };
+  const adminToken = hashToken(a.admin.cookie.split("=")[1]);
+  const { rows: [adminSession] } = await db.query<{ expires_at: Date }>("SELECT expires_at FROM sessions WHERE token_hash=$1", [adminToken]);
+  try {
+    const expired = await sopRevision.PATCH(delayedRequest(path, "PATCH", a.admin.cookie, approval, () =>
+      db.query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", [adminToken])), params);
+    expect(expired.status).toBe(401);
+  } finally {
+    await db.query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1", [adminToken, adminSession.expires_at]);
+  }
+  let replacement: string | undefined;
+  try {
+    const unlicensed = await sopRevision.PATCH(delayedRequest(path, "PATCH", a.admin.cookie, approval, async () => {
+      replacement = await license(aOrg, 3, ["equipment"], 7_000);
+    }), params);
+    expect(unlicensed.status).toBe(403);
+    expect(await unlicensed.json()).toMatchObject({ code: "MODULE_NOT_LICENSED" });
+  } finally {
+    if (replacement) await db.query("DELETE FROM organization_licenses WHERE license_id=$1", [replacement]);
+  }
+  expect((await db.query("SELECT status,edit_version FROM sop_revisions WHERE id=$1", [id])).rows)
+    .toEqual([{ status: "review", edit_version: 2 }]);
+  const approvals = () => db.query("SELECT actor_user_id FROM audit_events WHERE entity_id=$1 AND action='sop.approve'", [created.body.id]);
+  expect((await approvals()).rows).toEqual([]);
+  await db.query(`
+    CREATE FUNCTION fixture_interrupt_sop_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.action='sop.approve' AND NEW.entity_type='sop_procedure' THEN
+        RAISE EXCEPTION 'Synthetic SOP audit write interruption';
+      END IF;
+      RETURN NEW;
+    END; $$;
+    CREATE TRIGGER fixture_interrupt_sop_approval BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION fixture_interrupt_sop_approval();
+  `);
+  try {
+    expect((await transition(a.admin.cookie, "approve", 2)).status).toBe(500);
+    expect((await approvals()).rows).toEqual([]);
+    expect((await db.query("SELECT status,edit_version FROM sop_revisions WHERE id=$1", [id])).rows)
+      .toEqual([{ status: "review", edit_version: 2 }]);
+  } finally {
+    await db.query(`
+      DROP TRIGGER fixture_interrupt_sop_approval ON audit_events;
+      DROP FUNCTION fixture_interrupt_sop_approval();
+    `);
+  }
+  const retries = await Promise.all([transition(a.admin.cookie, "approve", 2), transition(a.admin.cookie, "approve", 2)]);
+  expect(retries.map(response => response.status).sort()).toEqual([200, 409]);
+  expect((await transition(a.admin.cookie, "publish", 3)).status).toBe(200);
+  expect((await approvals()).rows).toEqual([{ actor_user_id: a.admin.id }]);
+  expect((await db.query("SELECT status,edit_version FROM sop_revisions WHERE id=$1", [id])).rows)
+    .toEqual([{ status: "published", edit_version: 4 }]);
+});
+
 it("previews preventive maintenance checklist suggestions from effective equipment procedures and saves only after review", async () => {
   const createAsset = (tag: string) => call(request => resources.POST(request, { params: Promise.resolve({resource:"assets"}) }), {
     path:"/api/operations/assets", method:"POST", cookie:a.admin.cookie,

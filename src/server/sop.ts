@@ -268,11 +268,13 @@ export async function listSops(user: AuthenticatedUser, search: URLSearchParams)
   });
 }
 
-export async function createSop(user: AuthenticatedUser, body: Record<string, unknown>) {
-  requireRole(user, "admin", "operator");
+export async function createSop(request: Request, initialUser: AuthenticatedUser, body: Record<string, unknown>) {
+  requireRole(initialUser, "admin", "operator");
   const identifier = shortText(body.identifier, "Procedure identifier", 60).toUpperCase();
   const input = draftInput(body);
   return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, initialUser, "engineering");
+    requireRole(user, "admin", "operator");
     await validateLinks(client, user, input);
     const procedure = await client.query<{ id: string }>(
       "INSERT INTO sop_procedures (organization_id,identifier) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id",
@@ -333,10 +335,11 @@ export async function getSop(user: AuthenticatedUser, id: string, search: URLSea
   });
 }
 
-export async function changeSop(user: AuthenticatedUser, id: string, body: Record<string, unknown>, search: URLSearchParams) {
+export async function changeSop(request: Request, initialUser: AuthenticatedUser, id: string, body: Record<string, unknown>) {
   return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, initialUser, "engineering");
     const { action } = body;
-    const scope = await operationalScope(client, user, search);
+    const scope = await operationalScope(client, user, new URL(request.url).searchParams);
     if (scope && action !== "acknowledge") {
       throw new HttpError(403, "SOP_OPERATIONAL_READ_ONLY", "Use SOP Builder to change a procedure.");
     }

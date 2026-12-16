@@ -10,7 +10,7 @@ export const GET = withOrganizationRoute(async request =>
 export const POST = withOrganizationRoute(async request => {
   requireSameOrigin(request);
   try {
-    return Response.json(await createSop(await requireUser(request), await readJson(request)), { status: 201 });
+    return Response.json(await createSop(request, await requireUser(request), await readJson(request)), { status: 201 });
   } catch (error) {
     throw operationsError(error);
   }
