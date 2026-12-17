@@ -116,8 +116,9 @@ export function parseMovementInput(
 }
 
 export async function listInventory(user: AuthenticatedUser): Promise<InventoryItem[]> {
-  const result = await getPool().query<InventoryItem>(
-    `SELECT i.sku, i.name, i.category, s.location, s.bin,
+  const result = await getPool().query<InventoryItem>({
+    name: process.env.DATABASE_PREPARE_READS === "true" ? "cloudforge-inventory-list" : undefined,
+    text: `SELECT i.sku, i.name, i.category, s.location, s.bin,
             s.on_hand::text AS "onHand", i.reorder_point::text AS reorder, i.unit,
             i.auto_reorder_enabled AS "autoReorderEnabled",
             i.auto_reorder_quantity::text AS "autoReorderQuantity",
@@ -130,8 +131,8 @@ export async function listInventory(user: AuthenticatedUser): Promise<InventoryI
        JOIN inventory_items i ON i.id = s.item_id
       WHERE i.organization_id=$1 AND s.organization_id=$1
       ORDER BY i.name, s.location, s.bin`,
-    [user.organizationId],
-  );
+    values: [user.organizationId],
+  });
   return result.rows;
 }
 

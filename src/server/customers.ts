@@ -121,11 +121,12 @@ export async function listCustomers(user: AuthenticatedUser, search: URLSearchPa
   requireOperationsRole(user);
   const filters = directoryFilters(user.organizationId, search);
   const after = search.get("after");
-  const rows = (await getPool().query<{ code: string }>(
-    `SELECT id,code,company_name,legal_name,status,industry FROM customers WHERE ${directoryScope}
+  const rows = (await getPool().query<{ code: string }>({
+    name: process.env.DATABASE_PREPARE_READS === "true" ? "cloudforge-customer-directory-list" : undefined,
+    text: `SELECT id,code,company_name,legal_name,status,industry FROM customers WHERE ${directoryScope}
       AND ($4::text IS NULL OR code>$4) ORDER BY code LIMIT 51`,
-    [...filters, after ? code(after) : null],
-  )).rows;
+    values: [...filters, after ? code(after) : null],
+  })).rows;
   const canEdit = user.role === "admin" || user.role === "operator";
   return { customers: rows.slice(0, 50), next: rows.length > 50 ? rows[49].code : null, canEdit, isAdmin: user.role === "admin" };
 }

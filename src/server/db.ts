@@ -58,10 +58,12 @@ async function runTransaction<T>(pool: Pool, organizationId: string | undefined,
   try {
     await client.query("BEGIN");
     if (organizationId) {
-      await client.query(
-        "SELECT set_config('cloudforge.organization_id',$1,true)",
-        [organizationId],
-      );
+      // Reuse only the SQL plan, never the bound tenant ID or transaction state.
+      await client.query({
+        name: process.env.DATABASE_PREPARE_READS === "true" ? "cloudforge-transaction-tenant" : undefined,
+        text: "SELECT set_config('cloudforge.organization_id',$1,true)",
+        values: [organizationId],
+      });
     }
     const result = await work(client);
     await client.query("COMMIT");

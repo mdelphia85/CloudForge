@@ -3423,3 +3423,64 @@ the chunked input was still open. Chromium used keyboard navigation
 to validate a CSV, confirmed the import and downloaded its filtered
 export. PostgreSQL reconciled the imported customer and audit events.
 Seven viewport widths and scoped automated accessibility passed.
+
+
+### December 17 exact candidate verification and capacity follow-up
+
+Exact candidate `331d9de8f3eecd602e63a8bb4a5c6f62acb48266` passed
+all five standard jobs, including the corrected BusyBox packaging and
+Vite dependency audit. The primary suites recorded 78 application unit,
+234 PostgreSQL integration, and six gateway tests passing. All four npm
+dependency audit invocations reported zero vulnerabilities; the on-premises
+job completed its blocking image policy and manifest checks. In the isolated
+database interruption test all 24 affected authenticated reads recovered in
+876 ms; four requests were rejected during the interruption. These are
+automated fixtures, not customer-site acceptance.
+[Exact CI](https://github.com/mdelphia85/CloudForge/actions/runs/49996540584)
+
+On the exact same SHA, the four-vCPU Intel Xeon Platinum 8573C runner,
+one replica, ten pooled connections, and prepared authorization reads
+completed the two-hour 50-client workload.
+
+| Measured seconds | Requests | Requests/s | P50 | P95 | P99 | Unexpected errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 7,200.237 | 3,087,668 | 428.83 | 118 ms | 147 ms | 162 ms | 0 |
+
+The fixture recorded 3,836 expected denials and 1,918 replays, reconciled
+both tenants' stock and controlled-work, CRM, report and scheduler records,
+and retained two sessions across a 627 ms controlled restart.
+[Exact endurance](https://github.com/mdelphia85/CloudForge/actions/runs/49996746895)
+
+The separate four-vCPU AMD EPYC 9V45 capacity run on the same SHA
+measured the following two repeats per prepared-read topology with ten
+total application connections.
+
+| Clients | One replica P95, repeats | Two replicas P95, repeats |
+| ---: | ---: | ---: |
+| 50 | 211 / 202 ms | 223 / 208 ms |
+| 100 | 358 / 368 ms | 413 / 418 ms |
+| 200 | 687 / 752 ms | 645 / 635 ms |
+
+All measured windows had zero unexpected errors and both tenants reconciled.
+The 200-client dual-replica windows delivered 459.20–472.49 requests/s.
+The 200-client single-replica windows sampled up to 190 pool waiters and
+444 ms acquisition P95; dual-replica windows sampled up to 136 waiters and
+425 ms acquisition P95. No sampled PostgreSQL lock waiters were reported.
+The unprepared 16-connection single-replica trials were slower than the
+unprepared 10-connection samples. The evidence indicates significant
+pool/acquisition pressure, but does not isolate a single root cause or
+justify relaxing the capacity target. Neither topology met the unchanged
+500 ms P95 objective at 200 clients; the gate remains open.
+[Exact failed capacity run](https://github.com/mdelphia85/CloudForge/actions/runs/49996534830)
+
+The follow-up extends the existing opt-in prepared-read policy to the
+transaction-local tenant-setting statement, inventory listing and customer
+directory listing. They use fixed statement names and unchanged SQL and
+bound values; each execution still sets the current tenant only inside
+its own transaction, and every request still performs the original
+session, database and license checks. The existing two-tenant skew/reuse
+fixture now alternates prepared and unprepared inventory and directory
+reads, checks tenant-specific records, and checks unscoped inventory
+visibility after the concurrent requests. The optimization requires
+new exact-SHA CI and matched capacity measurements; no improvement has
+yet been measured and no capacity gate is closed.

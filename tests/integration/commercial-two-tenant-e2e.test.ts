@@ -3339,6 +3339,19 @@ it("keeps prepared business projections tenant-scoped under skewed record counts
         expect(smallJobs.filter((job:{asset_id:string})=>job.asset_id===foreignAsset.id))
           .toEqual([expect.objectContaining({title:"Small tenant job"})]);
         expect((await inspect(bCookie,local.body.id)).status).toBe(404);
+        const [localInventory,foreignInventory,localDirectory,foreignDirectory]=await Promise.all([
+          call(inventory.GET,{path:"/api/inventory",cookie:a.admin.cookie}),
+          call(inventory.GET,{path:"/api/inventory",cookie:bCookie}),
+          call(customers.GET,{path:"/api/customers?q=PREPARED-",cookie:a.admin.cookie}),
+          call(customers.GET,{path:"/api/customers?q=PREPARED-",cookie:bCookie}),
+        ]);
+        expect([localInventory.status,foreignInventory.status,localDirectory.status,foreignDirectory.status])
+          .toEqual([200,200,200,200]);
+        expect(localInventory.body.items.find((item:{sku:string})=>item.sku===sameSku)?.name).toBe("Org A Bolts");
+        expect(foreignInventory.body.items.find((item:{sku:string})=>item.sku===sameSku)?.name).toBe("Org B Different Part");
+        expect(localDirectory.body.customers.map((row:{code:string})=>row.code)).toEqual(["PREPARED-LOCAL"]);
+        expect(foreignDirectory.body.customers.map((row:{code:string})=>row.code)).toEqual(["PREPARED-FOREIGN"]);
+        expect((await getPool().query("SELECT sku FROM inventory_items")).rows).toEqual([]);
       }
     }
   } finally {
