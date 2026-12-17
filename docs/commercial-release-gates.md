@@ -3383,3 +3383,43 @@ restored the decision, published documents and linked business records.
 The backup rejected a different key and truncated ciphertext. It took
 343 ms to archive and 8,691 ms to reach restored authenticated reads.
 This synthetic fixture covers the tested operational workflows.
+
+### Candidate packaging and development dependency correction
+
+Exact CI on `da858261d3e69ece515a05b9d13fe61e2cb85189` failed.
+PostgreSQL and on-premises packaging reached an Alpine 404 before their
+test setup completed. The Alpine x86-64 index advanced the three
+BusyBox-family pins from 1.37.0-r32 to 1.37.0-r34. The corrected build
+uses the published x86-64 revisions and retains the current aarch64
+revisions. The installer tries a second official Alpine mirror for the
+same package version and relies on Alpine's trusted signatures. The
+local fixture downloaded the pinned BusyBox archives for both
+architectures and exercised the alternate-mirror path. The hosted
+image build verifies signed installation.
+
+The same CI run reported critical advisory GHSA-p4f5-76q4-ffq7 for
+Vite 8.3.5 in the development dependency tree. The scoped override
+resolves Vite 8 to 8.3.7. Local resolution of the installed package
+and the application dependency audit passed. Exact hosted verification
+is required for the rebuilt candidate.
+[Failed exact candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/49994062874)
+
+### Customer directory transfer and API body limits
+
+Tenant administrators can validate and apply an atomic customer master
+CSV import and export a filtered customer directory. The CRM entitlement,
+current administrator session and tenant scope are enforced server-side.
+PostgreSQL verified that identical competing imports create each record
+once, and a conflicting record rolls back the complete batch and its
+audit events. The fixture reconciled filtered exports, formula-prefix
+escaping and same-code records in different tenants. The commercial
+CRM guide documents the supported fields and file limits.
+
+The common JSON reader enforces its 64 KiB limit as bytes arrive.
+Tests verify early cancellation, preservation of UTF-8 characters
+split across chunks, and existing authorization checks on streamed
+requests. The production standalone fixture returned HTTP 413 while
+the chunked input was still open. Chromium used keyboard navigation
+to validate a CSV, confirmed the import and downloaded its filtered
+export. PostgreSQL reconciled the imported customer and audit events.
+Seven viewport widths and scoped automated accessibility passed.

@@ -6,6 +6,7 @@ import CustomerQuotes, { type CustomerQuote } from "@/components/customer-quotes
 import CloudForgeBrand from "@/components/cloudforge-brand";
 import CustomerAgreements from "@/components/customer-agreements";
 import CustomerAgreementDeadlines from "@/components/customer-agreement-deadlines";
+import { customerImportMaximumBytes, customerImportMaximumRows, customerTransferColumns } from "@/lib/customer-transfer";
 
 type Option = { id: string; code?: string; name: string };
 type RecordData = { id: string; version: number; [key: string]: string | number | null };
@@ -33,6 +34,7 @@ type CustomerDetail = {
   canCreateQuoteService: boolean;
 };
 type List = { customers: Customer[]; next: string | null; canEdit: boolean; isAdmin: boolean };
+type ImportResult = { newCustomers: number; existingCustomers: number };
 type Kind = "update" | "facility" | "contact" | "opportunity" | "activity";
 type Field = { name: string; label: string; required?: boolean; type?: string; choices?: string[]; options?: Option[]; maxLength?: number; initial?: string };
 
@@ -150,6 +152,7 @@ export default function CustomerWorkspace() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [portalInvite, setPortalInvite] = useState<{ inviteLink: string; expiresAt: string }>();
+  const [importPreview, setImportPreview] = useState<(ImportResult & { csv: string })>();
   const [busy, setBusy] = useState(true);
   const editorHeading = useRef<HTMLHeadingElement>(null);
   const currentId = detail?.customer.id;
@@ -231,6 +234,55 @@ export default function CustomerWorkspace() {
     });
   }
 
+  function previewImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const file = new FormData(event.currentTarget).get("customerCsv");
+    setImportPreview(undefined);
+    void run(async () => {
+      if (!(file instanceof File) || !file.size || file.size > customerImportMaximumBytes) {
+        throw new Error("Choose a non-empty customer CSV file up to 24 KiB.");
+      }
+      const bytes = await file.arrayBuffer();
+      let csv: string;
+      try {
+        csv = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new Error("Save the customer CSV file with UTF-8 encoding.");
+      }
+      const result = await request<ImportResult>("/api/customers", "POST", { action: "import", csv, preview: true });
+      setImportPreview({ ...result, csv });
+    });
+  }
+
+  function confirmImport() {
+    if (!importPreview) return;
+    const { csv } = importPreview;
+    void run(async () => {
+      const result = await request<ImportResult>("/api/customers", "POST", { action: "import", csv, preview: false });
+      setImportPreview(undefined);
+      setNotice(`Customer import complete. ${result.newCustomers} imported, ${result.existingCustomers} already present.`);
+      await browse();
+    });
+  }
+
+  function exportDirectory() {
+    void run(async () => {
+      const query = new URLSearchParams({ q: search, status, format: "csv" });
+      const response = await fetch("/api/customers?" + query, { cache: "no-store" });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error ?? "Unable to export customers.");
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "cloudforge-customers.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice("Customer export downloaded.");
+    });
+  }
+
   const editableCustomer = Boolean(list?.canEdit && detail && detail.customer.status !== "archived");
   const editable = editableCustomer && !busy;
 
@@ -267,6 +319,25 @@ export default function CustomerWorkspace() {
               {list.canEdit && <button type="button" className={button} disabled={busy} onClick={() => setEditor({ kind: "update" })}>New customer</button>}
             </div>
           </form>
+          {list.isAdmin && <details className="mt-4 border-t border-slate-200 pt-3">
+            <summary className="cursor-pointer text-sm font-semibold text-teal-900">Import and export customers</summary>
+            <form onSubmit={previewImport} className="mt-3 space-y-2">
+              <p className="text-sm text-slate-700">Use a UTF-8 CSV of up to {customerImportMaximumRows} records and 24 KiB. Include code and company_name.</p>
+              <p className="break-words text-sm text-slate-700">Optional columns {customerTransferColumns.slice(2).join(", ")}.</p>
+              <label className="block text-sm font-medium">Customer CSV file
+                <input className={control} name="customerCsv" type="file" accept=".csv,text/csv" required
+                  disabled={busy} onChange={() => setImportPreview(undefined)} />
+              </label>
+              <button className={button} disabled={busy}>Validate customer file</button>
+            </form>
+            {importPreview && <div className="mt-3 space-y-2">
+              <p role="status" className="text-sm text-teal-900">
+                Ready to import {importPreview.newCustomers}. Already present {importPreview.existingCustomers}.
+              </p>
+              {importPreview.newCustomers > 0 && <button className={button} disabled={busy} onClick={confirmImport}>Import validated customers</button>}
+            </div>}
+            <button className={button + " mt-4"} disabled={busy} onClick={exportDirectory}>Export filtered customers</button>
+          </details>}
           {list.customers.length ? <ul className="mt-4 divide-y divide-slate-200">
             {list.customers.map(customer => <li key={customer.id} className="py-2">
               <button type="button" disabled={busy} className="text-left text-teal-900 underline break-words" aria-current={customer.id === currentId ? "true" : undefined}

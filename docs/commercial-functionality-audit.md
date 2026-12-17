@@ -434,3 +434,16 @@ The inventory is 101 handler files, 143 methods, 13 pages and eight
 gateway interfaces. The labor methods add isolated lifecycle evidence.
 Eight handlers, 14 methods and two complete lifecycles retain isolated
 qualification within their verified scope.
+
+The current source inventory contains 102 API handler files, 145 HTTP
+methods, 14 application pages and eight gateway interfaces. The matrix
+matches every applicable method and page. The customer directory
+actions extend the existing GET and POST handlers. PostgreSQL and
+Chromium provide local import, export, contention, rollback,
+authorization and keyboard evidence for those actions.
+
+The portal service submission retains identifier CFV-PORTAL-002.
+The agreement document download now uses CFV-PORTAL-005. The two
+interfaces previously shared one identifier. This correction preserves
+both rows and their evidence. No additional complete module lifecycle
+qualification is inferred from these changes.

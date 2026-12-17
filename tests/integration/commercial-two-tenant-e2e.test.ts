@@ -142,12 +142,15 @@ const resourceGet=(resource:string,cookie:string)=>
   });
 
 function delayedRequest(path: string, method: string, cookie: string, body: object, beforeBody: () => Promise<unknown>) {
-  const request = new Request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie } });
-  vi.spyOn(request, "text").mockImplementationOnce(async () => {
-    await beforeBody();
-    return JSON.stringify(body);
-  });
-  return request;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await beforeBody();
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  const init = { method, body: stream, headers: { origin: ORIGIN, cookie }, duplex: "half" };
+  return new Request(ORIGIN + path, init);
 }
 
 async function whileFileIsScanning(request: () => Promise<Response>, changeAccess: () => Promise<unknown>) {
@@ -1748,6 +1751,67 @@ it("requires current staff authority and entitlement when a customer management 
   })).status).toBe(200);
   expect((await currentState()).rows).toEqual([{ status: "archived", version: 2 }]);
   expect((await archives()).rows).toEqual([{ actor_user_id: a.admin.id }]);
+});
+
+it("validates, imports and exports customer master records without overwriting or crossing tenant boundaries", async () => {
+  const path = "/api/customers";
+  const heading = "code,company_name,status,notes\n";
+  const first = "CRM-TRANSFER-FORMULA,=FIXTURE,active,Testing formula protection\n";
+  const second = 'CRM-TRANSFER-SERVICE,"Fixture, Service",inactive,"Separate customer"\n';
+  const importFile = (cookie: string, csv: string, preview = false) =>
+    call(customers.POST, { path, method: "POST", cookie, body: { action: "import", csv, preview } });
+  const exportFile = (cookie: string, filter = "") =>
+    customers.GET(new Request(ORIGIN + path + "?format=csv&q=CRM-TRANSFER" + filter, { headers: { cookie } }));
+  const rows = () => testPool().query("SELECT organization_id,code,company_name FROM customers WHERE code LIKE 'CRM-TRANSFER-%' ORDER BY organization_id,code");
+
+  expect((await importFile(a.operator.cookie, heading + first)).status).toBe(403);
+  expect((await exportFile(a.operator.cookie)).status).toBe(403);
+  expect((await importFile(a.admin.cookie, heading + first + first.toLowerCase())).body.code).toBe("DUPLICATE_CUSTOMER_CODE");
+  expect((await importFile(a.admin.cookie, heading + "x".repeat(24 * 1024))).status).toBe(413);
+  expect(await importFile(a.admin.cookie, heading + first + second, true)).toMatchObject({
+    status: 200, body: { newCustomers: 2, existingCustomers: 0 },
+  });
+  expect((await rows()).rowCount).toBe(0);
+
+  const competing = await Promise.all([
+    importFile(a.admin.cookie, heading + first + second),
+    importFile(a.admin.cookie, heading + second + first),
+  ]);
+  expect(competing.map(result => result.status)).toEqual([200, 200]);
+  expect(competing.map(result => result.body.newCustomers).sort()).toEqual([0, 2]);
+  expect(competing.map(result => result.body.existingCustomers).sort()).toEqual([0, 2]);
+  const conflict = await importFile(a.admin.cookie, heading
+    + "CRM-TRANSFER-AAA,Must roll back,active,Temporary\n"
+    + "CRM-TRANSFER-SERVICE,Conflicting company name,inactive,Changed notes\n");
+  expect(conflict).toMatchObject({ status: 409, body: { code: "CUSTOMER_IMPORT_CONFLICT" } });
+  expect((await rows()).rows).toEqual([
+    { organization_id: aOrg, code: "CRM-TRANSFER-FORMULA", company_name: "=FIXTURE" },
+    { organization_id: aOrg, code: "CRM-TRANSFER-SERVICE", company_name: "Fixture, Service" },
+  ]);
+  expect((await testPool().query(
+    "SELECT count(*)::int AS count FROM audit_events WHERE organization_id=$1 AND action='customer.created' AND details->>'source'='csv_import'", [aOrg],
+  )).rows).toEqual([{ count: 2 }]);
+  expect(await importFile(bCookie, heading + "CRM-TRANSFER-FORMULA,Second organization,active,Same code\n"))
+    .toMatchObject({ status: 200, body: { newCustomers: 1, existingCustomers: 0 } });
+
+  const exported = await exportFile(a.admin.cookie, "&status=active");
+  expect(exported.status).toBe(200);
+  expect(exported.headers.get("content-disposition")).toBe('attachment; filename="cloudforge-customers.csv"');
+  expect(exported.headers.get("cache-control")).toBe("private, no-store");
+  expect((await exported.text()).split("\r\n").slice(1)).toEqual([
+    '"CRM-TRANSFER-FORMULA","\'=FIXTURE","","","","","","active","Testing formula protection"', "",
+  ]);
+  expect(await (await exportFile(bCookie)).text()).toContain("Second organization");
+  expect((await testPool().query(
+    "SELECT details->>'count' AS count FROM audit_events WHERE organization_id=$1 AND action='customer.directory_exported'", [aOrg],
+  )).rows).toEqual([{ count: "1" }]);
+  const noCrm = await license(aOrg, 3, ["equipment"], 7_000);
+  try {
+    expect((await importFile(a.admin.cookie, heading + first)).body.code).toBe("MODULE_NOT_LICENSED");
+    expect((await exportFile(a.admin.cookie)).status).toBe(403);
+  } finally {
+    await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1", [noCrm]);
+  }
 });
 
 it("links CRM to existing equipment and projects without assigning an asset to another customer's project", async () => {

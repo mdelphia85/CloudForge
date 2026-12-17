@@ -7,6 +7,7 @@ import { verifyFieldServiceRetry } from "./field-service-retry.mjs";
 import { verifyMaintenanceLedgerRetry, verifyMaintenancePurchaseConversion } from "./maintenance-ledger-retry.mjs";
 import { verifyEffectiveProjectProcedure } from "./sop-effective.mjs";
 import { verifyMonitoringHealth } from "./plc-monitoring-health.mjs";
+import { verifyCustomerTransfer } from "./customer-transfer.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -480,6 +481,10 @@ try {
             await auditBrandControls(customerPage, customerPage.getByRole("main"));
             await captureCompactBrand(customerPage, "customer-record", "Customers & CRM",
               customerPage.getByRole("button", { name: "Edit customer", exact: true }));
+            await verifyCustomerTransfer(customerPage, async control => {
+              await captureCompactBrand(customerPage, "customer-import-preview", "Customers & CRM", control);
+              await auditBrandControls(customerPage, customerPage.locator("main"));
+            });
           } else {
             await customerPage.getByRole("alert").filter({ hasText: "You do not have permission to perform this action." }).waitFor();
             await captureCompactBrand(customerPage, "customer-access-restricted", "Customers & CRM",

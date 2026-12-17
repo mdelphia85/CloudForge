@@ -1,5 +1,8 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import {
+  customerImportMaximumBytes, customerTransferColumns, formatCustomerCsv, parseCustomerCsv,
+} from "@/lib/customer-transfer";
 import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { changeCustomerQuote, getCustomerQuoteRevision, listCustomerQuotes } from "@/server/customer-quotes";
@@ -116,18 +119,107 @@ function update(client: PoolClient, table: string, match: Record<string, Value>,
 
 export async function listCustomers(user: AuthenticatedUser, search: URLSearchParams) {
   requireOperationsRole(user);
-  const query = optionalText(search.get("q"), "Search", 160);
+  const filters = directoryFilters(user.organizationId, search);
   const after = search.get("after");
-  const status = search.get("status");
   const rows = (await getPool().query<{ code: string }>(
-    `SELECT id,code,company_name,legal_name,status,industry FROM customers WHERE organization_id=$1
-      AND ($2='' OR strpos(lower(code || ' ' || company_name || ' ' || legal_name || ' ' || trading_name),lower($2))>0)
-      AND ($3::text IS NULL AND status<>'archived' OR status=$3)
+    `SELECT id,code,company_name,legal_name,status,industry FROM customers WHERE ${directoryScope}
       AND ($4::text IS NULL OR code>$4) ORDER BY code LIMIT 51`,
-    [user.organizationId, query, status ? choice(status, statuses, "status filter") : null, after ? code(after) : null],
+    [...filters, after ? code(after) : null],
   )).rows;
   const canEdit = user.role === "admin" || user.role === "operator";
   return { customers: rows.slice(0, 50), next: rows.length > 50 ? rows[49].code : null, canEdit, isAdmin: user.role === "admin" };
+}
+
+const directoryScope = `organization_id=$1
+  AND ($2='' OR strpos(lower(code || ' ' || company_name || ' ' || legal_name || ' ' || trading_name),lower($2))>0)
+  AND ($3::text IS NULL AND status<>'archived' OR status=$3)`;
+
+function directoryFilters(organizationId: string, search: URLSearchParams) {
+  const status = search.get("status");
+  return [organizationId, optionalText(search.get("q"), "Search", 160), status ? choice(status, statuses, "status filter") : null];
+}
+
+export async function exportCustomers(request: Request, initialUser: AuthenticatedUser, search: URLSearchParams) {
+  requireRole(initialUser, "admin");
+  return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, initialUser, "crm");
+    requireRole(user, "admin");
+    const { rows } = await client.query<Record<typeof customerTransferColumns[number], string>>(
+      `SELECT ${customerTransferColumns.join(",")} FROM customers WHERE ${directoryScope} ORDER BY code LIMIT 1001`,
+      directoryFilters(user.organizationId, search),
+    );
+    if (rows.length > 1000) {
+      throw new HttpError(400, "CUSTOMER_EXPORT_LIMIT", "Narrow the search to export up to 1,000 customers.");
+    }
+    await audit(client, user, "customer.directory_exported", "customer_directory", user.organizationId, { count: rows.length });
+    return formatCustomerCsv(rows);
+  });
+}
+
+export async function importCustomers(request: Request, initialUser: AuthenticatedUser, body: Body) {
+  requireRole(initialUser, "admin");
+  if (typeof body.csv !== "string" || typeof body.preview !== "boolean") {
+    throw new HttpError(400, "INVALID_CUSTOMER_IMPORT", "Choose a customer CSV file and validate it before importing.");
+  }
+  if (Buffer.byteLength(body.csv, "utf8") > customerImportMaximumBytes) {
+    throw new HttpError(413, "CUSTOMER_IMPORT_LIMIT", "Use a customer CSV file up to 24 KiB.");
+  }
+  const preview = body.preview;
+  let input: Record<string, string>[];
+  try {
+    input = parseCustomerCsv(body.csv);
+  } catch (error) {
+    throw new HttpError(400, "INVALID_CUSTOMER_IMPORT", error instanceof Error ? error.message : "The customer file is invalid.");
+  }
+  const codes = new Set<string>();
+  const records = input.map((entry, index) => {
+    try {
+      const identifier = code(entry.code);
+      if (codes.has(identifier)) throw new HttpError(400, "DUPLICATE_CUSTOMER_CODE", "Each customer code must appear once.");
+      codes.add(identifier);
+      return { code: identifier, ...customerFields({ ...entry, status: entry.status || undefined }) };
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      throw new HttpError(error.status, error.code, `Record ${index + 1}. ${error.message}`);
+    }
+  });
+  // Lock customer codes in a consistent order when batches overlap.
+  records.sort((a, b) => a.code < b.code ? -1 : 1);
+
+  return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, initialUser, "crm");
+    requireRole(user, "admin");
+    let newCustomers = 0;
+    let existingCustomers = 0;
+    for (const record of records) {
+      if (!preview) {
+        const { rows: [created] } = await client.query<{ id: string }>(
+          `INSERT INTO customers (organization_id,code,company_name,legal_name,trading_name,classification,industry,website,status,notes,created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           ON CONFLICT (organization_id,code) DO NOTHING RETURNING id`,
+          [user.organizationId, record.code, record.company_name, record.legal_name, record.trading_name, record.classification,
+            record.industry, record.website, record.status, record.notes, user.id],
+        );
+        if (created) {
+          await audit(client, user, "customer.created", "customer", created.id, { status: record.status, source: "csv_import" });
+          newCustomers++;
+          continue;
+        }
+      }
+      const { rows: [existing] } = await client.query<Record<typeof customerTransferColumns[number], string>>(
+        `SELECT ${customerTransferColumns.join(",")} FROM customers WHERE organization_id=$1 AND code=$2 FOR SHARE`,
+        [user.organizationId, record.code],
+      );
+      if (existing && customerTransferColumns.every(column => existing[column] === record[column])) {
+        existingCustomers++;
+      } else if (!existing && preview) {
+        newCustomers++;
+      } else {
+        throw new HttpError(409, "CUSTOMER_IMPORT_CONFLICT", `Customer code ${record.code} already has different data. Review that record before importing.`);
+      }
+    }
+    return { newCustomers, existingCustomers };
+  });
 }
 
 export async function createCustomer(request: Request, initialUser: AuthenticatedUser, body: Body) {

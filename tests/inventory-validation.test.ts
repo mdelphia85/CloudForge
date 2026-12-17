@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseItemInput, parseMovementInput } from "../src/server/inventory";
 import { isValidPassword, hashPassword, verifyPassword } from "../src/server/password";
 import { readJson } from "../src/server/errors";
@@ -49,6 +49,45 @@ describe("inventory request validation", () => {
       headers: { "content-type": "application/json" },
       body,
     }))).rejects.toMatchObject({ status: 413 });
+  });
+
+  it("stops reading a streamed JSON body as soon as the byte limit is exceeded", async () => {
+    let pulls = 0;
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++pulls === 3) throw new Error("The oversized body should already be rejected.");
+        controller.enqueue(new Uint8Array(33_000));
+      },
+      cancel,
+    }, { highWaterMark: 0 });
+    const init = { method: "POST", body, duplex: "half" };
+
+    await expect(readJson(new Request("http://localhost/api/inventory", init)))
+      .rejects.toMatchObject({ status: 413, code: "BODY_TOO_LARGE" });
+    expect(pulls).toBe(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
+  it("accepts the exact byte limit with a UTF-8 character split across chunks", async () => {
+    const prefix = '{"value":"';
+    const suffix = '"}';
+    const marker = "🔧";
+    const value = "x".repeat(65_536 - Buffer.byteLength(prefix + marker + suffix)) + marker;
+    const bytes = new TextEncoder().encode(prefix + value + suffix);
+    const split = bytes.length - Buffer.byteLength(marker + suffix) + 2;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, split));
+        controller.enqueue(bytes.subarray(split));
+        controller.close();
+      },
+    });
+    const init = { method: "POST", body, duplex: "half" };
+
+    await expect(readJson(new Request("http://localhost/api/inventory", init))).resolves.toEqual({ value });
+    expect(body.locked).toBe(false);
   });
 
   it("rejects non-object JSON payloads", async () => {

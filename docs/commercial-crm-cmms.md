@@ -21,6 +21,29 @@ belong to that customer. Historic text labels are preserved with no automatic
 matching. Customer communications can be recorded as activities. This
 workflow sends no customer messages.
 
+### Customer directory import and export
+
+Tenant administrators with the CRM entitlement can open **Import and
+export customers** in the customer directory. Choose a UTF-8 CSV and
+select **Validate customer file**. Use `code` and `company_name` headers.
+Optional headers are `legal_name`, `trading_name`, `classification`,
+`industry`, `website`, `status` and `notes`. Blank status defaults to
+prospective. Active, inactive and prospective are supported for import.
+Use up to 50 records and 24 KiB per file. Double quotes can enclose fields
+that contain commas, quotes or line breaks.
+
+The validation shows how many records would be created and how many
+already match. Select **Import validated customers** to confirm. The
+server revalidates the batch before writing. A conflicting code rejects
+the batch and preserves existing records. Resubmitting an identical
+file creates each customer once. Assign ownership, facilities,
+contacts, equipment and agreements from the customer workspace.
+
+Choose search and status filters, then select **Export filtered
+customers** to download up to 1,000 matching customer master records.
+Archived records can be exported through the archived filter. Export
+escapes spreadsheet formula prefixes and records an audit event.
+
 Quotes preserve previous revisions, prices and line items. Each line is
 rounded to the nearest currency hundredth after the line discount. The total
 is the sum of those line amounts and is displayed with its currency code.
