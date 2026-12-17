@@ -3317,5 +3317,69 @@ rules applied to 188 application source files, with approximately
 
 The application lockfile now resolves the affected major versions to
 `semver` 6.3.2 and 7.8.6. This preserves the major versions required by
-the application and tooling. Exact rebuilt-image scanning is required to
-verify remediation of the recorded CVE.
+the application and tooling. The rebuilt images for
+`acd3578f57eeb0da1400f7182a175368775bc0f8` returned zero findings within
+the final application, PostgreSQL and ClamAV scan scopes. The two
+CVE-2026-137201 records cleared. All five required jobs passed. The
+principal suites passed 68 unit, 233 PostgreSQL, six gateway and six
+antivirus archive cases with zero failures or skips. The hosted
+database interruption fixture recovered all 24 authenticated reads in
+778 ms. Isolated read recovery and full disaster recovery have separate
+verification criteria.
+[Exact candidate CI](https://github.com/mdelphia85/CloudForge/actions/runs/49743267953)
+[Image inventory](https://github.com/mdelphia85/CloudForge/actions/runs/49743267953/artifacts/16973776149)
+[Branding evidence](https://github.com/mdelphia85/CloudForge/actions/runs/49743267953/artifacts/16974151545)
+
+The exact capacity run on `acd3578f57eeb0da1400f7182a175368775bc0f8`
+repeated the same prepared 10-connection profiles on a four-vCPU
+AMD EPYC 9V74 runner.
+
+| Clients | One replica P95, repeats | Two replicas P95, repeats |
+| ---: | ---: | ---: |
+| 50 | 166 / 164 ms | 185 / 196 ms |
+| 100 | 331 / 328 ms | 354 / 367 ms |
+| 200 | 640 / 625 ms | 621 / 603 ms |
+
+Both tenants reconciled in every window with zero unexpected errors.
+At 200 clients the two-replica windows delivered 470.36–475.91
+requests/s, with P99 of 836–842 ms and up to 133 pooled acquisitions
+waiting. The one-replica windows delivered 418.68–422.86 requests/s.
+The checker correctly failed because neither topology met 500 ms at
+200 clients. These results leave the 200-client capacity objective open
+on the tested AMD configuration. The Intel results above apply to
+their tested runner and source revision.
+[Exact failed capacity gate](https://github.com/mdelphia85/CloudForge/actions/runs/49743261110)
+
+### Customer portal transaction authorization
+
+Portal account reads, published quotes, quote decisions, service
+requests and agreement document retrieval verify the current customer
+session and CRM entitlement inside the transaction. Grant verification
+locks the owning customer before it checks the session and grant,
+following the same lock order as customer revocation. Agreement
+downloads recheck authorization after scanning and before delivery.
+
+The restricted-role two-tenant regression reproduced a quote decision
+using an entitlement withdrawn while the request was in progress on
+`acd3578f57eeb0da1400f7182a175368775bc0f8`. The correction denied that
+decision and rejected a service request whose session expired while its
+body was read. The denied requests left the decision and service tables
+unchanged. The lifecycle retained authenticated and idempotent quote and
+service operations, foreign-customer and foreign-tenant rejection,
+published-document scoping, and expired-session and withdrawn-file
+rejection during scanning. Evidence is in the
+`portal-current-session-*` qualification logs.
+
+The local PostgreSQL 18.7 run passed 230 tests in 29 files, with three
+live-scanner cases reserved for hosted CI. Lint, type checking, 68 unit
+tests and the standalone build passed. The scoped Semgrep scan applied
+22 rules to the three changed portal source files and returned zero
+findings within that scope.
+
+A disposable native standalone fixture with the portal correction
+installed and renewed an offline license, enrolled a customer with MFA,
+accepted a published quote, submitted and closed a service request and
+restored the decision, published documents and linked business records.
+The backup rejected a different key and truncated ciphertext. It took
+343 ms to archive and 8,691 ms to reach restored authenticated reads.
+This synthetic fixture covers the tested operational workflows.

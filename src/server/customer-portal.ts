@@ -10,48 +10,56 @@ import { HttpError } from "@/server/errors";
 import { lockOrganizationSeatAllocation, requireValidatedOrganizationLicense } from "@/server/license-entitlements";
 import { issueOrganizationInvitation } from "@/server/organization-invitations";
 import { audit, idempotencyKey, optionalText, requireUuid, shortText } from "@/server/phase4/shared";
-import { revalidateStaffOperation } from "@/server/tenant-context";
+import { licenseEnforced, revalidateStaffOperation } from "@/server/tenant-context";
 
-async function requirePortalGrant(client: PoolClient, user: AuthenticatedUser) {
+function requirePortalAuthenticator(user: AuthenticatedUser) {
   if (!user.customerPortal || user.role !== "viewer") throw new HttpError(403,"PORTAL_FORBIDDEN","Customer access is unavailable.");
   if (!user.mfaEnabled || user.mfaRecoveryAuthenticated) {
     throw new HttpError(403,"PORTAL_AUTHENTICATOR_REQUIRED","Verify an active authenticator to access customer records.");
   }
+}
+
+async function requirePortalGrant(client: PoolClient, user: AuthenticatedUser, request: Request) {
+  requirePortalAuthenticator(user);
   const { rows: known } = await client.query<{ customer_id: string }>(
     "SELECT customer_id FROM customer_portal_accounts WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL",
     [user.organizationId,user.id],
   );
   if (!known[0]) throw new HttpError(403,"PORTAL_FORBIDDEN","Customer access is unavailable.");
-  // Administration locks the customer before it changes a grant. Take the
-  // same lock order and confirm the current grant again after obtaining it.
+  // Customer administration locks the customer before changing grants or
+  // revoking sessions. Follow the same lock order before rechecking both.
   const { rows: customers } = await client.query<{ id: string; company_name: string; code: string }>(
     "SELECT id,company_name,code FROM customers WHERE organization_id=$1 AND id=$2 AND status='active' FOR SHARE",
     [user.organizationId,known[0].customer_id],
   );
   if (!customers[0]) throw new HttpError(403,"PORTAL_FORBIDDEN","Customer access is unavailable.");
+  const actor = await getAuthenticatedUser(request, "customer", client);
+  if (!actor || actor.id !== user.id || actor.organizationId !== user.organizationId) {
+    throw new HttpError(401, "UNAUTHENTICATED", "Sign in to continue.");
+  }
+  requirePortalAuthenticator(actor);
   const grant = await client.query(
-    `SELECT a.user_id FROM customer_portal_accounts a
-       JOIN organization_memberships m ON m.organization_id=a.organization_id AND m.user_id=a.user_id
-       JOIN users u ON u.id=a.user_id
-       WHERE a.organization_id=$1 AND a.user_id=$2 AND a.customer_id=$3 AND a.revoked_at IS NULL
-       AND m.role='viewer' AND u.is_active
-       FOR SHARE OF a,m,u`,[user.organizationId,user.id,customers[0].id],
+    `SELECT user_id FROM customer_portal_accounts
+       WHERE organization_id=$1 AND user_id=$2 AND customer_id=$3 AND revoked_at IS NULL
+       FOR SHARE`, [actor.organizationId, actor.id, customers[0].id],
   );
   if (!grant.rowCount) throw new HttpError(403,"PORTAL_FORBIDDEN","Customer access is unavailable.");
   return customers[0];
 }
 
 async function permittedModules(client: PoolClient, organizationId: string) {
-  if (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED === "true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true") {
-    return (await requireValidatedOrganizationLicense(client,organizationId)).claims.modules;
+  if (!licenseEnforced()) return ["crm","equipment","field_service","telemetry"];
+  const { claims } = await requireValidatedOrganizationLicense(client, organizationId);
+  if (!claims.modules.includes("crm")) {
+    throw new HttpError(403, "MODULE_NOT_LICENSED", "Customer access requires the CRM entitlement.");
   }
-  return ["crm","equipment","field_service","telemetry"];
+  return claims.modules;
 }
 
 export async function getPortal(user: AuthenticatedUser, agreementsAfter: string | null, request: Request) {
   return inTransaction(async client => {
     const modules = await permittedModules(client,user.organizationId);
-    const account = await requirePortalGrant(client,user);
+    const account = await requirePortalGrant(client, user, request);
     const scope = [user.organizationId,account.id] as const;
     const facilities = (await client.query("SELECT id,code,name,city,region FROM customer_facilities WHERE organization_id=$1 AND customer_id=$2 AND archived_at IS NULL ORDER BY code LIMIT 200",[...scope])).rows;
     const equipment = modules.includes("equipment") ? (await client.query(
@@ -79,12 +87,13 @@ export async function getPortal(user: AuthenticatedUser, agreementsAfter: string
   });
 }
 
-export async function getPortalQuotes(user: AuthenticatedUser, after: string | null) {
+export async function getPortalQuotes(request: Request, user: AuthenticatedUser, after: string | null) {
   if (after !== null && !/^[A-Z0-9][A-Z0-9._-]{1,39}$/.test(after)) {
     throw new HttpError(400,"INVALID_QUOTE_CURSOR","Choose a valid quote page.");
   }
   return inTransaction(async client => {
-    const account = await requirePortalGrant(client,user);
+    await permittedModules(client, user.organizationId);
+    const account = await requirePortalGrant(client, user, request);
     const limit = 20;
     const { rows } = await client.query<{ quote_number: string }>(
       `WITH page AS (
@@ -116,7 +125,7 @@ export async function getPortalQuotes(user: AuthenticatedUser, after: string | n
   });
 }
 
-export async function decidePortalQuote(user: AuthenticatedUser, body: Record<string, unknown>) {
+export async function decidePortalQuote(request: Request, user: AuthenticatedUser, body: Record<string, unknown>) {
   const quoteId = requireUuid(body.quoteId,"Quote");
   const revision = body.revision;
   const outcome = body.outcome;
@@ -125,7 +134,8 @@ export async function decidePortalQuote(user: AuthenticatedUser, body: Record<st
     throw new HttpError(400,"INVALID_QUOTE_DECISION","Choose a valid quote revision and decision.");
   }
   return inTransaction(async client => {
-    const account = await requirePortalGrant(client,user);
+    await permittedModules(client, user.organizationId);
+    const account = await requirePortalGrant(client, user, request);
     const scope = [user.organizationId,account.id,quoteId,revision];
     const quote = await client.query(
       `SELECT id FROM customer_quotes WHERE organization_id=$1 AND customer_id=$2 AND id=$3
@@ -168,21 +178,15 @@ const publishedDocumentScope = `
   WHERE (a.organization_id,a.customer_id,a.id,a.portal_publication,f.id)=($1,$2,$3,$4,$5)
     AND a.archived_at IS NULL`;
 
-async function portalDocumentParameters(client: PoolClient, user: AuthenticatedUser, document: PublishedDocument, request?: Request) {
-  if (!(await permittedModules(client,user.organizationId)).includes("crm")) {
-    throw new HttpError(403,"MODULE_NOT_LICENSED","Agreement documents require the CRM entitlement.");
-  }
-  const actor = request ? await getAuthenticatedUser(request,"customer",client) : user;
-  if (!actor || actor.id !== user.id || actor.organizationId !== user.organizationId) {
-    throw new HttpError(401,"UNAUTHENTICATED","Sign in to continue.");
-  }
-  const account = await requirePortalGrant(client,actor);
-  return { actor, params: [actor.organizationId,account.id,document.agreementId,document.publication,document.fileId] };
+async function portalDocumentParameters(client: PoolClient, user: AuthenticatedUser, document: PublishedDocument, request: Request) {
+  await permittedModules(client, user.organizationId);
+  const account = await requirePortalGrant(client, user, request);
+  return [user.organizationId, account.id, document.agreementId, document.publication, document.fileId];
 }
 
 export async function getPublishedAgreementDocument(user: AuthenticatedUser, document: PublishedDocument, request: Request) {
   const stored = await inTransaction(async client => {
-    const { params } = await portalDocumentParameters(client,user,document);
+    const params = await portalDocumentParameters(client, user, document, request);
     const { rows: [file] } = await client.query<{ file_name: string; file_data: Buffer; sha256: string; bytes: number }>(
       `SELECT f.file_name,f.file_data,f.sha256,octet_length(f.file_data) AS bytes ${publishedDocumentScope} FOR SHARE OF a`, params,
     );
@@ -192,20 +196,20 @@ export async function getPublishedAgreementDocument(user: AuthenticatedUser, doc
   validateEngineeringFileIntegrity(stored.file_data,stored.sha256,stored.bytes);
   await scanEngineeringFile(stored.file_data);
   await inTransaction(async client => {
-    const { actor, params } = await portalDocumentParameters(client,user,document,request);
+    const params = await portalDocumentParameters(client, user, document, request);
     const stillPublished = await client.query(
       `SELECT f.id ${publishedDocumentScope} AND (f.sha256,f.file_name,octet_length(f.file_data))=($6,$7,$8) FOR SHARE OF a,f`,
       [...params,stored.sha256,stored.file_name,stored.bytes],
     );
     if (!stillPublished.rowCount) throw new HttpError(404,"AGREEMENT_DOCUMENT_NOT_FOUND","Published document not found.");
-    await audit(client,actor,"customer_portal.agreement_document_downloaded","customer",String(params[1]),{
+    await audit(client,user,"customer_portal.agreement_document_downloaded","customer",String(params[1]),{
       ...document, sha256:stored.sha256,
     });
   });
   return stored;
 }
 
-export async function submitPortalRequest(user: AuthenticatedUser, body: Record<string, unknown>) {
+export async function submitPortalRequest(request: Request, user: AuthenticatedUser, body: Record<string, unknown>) {
   const assetId = requireUuid(body.assetId,"Equipment");
   const title = shortText(body.title,"Request title",200);
   const description = optionalText(body.description,"Description",2000);
@@ -213,7 +217,7 @@ export async function submitPortalRequest(user: AuthenticatedUser, body: Record<
   const digest = createHash("sha256").update(JSON.stringify([assetId,title,description])).digest("hex");
   return inTransaction(async client => {
     const modules = await permittedModules(client,user.organizationId);
-    const account = await requirePortalGrant(client,user);
+    const account = await requirePortalGrant(client, user, request);
     if (!modules.includes("field_service") || !modules.includes("equipment")) {
       throw new HttpError(403,"MODULE_NOT_LICENSED","Service requests are unavailable for this customer account.");
     }

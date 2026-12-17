@@ -11,7 +11,7 @@ export const POST = withOrganizationRoute(async request => {
   requireSameOrigin(request);
   try {
     const user = await requireUser(request,"customer");
-    return Response.json(await submitPortalRequest(user,await readJson(request)),{status:201});
+    return Response.json(await submitPortalRequest(request, user, await readJson(request)),{status:201});
   } catch (error) {
     throw operationsError(error);
   }

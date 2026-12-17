@@ -2539,6 +2539,20 @@ it("keeps a customer invitation and authenticator session confined to the grante
     } finally {
       await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[noCrmForQuote]);
     }
+    let changedDuringDecision: string | undefined;
+    try {
+      const pendingDecision = await portalQuotes.POST(delayedRequest(quotePath, "POST", cookie,
+        { quoteId: sharedQuote, revision: 2, outcome: "accepted" }, async () => {
+          changedDuringDecision = await license(aOrg, 6, allModules.filter(module => module !== "crm"), 60);
+        }));
+      expect(pendingDecision.status).toBe(403);
+      expect(await pendingDecision.json()).toMatchObject({ code: "MODULE_NOT_LICENSED" });
+      expect((await testPool().query("SELECT id FROM customer_quote_portal_decisions WHERE quote_id=$1", [sharedQuote])).rowCount).toBe(0);
+    } finally {
+      if (changedDuringDecision) {
+        await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1", [changedDuringDecision]);
+      }
+    }
     const simultaneous = await Promise.all([decide(cookie,sharedQuote,2),decide(cookie,sharedQuote,2)]);
     expect(simultaneous.map(result=>result.status),JSON.stringify(simultaneous)).toEqual([200,200]);
     const receipt = simultaneous[0].body.id;
@@ -2692,6 +2706,17 @@ it("keeps a customer invitation and authenticator session confined to the grante
     const portalSubmit = (assetId: string, title="Fixture portal request") => call(customerPortal.POST,{
       path:"/api/customer-portal",method:"POST",cookie,body:{assetId,title,description:"Synthetic service description",idempotencyKey:"portal-request-fixture"},
     });
+    const expiredRequestKey = "fixture-expired-portal-session";
+    try {
+      const expiredRequest = await customerPortal.POST(delayedRequest("/api/customer-portal", "POST", cookie, {
+        assetId: mineAsset, title: "Synthetic request with expired authorization", idempotencyKey: expiredRequestKey,
+      }, () => testPool().query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", [portalToken])));
+      expect(expiredRequest.status).toBe(401);
+      expect((await testPool().query("SELECT id FROM field_service_jobs WHERE organization_id=$1 AND portal_request_key=$2",
+        [aOrg, expiredRequestKey])).rowCount).toBe(0);
+    } finally {
+      await testPool().query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1", [portalToken, portalSession.expires_at]);
+    }
     expect((await portalSubmit(otherAsset)).status).toBe(404);
     expect((await portalSubmit(foreignAsset)).status).toBe(404);
     const duplicate = await Promise.all([portalSubmit(mineAsset),portalSubmit(mineAsset)]);
