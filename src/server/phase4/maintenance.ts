@@ -246,8 +246,10 @@ export async function listMaintenanceWorkOrders(user: AuthenticatedUser) {
   return { workOrders: result.rows };
 }
 
-export async function createMaintenanceWorkOrder(body: Record<string, unknown>, user: AuthenticatedUser) {
-  requireOperationsRole(user);
+export async function createMaintenanceWorkOrder(
+  body: Record<string, unknown>, requestedBy: AuthenticatedUser, request: Request,
+) {
+  requireOperationsRole(requestedBy);
   const assetId = requireUuid(body.assetId, "assetId");
   const title = shortText(body.title, "title", 200);
   const description = body.description === undefined || body.description === "" ? "" : shortText(body.description, "description", 2000);
@@ -267,9 +269,8 @@ export async function createMaintenanceWorkOrder(body: Record<string, unknown>, 
     assetId,title,description,workType,priority,dueAt,assignedTo,checklist,alarmId,
   })).digest("hex") : null;
   return inTransaction(async (client) => {
-    if (alarmId && (process.env.CLOUDFORGE_MULTI_ORGANIZATION_ENABLED==="true" || process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED==="true")) {
-      await requireLicensedModule(client,user.organizationId,"telemetry");
-    }
+    const user = await revalidateStaffOperation(client, request, requestedBy, "equipment", alarmId ? "telemetry" : undefined);
+    requireOperationsRole(user);
     if (key) {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         [JSON.stringify(["maintenance-intake",user.organizationId,user.id,key])]);

@@ -18,7 +18,7 @@ async function handlePOST(request: Request) {
   try {
     requireSameOrigin(request);
     const user = await requireUser(request);
-    return NextResponse.json(await createMaintenanceWorkOrder(await readJson(request), user), { status: 201 });
+    return NextResponse.json(await createMaintenanceWorkOrder(await readJson(request), user, request), { status: 201 });
   } catch (error) {
     return errorResponse(operationsError(error));
   }

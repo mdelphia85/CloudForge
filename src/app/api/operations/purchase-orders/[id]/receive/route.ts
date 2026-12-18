@@ -13,7 +13,7 @@ async function handlePOST(request: Request, { params }: Context) {
     const user = await requireUser(request);
     requireRole(user, "admin", "operator");
     const { id } = await params;
-    const result = await receivePurchaseOrderLine(requireUuid(id), await readJson(request), user);
+    const result = await receivePurchaseOrderLine(requireUuid(id), await readJson(request), user, request);
     return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {
     return errorResponse(operationsError(error));

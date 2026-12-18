@@ -188,9 +188,9 @@ jobs:
             apk info -e libxml2=2.13.9-r5
             apk info -e su-exec=0.3-r0
             apk info -e krb5-libs=1.22.4-r0
-            apk info -e busybox=1.37.0-r34
-            apk info -e busybox-binsh=1.37.0-r34
-            apk info -e ssl_client=1.37.0-r34
+            apk info -e busybox=1.37.0-r35
+            apk info -e busybox-binsh=1.37.0-r35
+            apk info -e ssl_client=1.37.0-r35
             postgres --version
           '
           legacy="$(mktemp -d)"

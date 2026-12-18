@@ -93,10 +93,20 @@ export function licenseEnforced() {
     process.env.CLOUDFORGE_LICENSE_ENFORCEMENT_REQUIRED === "true";
 }
 
+function requireAdditionalModule(modules: readonly LicenseModule[], module?: LicenseModule) {
+  if (module && !modules.includes(module)) {
+    throw new HttpError(403,"MODULE_NOT_LICENSED",`The ${module} module is also required for this operation.`);
+  }
+}
+
 export async function revalidateStaffOperation(
   client: PoolClient, request: Request, initialUser: AuthenticatedUser, licensedModule: LicenseModule,
+  additionalModule?: LicenseModule,
 ) {
-  if (licenseEnforced()) await requireLicensedModule(client, initialUser.organizationId, licensedModule);
+  if (licenseEnforced()) {
+    const { claims } = await requireLicensedModule(client, initialUser.organizationId, licensedModule);
+    requireAdditionalModule(claims.modules, additionalModule);
+  }
   const actor = await getAuthenticatedUser(request, "staff", client);
   if (!actor || actor.id !== initialUser.id || actor.organizationId !== initialUser.organizationId ||
       (process.env.CLOUDFORGE_MFA_REQUIRED === "true" && !actor.mfaEnabled)) {
@@ -135,9 +145,7 @@ async function enforceRouteLicense(organizationId: string, requestUrl: string, a
   const { claims } = await inTransaction(client => requireLicensedModule(client, organizationId, licensedModule));
   const equipmentTelemetry = /^\/api\/operations\/equipment\/[^/]+\/(?:telemetry|alarms)(?:\/|$)/.test(path);
   const linkedModule = additionalModule ?? (equipmentTelemetry ? "telemetry" : undefined);
-  if (linkedModule && !claims.modules.includes(linkedModule)) {
-    throw new HttpError(403, "MODULE_NOT_LICENSED", `The ${linkedModule} module is also required for this operation.`);
-  }
+  requireAdditionalModule(claims.modules, linkedModule);
   return claims.modules;
 }
 

@@ -21,6 +21,13 @@ cross-organization isolation. Do not remove it to serve multiple customers.
 
 ## Preparation (authorized administrator)
 
+Start with the tested x86-64 build configuration. The shared Alpine package
+installer requires BusyBox, busybox-binsh and ssl_client 1.37.0-r35 for
+all images. On AArch64 the build stops until Alpine publishes the fixed
+archives in the configured Alpine 3.24 repositories. AArch64 release
+qualification requires that build and its own deployment test.
+[Alpine 3.24 advisories](https://secdb.alpinelinux.org/v3.24/main.json)
+
 1. Use a current patched host with Docker Engine + Docker Compose v2.
    Restrict host administrative access, physical ports and backup access.
 2. Create local `secrets/` next to `compose.yaml`. It is ignored by Git and Docker build.

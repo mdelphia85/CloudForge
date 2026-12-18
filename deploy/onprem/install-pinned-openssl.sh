@@ -4,10 +4,7 @@ set -eu
 directory=$(mktemp -d)
 trap 'rm -rf "$directory"' EXIT
 architecture=$(apk --print-arch)
-case "$architecture" in
-  x86_64) busybox_version=1.37.0-r34 ;;
-  *) busybox_version=1.37.0-r32 ;;
-esac
+busybox_version=1.37.0-r35
 pins="libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 busybox=$busybox_version busybox-binsh=$busybox_version ssl_client=$busybox_version"
 for pin in $pins; do
   package=${pin%%=*}

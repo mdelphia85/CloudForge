@@ -2,9 +2,10 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { purchaseOrderStatuses } from "@/lib/purchase-order-status";
-import type { AuthenticatedUser } from "@/server/auth";
+import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 import { audit, nonNegativeMoney, optionalDate, optionalText, positive, requireProject, requireUuid, shortText } from "./shared";
 
 type PurchaseLineInput = { sku: string; quantity: string; unitPrice: string; projectId: string | null };
@@ -262,7 +263,8 @@ export async function updatePurchaseOrderStatus(
 export async function receivePurchaseOrderLine(
   orderId: string,
   body: Record<string, unknown>,
-  user: AuthenticatedUser,
+  requestedBy: AuthenticatedUser,
+  request: Request,
 ) {
   const lineId = requireUuid(body.lineId, "lineId");
   const quantity = positive(body.quantity, "quantity");
@@ -271,10 +273,12 @@ export async function receivePurchaseOrderLine(
   const key = shortText(body.idempotencyKey, "idempotencyKey", 128);
   const authorizeOverage = body.authorizeOverage === true;
   if (key.length < 8) throw new HttpError(400, "INVALID_KEY", "An idempotency key of at least 8 characters is required.");
-  if (authorizeOverage && user.role !== "admin") {
-    throw new HttpError(403, "FORBIDDEN", "Only an administrator can authorize a receipt overage.");
-  }
   return inTransaction(async (client) => {
+    const user = await revalidateStaffOperation(client, request, requestedBy, "purchasing", "inventory");
+    requireRole(user, "admin", "operator");
+    if (authorizeOverage && user.role !== "admin") {
+      throw new HttpError(403, "FORBIDDEN", "Only an administrator can authorize a receipt overage.");
+    }
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`purchase-receipt:${user.organizationId}:${key}`]);
     const previous = await client.query<{
       id: string; purchase_order_line_id: string; purchase_order_id: string; location: string; bin: string;

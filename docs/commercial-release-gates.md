@@ -3568,3 +3568,72 @@ observed defect. Quotes and agreements now use separate component
 identities for each customer. Qualification checks for one Quotes
 panel and one agreements panel before the customer screenshot and
 after selecting an imported customer.
+
+### Current authorization for purchasing receipts and maintenance intake
+
+Purchasing receipts recheck the active staff session, role, Purchasing
+entitlement and Inventory entitlement within the receiving transaction.
+Only a current tenant administrator can authorize an overage. Maintenance
+intake rechecks the staff session, Equipment entitlement and, for
+alarm-linked requests, Telemetry entitlement before creating work.
+
+On the incumbent source, native restricted-role fixtures reproduced
+receipt or work-order creation after a membership changed while a
+request was in progress. The corrected PostgreSQL 18.7 fixtures rejected
+both writes, rejected entitlement withdrawal, and preserved the stock
+balance, receipt and movement ledgers and work-order records. Authorized
+follow-up operations retained idempotency and the linked CMMS purchasing,
+receiving, return and closure sequence. The earlier isolated receipt
+qualification is retained as historical evidence. The confirmed
+current-authority gap requires exact follow-up hosted requalification.
+
+### December 18 container security correction
+
+The exact required run for `471385f2c51ee3fddbee4cf5ba922abaffc217c9`
+passed four jobs. The principal suites passed 78 application unit,
+236 PostgreSQL, six gateway and six antivirus archive tests with no
+counted failures or skips. The hosted
+encrypted recovery step verified retirement of restored credentials
+before the image scan stopped the on-premises job. Final browser
+and branding qualification did not run in that job.
+
+Trivy reported three high, three medium and three low findings in
+each of the application, PostgreSQL and ClamAV images. The blocking
+records were CVE-2026-124747 on BusyBox, busybox-binsh and ssl_client
+1.37.0-r34. Alpine lists 1.37.0-r35 as the fix for that advisory and
+two additional BusyBox advisories. The shared installer now pins all
+three packages to 1.37.0-r35 and still verifies the installed versions.
+Local checks verified signatures and signed payload digests for all
+three x86-64 repository packages and confirmed identical files on the
+two official mirrors. Exact hosted rebuild and rescan are required.
+The inspected official AArch64 mirrors did not yet provide the fixed
+archives. The installer fails before installing packages in that case.
+[Exact failed image scan](https://github.com/mdelphia85/CloudForge/actions/runs/50396834473)
+[Alpine 3.24 advisories](https://secdb.alpinelinux.org/v3.24/main.json)
+
+The paired capacity run for that commit used four AMD EPYC 9V74 vCPUs
+and ten total database connections. All windows reconciled both tenants
+with zero unexpected errors. Every 50- and 100-client window met the
+500 ms objective. Every 200-client window exceeded it.
+
+| Clients | One replica P95, repeats | Two replicas P95, repeats |
+| ---: | ---: | ---: |
+| 50 | 148 / 246 ms | 187 / 237 ms |
+| 100 | 472 / 328 ms | 374 / 484 ms |
+| 200 | 674 / 571 ms | 555 / 630 ms |
+
+The two-replica 200-client windows delivered 510.94–542.39 requests/s
+with P99 of 722–899 ms, up to 148 waiting acquisitions and a worst
+sampled acquisition P95 of 425 ms. The 200-client objective remains open
+on that tested configuration.
+[Exact failed capacity gate](https://github.com/mdelphia85/CloudForge/actions/runs/50396829985)
+
+After the purchasing and maintenance authority corrections, the native
+PostgreSQL 18.7 suite passed 234 cases across 29 files. Three cases
+require the hosted ClamAV fixture. The scoped standalone customer
+exercise verified the linked receipt, stock and maintenance workflow,
+encrypted restoration, denial of archived portal credentials, and
+successful fresh MFA followed by scoped reads. It measured 243 ms to
+archive and 23,002 ms to resume authenticated business reads, including
+the MFA fixture's time window. The fixture used a controlled scanner and
+an adapter to run the managed restore script with native PostgreSQL.

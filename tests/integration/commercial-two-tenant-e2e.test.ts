@@ -1342,6 +1342,54 @@ it("rechecks staff authority before generic operational status changes", async (
   expect(authorized.body).toMatchObject({ id, status: "active" });
 });
 
+it("requires current authority to persist a reviewed maintenance request", async () => {
+  const db = testPool();
+  const asset = await call(equipmentRegistry.POST, {
+    path: "/api/operations/equipment", method: "POST", cookie: a.admin.cookie,
+    body: { assetTag: "MAINTENANCE-INTAKE-AUTH", name: "Maintenance intake fixture", customerSite: "Isolated facility" },
+  });
+  expect(asset.status).toBe(201);
+  const path = "/api/operations/maintenance/work-orders";
+  const draft = {
+    assetId: asset.body.id, title: "Reviewed synthetic voice request", description: "Inspect the synthetic fixture.",
+    controlledWorkflow: true, idempotencyKey: "reviewed-maintenance-request",
+  };
+  const { rows: [operator] } = await db.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [a.operator.email]);
+  const changeRole = async (role: "operator" | "viewer") => {
+    const changed = await db.query("UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2",
+      [aOrg, operator.id, role]);
+    expect(changed.rowCount).toBe(1);
+  };
+  try {
+    const refused = await workOrders.POST(delayedRequest(path,"POST",a.operator.cookie,draft,() => changeRole("viewer")));
+    expect(refused.status).toBe(403);
+  } finally {
+    await changeRole("operator");
+  }
+  let replacement: string | undefined;
+  try {
+    const refused = await workOrders.POST(delayedRequest(path,"POST",a.operator.cookie,draft,async () => {
+      replacement = await license(aOrg, 3, ["inventory"], 7_500);
+    }));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "MODULE_NOT_LICENSED" });
+  } finally {
+    if (replacement) await db.query("DELETE FROM organization_licenses WHERE license_id=$1", [replacement]);
+  }
+  const persisted = () => db.query(
+    "SELECT id,status,description FROM maintenance_work_orders WHERE organization_id=$1 AND intake_key=$2",
+    [aOrg, draft.idempotencyKey],
+  );
+  expect((await persisted()).rows).toEqual([]);
+  const submit = () => call(workOrders.POST, { path, method: "POST", cookie: a.operator.cookie, body: draft });
+  const created = await submit();
+  expect(created.status).toBe(201);
+  expect((await submit()).body.id).toBe(created.body.id);
+  expect((await persisted()).rows).toEqual([
+    { id: created.body.id, status: "requested", description: draft.description },
+  ]);
+});
+
 it("requires current staff authority and entitlement when an SOP mutation starts", async () => {
   const db = testPool();
   const draft = {
@@ -2195,6 +2243,56 @@ it("reserves, issues and reconciles maintenance parts without sharing stock clai
     expect((await poStatus(poId,"cancelled")).body.code).toBe("MODULE_NOT_LICENSED");
     expect((await receive("0.500")).body.code).toBe("MODULE_NOT_LICENSED");
   } finally { await testPool().query("DELETE FROM organization_licenses WHERE license_id=$1",[inventoryOnly]); }
+  const receiptPath = `/api/operations/purchase-orders/${poId}/receive`;
+  const receiptParams = { params: Promise.resolve({ id: poId }) };
+  const deniedReceipt = {
+    lineId: line.id, quantity: "2.000", location: source.location, bin: source.bin,
+    idempotencyKey: "maintenance-receipt-outdated-authority",
+  };
+  const db = testPool();
+  const readStock = () => db.query(
+    `SELECT s.on_hand::text AS on_hand
+       FROM inventory_stock s JOIN purchase_order_lines l
+         ON l.organization_id=s.organization_id AND l.item_id=s.item_id
+      WHERE l.id=$1 AND s.location=$2 AND s.bin=$3`,
+    [line.id, source.location, source.bin],
+  );
+  const initialStock = (await readStock()).rows;
+  expect(initialStock).toHaveLength(1);
+  const setReceiptRole = (role: "admin" | "operator") => db.query(
+    "UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2",
+    [aOrg, a.admin.id, role],
+  );
+  try {
+    const downgraded = await purchaseReceive.POST(delayedRequest(receiptPath, "POST", a.admin.cookie,
+      { ...deniedReceipt, authorizeOverage: true }, () => setReceiptRole("operator")), receiptParams);
+    expect(downgraded.status).toBe(403);
+    expect(await downgraded.json()).toMatchObject({ code: "FORBIDDEN" });
+  } finally {
+    await setReceiptRole("admin");
+  }
+  for (const remainingModule of ["inventory", "purchasing"]) {
+    let replacement: string | undefined;
+    try {
+      const revoked = await purchaseReceive.POST(delayedRequest(receiptPath, "POST", a.admin.cookie,
+        { ...deniedReceipt, quantity: "0.250" }, async () => {
+          replacement = await license(aOrg, 6, [remainingModule], 8_000);
+        }), receiptParams);
+      expect(revoked.status).toBe(403);
+      expect(await revoked.json()).toMatchObject({ code: "MODULE_NOT_LICENSED" });
+    } finally {
+      if (replacement) await db.query("DELETE FROM organization_licenses WHERE license_id=$1", [replacement]);
+    }
+  }
+  expect((await db.query(`
+    SELECT l.received_qty::text AS received,
+      (SELECT count(*)::int FROM purchase_receipts r WHERE r.purchase_order_line_id=l.id) AS receipts,
+      (SELECT count(*)::int FROM inventory_movements m
+        WHERE m.organization_id=l.organization_id AND m.idempotency_key=$2) AS movements
+    FROM purchase_order_lines l WHERE l.id=$1`,
+    [line.id, "po-receipt:" + deniedReceipt.idempotencyKey])).rows)
+    .toEqual([{ received: "0.000", receipts: 0, movements: 0 }]);
+  expect((await readStock()).rows).toEqual(initialStock);
   expect((await receive("0.500")).body.status).toBe("partially_received");
   expect((await receive("0.500")).status).toBe(200);
   expect((await receive("0.500",a.admin.cookie,{authorizeOverage:true})).body.code).toBe("KEY_REUSED");
