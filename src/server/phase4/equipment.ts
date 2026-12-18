@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "@/server/auth";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 import { initializeSimulatedTelemetry } from "./default-tags";
 import {
   assetViewerScope,
@@ -143,10 +144,12 @@ export async function listEquipment(user: AuthenticatedUser, telemetryAvailable:
   return { equipment: result.rows };
 }
 
-export async function createEquipment(body: Record<string, unknown>, user: AuthenticatedUser) {
-  requireOperationsRole(user);
+export async function createEquipment(body: Record<string, unknown>, requestedBy: AuthenticatedUser, request: Request) {
+  requireOperationsRole(requestedBy);
   const input = parseAsset(body) as AssetInput;
   return inTransaction(async (client) => {
+    const user = await revalidateStaffOperation(client, request, requestedBy, "equipment");
+    requireOperationsRole(user);
     await validateAssetRelations(client, input,user.organizationId);
     const created = await client.query<{ id: string }>(
       "INSERT INTO engineering_assets(project_id,asset_tag,name,customer_site,area,plc_make,plc_model,hmi_make,hmi_model,notes," +
@@ -226,11 +229,13 @@ export async function getEquipment(assetId: string, user: AuthenticatedUser, tel
   });
 }
 
-export async function updateEquipment(assetId: string, body: Record<string, unknown>, user: AuthenticatedUser) {
-  requireOperationsRole(user);
+export async function updateEquipment(assetId: string, body: Record<string, unknown>, requestedBy: AuthenticatedUser, request: Request) {
+  requireOperationsRole(requestedBy);
   const input = parseAsset(body, true);
   if (!Object.keys(input).length) throw new HttpError(400, "NO_UPDATES", "Provide at least one equipment field to update.");
   return inTransaction(async (client) => {
+    const user = await revalidateStaffOperation(client, request, requestedBy, "equipment");
+    requireOperationsRole(user);
     const current = await requireAssetAccess(client, assetId, user, true);
     const merged = {
       projectId: input.projectId === undefined ? current.project_id : input.projectId,
@@ -292,8 +297,8 @@ export async function updateEquipment(assetId: string, body: Record<string, unkn
   });
 }
 
-export async function retireEquipment(assetId: string, user: AuthenticatedUser) {
-  return updateEquipment(assetId, { status: "retired" }, user);
+export async function retireEquipment(assetId: string, user: AuthenticatedUser, request: Request) {
+  return updateEquipment(assetId, { status: "retired" }, user, request);
 }
 
 export async function requireReadableEquipment(assetId: unknown, user: AuthenticatedUser) {

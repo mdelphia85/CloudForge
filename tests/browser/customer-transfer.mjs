@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+export async function verifyCustomerQuoteControls(page) {
+  assert.equal(await page.getByRole("heading", { name: "Quotes", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "New quote", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("heading", { name: "Contracts and warranties", exact: true }).count(), 1);
+}
+
 export async function verifyCustomerTransfer(page, capture) {
   const directory = page.getByRole("region", { name: "Customer directory" });
   const controls = directory.getByText("Import and export customers", { exact: true });
@@ -25,6 +31,7 @@ export async function verifyCustomerTransfer(page, capture) {
   await customer.click();
   await page.getByRole("heading", { name: "Browser transfer customer", exact: true }).waitFor();
   await page.getByText("A synthetic, auditable record", { exact: true }).waitFor();
+  await verifyCustomerQuoteControls(page);
 
   await directory.getByRole("searchbox", { name: "Search customers" }).fill("BROWSER-TRANSFER");
   await directory.getByRole("button", { name: "Search", exact: true }).click();

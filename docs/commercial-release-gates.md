@@ -3481,6 +3481,90 @@ its own transaction, and every request still performs the original
 session, database and license checks. The existing two-tenant skew/reuse
 fixture now alternates prepared and unprepared inventory and directory
 reads, checks tenant-specific records, and checks unscoped inventory
-visibility after the concurrent requests. The optimization requires
-new exact-SHA CI and matched capacity measurements; no improvement has
-yet been measured and no capacity gate is closed.
+visibility after the concurrent requests. The following qualification
+records the exact-SHA CI and matched capacity measurements for that
+change.
+
+### Exact prepared-read candidate verification
+
+All five required jobs passed on
+`da0360ad8f375232e54cc90cca793d3449b15d7d`. The principal suites
+passed 78 application unit, 234 PostgreSQL, six gateway and six
+antivirus archive cases, with zero counted failures or skips. The three
+candidate images returned zero findings within their Trivy scan scope.
+The database interruption exercise restored all 24 authenticated reads
+in 811 ms, with four denials during the interruption. Full disaster
+recovery requires separate verification.
+[Exact required CI](https://github.com/mdelphia85/CloudForge/actions/runs/50154835732)
+[Dependency inventory](https://github.com/mdelphia85/CloudForge/actions/runs/50154835732/artifacts/17163191571)
+[Image inventory](https://github.com/mdelphia85/CloudForge/actions/runs/50154835732/artifacts/17163690779)
+[Hosted screenshots](https://github.com/mdelphia85/CloudForge/actions/runs/50154835732/artifacts/17163297503)
+
+The matched capacity run used four Intel Xeon 6973P-C vCPUs and
+ten total pooled connections. Both topologies met 500 ms P95 in
+every measured window. All windows reported zero unexpected errors
+and reconciled both tenants.
+
+| Clients | One replica P95, repeats | Two replicas P95, repeats |
+| ---: | ---: | ---: |
+| 50 | 123 / 124 ms | 138 / 143 ms |
+| 100 | 250 / 239 ms | 264 / 244 ms |
+| 200 | 472 / 463 ms | 469 / 456 ms |
+
+At 200 clients, one replica delivered 540.62–548.87 requests/s
+and two delivered 646.10–657.77 requests/s. Two-replica P99
+was 614–616 ms. These measurements qualify the tested hardware,
+topologies and exact candidate for the short workload. The earlier AMD
+result used a different candidate and hardware. It remains an open
+capacity limitation for that tested configuration. The two-hour
+endurance result on `331d9de` applies to its original source revision.
+[Exact matched capacity](https://github.com/mdelphia85/CloudForge/actions/runs/50173919322)
+
+The earlier `331d9de` required run also passed its six archive
+tests. The hosted screenshots had 280 decodable exact-commit PNGs
+across seven viewport widths, with 40 per width. The sampled 320px
+customer import preview and 1440px blocked-artwork sign-in rendered
+the exact tagline and developer credit. Manual assistive-technology
+review and owner visual acceptance remain open.
+[Earlier verified branding archive](https://github.com/mdelphia85/CloudForge/actions/runs/49996540584/artifacts/17088304877)
+
+The development rollback fixture at
+`6f5ff949139a45f853d13beffdd4e8c4091c8ad3` produced eight moderate
+and two critical findings in the `331d9de` hosted full-dependency
+build, with one moderate finding after pruning. A separate local
+audit of that historical lockfile counted 12 moderate and 18 critical
+entries in the full tree and three moderate entries in the
+production-only tree. The audits have different resolution and reporting
+scopes. The historical image remains restricted to compatibility
+exercises. Candidate scan results are recorded for their exact commits.
+
+### Encrypted recovery and staff operational edits
+
+The managed encrypted restore retires saved sessions, unused invitations,
+password-reset links and disconnected approvals in the isolated recovery
+database. A controlled native PostgreSQL 18.7 fixture compared the
+previous script with the correction and verified invalidation, preservation
+of the source, legacy backup compatibility and refusal to overwrite an
+existing destination. A separate synthetic application drill verified
+denial of a previously issued customer session after encrypted restore,
+fresh MFA login, continued access to the permitted quotation and file,
+and renewed grant revocation. That drill measured 164 ms to archive and
+8,047 ms to authenticated business reads. Hosted container verification
+and separate-site disaster recovery remain separate requirements.
+
+The equipment edit form reloads fields when the operator selects a
+different equipment record. Chromium reproduced that a draft for the
+first asset remained in the second asset's form on `331d9de`.
+The corrected workflow preserved the first asset and reconciled the
+second asset's edit and audit event. Equipment and shared operational
+mutation handlers also recheck staff identity, role and signed module
+entitlement within their write transactions. Restricted-role PostgreSQL
+tests cover membership changes, session expiration, entitlement
+withdrawal, denied writes and subsequent authorized persistence.
+
+Chromium also reproduced duplicate Quotes panels after switching
+customer records. The historical import screenshot preserves the
+observed defect. Quotes and agreements now use separate component
+identities for each customer. Qualification checks for one Quotes
+panel and one agreements panel before the customer screenshot and
+after selecting an imported customer.

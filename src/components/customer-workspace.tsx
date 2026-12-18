@@ -402,7 +402,7 @@ export default function CustomerWorkspace() {
             {operationalHistory("Maintenance history", detail.maintenance, "/operations/equipment")}
             {operationalHistory("Field service history", detail.service, "/operations")}
           </div>}
-          {detail && <CustomerQuotes key={detail.customer.id} customerId={detail.customer.id}
+          {detail && <CustomerQuotes key={`quotes-${detail.customer.id}`} customerId={detail.customer.id}
             quotes={detail.quotes} opportunities={detail.opportunities} actorId={detail.actorId}
             customerActive={detail.customer.status === "active"}
             editable={editableCustomer} busy={busy} isAdmin={list.isAdmin} canCreateProject={detail.canLinkProjects}
@@ -413,7 +413,7 @@ export default function CustomerWorkspace() {
               await open(detail.customer.id);
             })}
           />}
-          {detail && <CustomerAgreements key={detail.customer.id} customerId={detail.customer.id}
+          {detail && <CustomerAgreements key={`agreements-${detail.customer.id}`} customerId={detail.customer.id}
             facilities={detail.facilities.filter(facility => !facility.archived_at)} equipment={detail.equipment.filter(asset => asset.status !== "retired")}
             isAdmin={list.isAdmin} editable={editableCustomer} />}
           {detail && list.isAdmin && detail.customer.status === "active" && <section className={panel + " space-y-3"}>

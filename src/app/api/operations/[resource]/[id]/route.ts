@@ -13,7 +13,7 @@ async function handlePATCH(request:Request,{params}:Context) {
     const {resource,id}=await params;
     if (!isResource(resource)) throw new HttpError(404,"NOT_FOUND","Unknown module.");
     const body=await readJson(request);
-    return NextResponse.json(await updateStatus(resource,requireUuid(id),body.status,user));
+    return NextResponse.json(await updateStatus(resource,requireUuid(id),body.status,user,request));
   } catch (error) { return errorResponse(operationsError(error)); }
 }
 

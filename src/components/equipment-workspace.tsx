@@ -545,7 +545,7 @@ export default function EquipmentWorkspace({ monitoring = false }: { monitoring?
 
           {canManage && selectedAsset && <details className="mt-3 rounded-lg border border-slate-200 p-4">
             <summary className="cursor-pointer text-xs font-bold text-slate-700">Edit equipment details</summary>
-            <form className="mt-4 grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
+            <form key={selectedAsset.id} className="mt-4 grid gap-3 md:grid-cols-2" onSubmit={submit(async (values) => {
               await api(`/api/operations/equipment/${selectedAsset.id}`, {
                 method: "PATCH", headers: { "content-type": "application/json" },
                 body: JSON.stringify({

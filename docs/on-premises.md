@@ -270,6 +270,12 @@ also covers older archives without a sidecar. The restore then streams a
 second decryption directly to PostgreSQL. Verify recovered inventory,
 organization IDs, audit events, engineering SHA-256 values, approved revision
 downloads, signed licenses, MFA logins, and end-to-end user workflows.
+The restore script invalidates the recovered database's existing sessions,
+unused invitations, password recovery links and disconnected recovery
+approvals. Sign in again and issue new invitations or recovery links when
+needed. Before promoting the database, reconcile staff and customer grants,
+revocations, and any recovery credentials issued or used after the backup
+was taken.
 Reapply the restricted application grants to the chosen recovery database
 with `docker compose run --rm --no-deps --pull never -e DB_NAME=cloudforge_restore_drill1 cloudforge-migrate`
 when rehearsing the candidate against the restored schema. Review the

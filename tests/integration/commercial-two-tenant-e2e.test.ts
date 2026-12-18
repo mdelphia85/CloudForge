@@ -1254,6 +1254,94 @@ it("qualifies the persisted SOP lifecycle, approval boundary and scanned files a
   expect(events.rows.filter(row=>row.action==="sop.acknowledged")).toHaveLength(1);
 });
 
+it("requires current staff authority and equipment entitlement before registry mutations", async () => {
+  const db = testPool();
+  const path = "/api/operations/equipment";
+  const fixture = { assetTag: "EQUIPMENT-AUTHORITY", name: "Synthetic equipment", customerSite: "Qualification facility" };
+  const { rows: [operator] } = await db.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [a.operator.email]);
+  const setOperatorRole = (role: "operator" | "viewer") => db.query(
+    "UPDATE organization_memberships SET role=$3 WHERE organization_id=$1 AND user_id=$2",
+    [aOrg, operator.id, role],
+  );
+  try {
+    const denied = await equipmentRegistry.POST(delayedRequest(path, "POST", a.operator.cookie, fixture, () => setOperatorRole("viewer")));
+    expect(denied.status).toBe(403);
+    expect((await db.query("SELECT id FROM engineering_assets WHERE organization_id=$1 AND asset_tag=$2",
+      [aOrg, fixture.assetTag])).rows).toEqual([]);
+  } finally {
+    await setOperatorRole("operator");
+  }
+  const legacyPath = "/api/operations/assets";
+  const legacyFixture = { asset_tag: fixture.assetTag, name: fixture.name, customer_site: fixture.customerSite };
+  try {
+    const denied = await resources.POST(
+      delayedRequest(legacyPath, "POST", a.operator.cookie, legacyFixture, () => setOperatorRole("viewer")),
+      { params: Promise.resolve({ resource: "assets" }) },
+    );
+    expect(denied.status).toBe(403);
+    expect((await db.query("SELECT id FROM engineering_assets WHERE organization_id=$1 AND asset_tag=$2",
+      [aOrg, fixture.assetTag])).rows).toEqual([]);
+  } finally {
+    await setOperatorRole("operator");
+  }
+
+  const registered = await call(equipmentRegistry.POST, { path, method: "POST", cookie: a.operator.cookie, body: fixture });
+  expect(registered.status).toBe(201);
+  const id = String(registered.body.id);
+  const detailPath = path + "/" + id;
+  const params = { params: Promise.resolve({ id }) };
+  let replacement: string | undefined;
+  try {
+    const denied = await equipment.PATCH(delayedRequest(detailPath, "PATCH", a.operator.cookie,
+      { name: "Update after withdrawal" }, async () => {
+        replacement = await license(aOrg, 3, ["inventory"], 7_500);
+      }), params);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ code: "MODULE_NOT_LICENSED" });
+  } finally {
+    if (replacement) await db.query("DELETE FROM organization_licenses WHERE license_id=$1", [replacement]);
+  }
+  expect((await db.query("SELECT name,status FROM engineering_assets WHERE id=$1", [id])).rows)
+    .toEqual([{ name: fixture.name, status: "active" }]);
+  const modifications = () => db.query("SELECT action FROM audit_events WHERE entity_id=$1 AND action='equipment.updated'", [id]);
+  expect((await modifications()).rows).toEqual([]);
+  const updated = await call(request => equipment.PATCH(request, params), {
+    path: detailPath, method: "PATCH", cookie: a.operator.cookie, body: { name: "Authorized registry update" },
+  });
+  expect(updated.status).toBe(200);
+  const retired = await call(request => equipment.DELETE(request, params), {
+    path: detailPath, method: "DELETE", cookie: a.operator.cookie,
+  });
+  expect(retired.body).toMatchObject({ id, status: "retired" });
+  expect((await modifications()).rows).toHaveLength(2);
+});
+
+it("rechecks staff authority before generic operational status changes", async () => {
+  const path = "/api/operations/projects";
+  const project = await call(request => resources.POST(request,{params:Promise.resolve({resource:"projects"})}), {
+    path, method: "POST", cookie: a.operator.cookie,
+    body: { code: "CURRENT-PROJECT-AUTH", name: "Status fixture", customer: "Synthetic customer" },
+  });
+  expect(project.status).toBe(201);
+  const id = String(project.body.id);
+  const params = { params: Promise.resolve({ id, resource: "projects" }) };
+  const db = testPool();
+  const token = hashToken(a.operator.cookie.split("=")[1]);
+  const { rows: [session] } = await db.query<{ expires_at: Date }>("SELECT expires_at FROM sessions WHERE token_hash=$1", [token]);
+  try {
+    const denied = await resourceStatus.PATCH(delayedRequest(path+"/"+id,"PATCH",a.operator.cookie,{status:"active"},
+      () => db.query("UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", [token])), params);
+    expect(denied.status).toBe(401);
+    expect((await db.query("SELECT status FROM projects WHERE id=$1", [id])).rows).toEqual([{ status: "planned" }]);
+  } finally {
+    await db.query("UPDATE sessions SET expires_at=$2 WHERE token_hash=$1", [token, session.expires_at]);
+  }
+  const authorized = await call(request => resourceStatus.PATCH(request,params), {
+    path: path+"/"+id, method: "PATCH", cookie: a.operator.cookie, body: { status: "active" },
+  });
+  expect(authorized.body).toMatchObject({ id, status: "active" });
+});
+
 it("requires current staff authority and entitlement when an SOP mutation starts", async () => {
   const db = testPool();
   const draft = {
@@ -3295,6 +3383,15 @@ it("records exact Field Service labor, scopes technician visibility and reconcil
 });
 
 it("keeps prepared business projections tenant-scoped under skewed record counts",async()=>{
+  const preparedSku = "PREPARED-SHARED-SKU";
+  const localItemName = "Prepared local inventory fixture";
+  const foreignItemName = "Prepared foreign inventory fixture";
+  for (const [cookie, name] of [[a.admin.cookie, localItemName], [bCookie, foreignItemName]]) {
+    const item = await call(inventory.POST, {
+      path: "/api/inventory", cookie, method: "POST", body: itemBody({ sku: preparedSku, name }),
+    });
+    expect(item.status).toBe(201);
+  }
   const local=await call(customers.POST,{cookie:a.admin.cookie,path:"/api/customers",method:"POST",
     body:{code:"PREPARED-LOCAL",company_name:"Larger CRM fixture",status:"active"}});
   const foreign=await call(customers.POST,{cookie:bCookie,path:"/api/customers",method:"POST",
@@ -3347,8 +3444,8 @@ it("keeps prepared business projections tenant-scoped under skewed record counts
         ]);
         expect([localInventory.status,foreignInventory.status,localDirectory.status,foreignDirectory.status])
           .toEqual([200,200,200,200]);
-        expect(localInventory.body.items.find((item:{sku:string})=>item.sku===sameSku)?.name).toBe("Org A Bolts");
-        expect(foreignInventory.body.items.find((item:{sku:string})=>item.sku===sameSku)?.name).toBe("Org B Different Part");
+        expect(localInventory.body.items.find((item:{sku:string})=>item.sku===preparedSku)?.name).toBe(localItemName);
+        expect(foreignInventory.body.items.find((item:{sku:string})=>item.sku===preparedSku)?.name).toBe(foreignItemName);
         expect(localDirectory.body.customers.map((row:{code:string})=>row.code)).toEqual(["PREPARED-LOCAL"]);
         expect(foreignDirectory.body.customers.map((row:{code:string})=>row.code)).toEqual(["PREPARED-FOREIGN"]);
         expect((await getPool().query("SELECT sku FROM inventory_items")).rows).toEqual([]);

@@ -468,6 +468,28 @@ jobs:
           umask 077
           age-keygen -pq=false -o /tmp/cloudforge-ci-recovery.key
           recipient="$(age-keygen -y /tmp/cloudforge-ci-recovery.key)"
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            exec psql -U cloudforge_admin -d cloudforge -v ON_ERROR_STOP=1
+          ' <<'SQL'
+          DO $fixture$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM sessions) THEN
+              RAISE EXCEPTION 'The pre-backup fixture must contain a session';
+            END IF;
+          END;
+          $fixture$;
+          INSERT INTO organization_invitations (organization_id,email,role,token_hash,expires_at,created_by)
+          SELECT m.organization_id,'restore-pending-invitation@example.test','viewer',repeat('8',64),now()+interval '1 hour',m.user_id
+            FROM organization_memberships m ORDER BY m.created_at,m.user_id LIMIT 1;
+          INSERT INTO users (email,display_name,password_hash,role)
+            VALUES ('restore-pending-recovery@example.test','Recovery qualification account','fixture-only','viewer');
+          INSERT INTO auth_recovery_recipients (user_id,verified_email,local_approval_expires_at)
+          SELECT id,email,now()+interval '1 hour' FROM users WHERE email='restore-pending-recovery@example.test';
+          INSERT INTO auth_password_recovery (user_id,token_hash,session_epoch,expires_at)
+          SELECT id,repeat('9',64),session_epoch,now()+interval '1 hour'
+            FROM users WHERE email='restore-pending-recovery@example.test';
+          SQL
           mkdir -p /tmp/cloudforge-ci-encrypted
           CLOUDFORGE_BACKUP_DIR=/tmp/cloudforge-ci-encrypted \
           CLOUDFORGE_BACKUP_RECIPIENT="$recipient" \
@@ -532,6 +554,19 @@ jobs:
           fi
           bash deploy/onprem/restore-encrypted.sh \
             "$archive" cloudforge_restore_secure_ci /tmp/cloudforge-ci-recovery.key
+          credential_state="$(docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
+            exec psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atv ON_ERROR_STOP=1
+          ' <<'SQL'
+          SELECT (SELECT count(*) FROM sessions),
+            (SELECT count(*) FROM organization_invitations
+              WHERE email='restore-pending-invitation@example.test' AND revoked_at IS NOT NULL),
+            (SELECT count(*) FROM auth_password_recovery r JOIN auth_recovery_recipients a USING (user_id)
+              WHERE a.verified_email='restore-pending-recovery@example.test'
+              AND r.consumed_at IS NOT NULL AND a.local_approval_expires_at IS NULL);
+          SQL
+          )"
+          test "$credential_state" = '0|1|1'
           actual="$(docker compose exec -T postgres sh -ec '
             export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
             psql -U cloudforge_admin -d cloudforge_restore_secure_ci -Atc \

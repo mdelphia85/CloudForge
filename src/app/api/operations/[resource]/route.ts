@@ -20,7 +20,7 @@ async function handlePOST(request:Request, {params}:Context) {
     requireRole(user,"admin","operator");
     const {resource}=await params;
     if (!isResource(resource)) throw new HttpError(404,"NOT_FOUND","Unknown module.");
-    return NextResponse.json(await createResource(resource,await readJson(request),user),{status:201});
+    return NextResponse.json(await createResource(resource,await readJson(request),user,request),{status:201});
   } catch (error) { return errorResponse(operationsError(error)); }
 }
 

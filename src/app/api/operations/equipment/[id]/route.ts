@@ -26,7 +26,7 @@ async function handlePATCH(request: Request, { params }: Context) {
     requireSameOrigin(request);
     const user = await requireUser(request);
     const { id } = await params;
-    return NextResponse.json(await updateEquipment(requireUuid(id, "equipmentId"), await readJson(request), user));
+    return NextResponse.json(await updateEquipment(requireUuid(id, "equipmentId"), await readJson(request), user, request));
   } catch (error) {
     return errorResponse(operationsError(error));
   }
@@ -37,7 +37,7 @@ async function handleDELETE(request: Request, { params }: Context) {
     requireSameOrigin(request);
     const user = await requireUser(request);
     const { id } = await params;
-    return NextResponse.json(await retireEquipment(requireUuid(id, "equipmentId"), user));
+    return NextResponse.json(await retireEquipment(requireUuid(id, "equipmentId"), user, request));
   } catch (error) {
     return errorResponse(operationsError(error));
   }

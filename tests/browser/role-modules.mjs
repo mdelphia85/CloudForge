@@ -7,7 +7,8 @@ import { verifyFieldServiceRetry } from "./field-service-retry.mjs";
 import { verifyMaintenanceLedgerRetry, verifyMaintenancePurchaseConversion } from "./maintenance-ledger-retry.mjs";
 import { verifyEffectiveProjectProcedure } from "./sop-effective.mjs";
 import { verifyMonitoringHealth } from "./plc-monitoring-health.mjs";
-import { verifyCustomerTransfer } from "./customer-transfer.mjs";
+import { verifyCustomerQuoteControls, verifyCustomerTransfer } from "./customer-transfer.mjs";
+import { verifyEquipmentEditSelection } from "./equipment-selection.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -478,6 +479,7 @@ try {
             await customerPage.getByRole("combobox", { name: "Status", exact: true }).selectOption("active");
             await customerPage.getByRole("button", { name: "Save customer", exact: true }).click();
             await customerPage.getByRole("heading", { name: "Browser qualification customer", exact: true }).waitFor();
+            await verifyCustomerQuoteControls(customerPage);
             await auditBrandControls(customerPage, customerPage.getByRole("main"));
             await captureCompactBrand(customerPage, "customer-record", "Customers & CRM",
               customerPage.getByRole("button", { name: "Edit customer", exact: true }));
@@ -930,6 +932,9 @@ try {
         await page.reload();
         const requisition = await verifyMaintenanceLedgerRetry(page, origin, retryJobId, "BROWSER-STOCK", "Warehouse", "B01");
         await verifyMaintenancePurchaseConversion(page, origin, requisition, retryJobId, "Warehouse", "B01");
+        await verifyEquipmentEditSelection(page, origin, screenshots
+          ? control => captureCompactBrand(page, "equipment-edit-selection", "Equipment, maintenance & monitoring", control)
+          : undefined);
 
         await page.goto(origin + "/operations");
         await page.getByRole("link", { name: "Operational reports", exact: true }).click();

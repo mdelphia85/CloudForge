@@ -50,8 +50,31 @@ age -d -i "$identity" "$archive" | docker compose exec -T postgres sh -ec '
 
 migrations="$(docker compose exec -T postgres sh -ec '
   export PGPASSWORD="$(cat /run/secrets/postgres_admin_password)"
-  exec psql -U cloudforge_admin -d "$1" -Atc "SELECT count(*) FROM schema_migrations"
-' sh "$target")"
+  exec psql -U cloudforge_admin -d "$1" -qAtv ON_ERROR_STOP=1
+' sh "$target" <<'SQL'
+BEGIN;
+-- A snapshot can predate logout, revocation or use of a one-time token.
+-- Preserve account and audit records while retiring restored bearer credentials.
+DELETE FROM public.sessions;
+DO $recovery$
+BEGIN
+  IF to_regclass('public.organization_invitations') IS NOT NULL THEN
+    UPDATE public.organization_invitations SET revoked_at=clock_timestamp()
+      WHERE accepted_at IS NULL AND revoked_at IS NULL;
+  END IF;
+  IF to_regclass('public.auth_password_recovery') IS NOT NULL THEN
+    UPDATE public.auth_password_recovery SET consumed_at=clock_timestamp()
+      WHERE consumed_at IS NULL;
+    UPDATE public.auth_recovery_recipients SET local_approval_expires_at=NULL
+      WHERE local_approval_expires_at IS NOT NULL;
+  END IF;
+END;
+$recovery$;
+SELECT count(*) FROM public.schema_migrations;
+COMMIT;
+SQL
+)"
 test "${migrations}" -gt 0 || { echo "Recovered schema migrations missing." >&2; exit 1; }
 echo "CloudForge restore completed in isolated database: $target"
-echo "Verify engineer program hashes, organization records, stock, audit and login before declaring recovery."
+echo "Restored sessions, pending invitations, and password recovery credentials were invalidated."
+echo "Verify new logins, access grants, engineer program hashes, organization records, stock and audit before declaring recovery."

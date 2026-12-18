@@ -2,9 +2,10 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { getPool, inTransaction } from "@/server/db";
 import { HttpError } from "@/server/errors";
-import type { AuthenticatedUser } from "@/server/auth";
+import { requireRole, type AuthenticatedUser } from "@/server/auth";
 import { initializeSimulatedTelemetry } from "@/server/phase4/default-tags";
 import { OPERATIONS_RESOURCE_MODULES, type OperationsResource } from "@/lib/operations-overview";
+import { revalidateStaffOperation } from "@/server/tenant-context";
 
 export type Resource = OperationsResource;
 export const RESOURCES = Object.keys(OPERATIONS_RESOURCE_MODULES) as Resource[];
@@ -203,7 +204,7 @@ export async function listOverview(
   return overview;
 }
 
-export async function createResource(resource: Resource, payload: Record<string,unknown>, user: AuthenticatedUser) {
+export async function createResource(resource: Resource, payload: Record<string,unknown>, requestedBy: AuthenticatedUser, request: Request) {
   const spec = SPECS[resource];
   const fields: string[] = [];
   const values: unknown[] = [];
@@ -223,6 +224,8 @@ export async function createResource(resource: Resource, payload: Record<string,
     values[i] = String(values[i]).toUpperCase();
   }
   return inTransaction(async client => {
+    const user = await revalidateStaffOperation(client, request, requestedBy, OPERATIONS_RESOURCE_MODULES[resource]);
+    requireRole(user, "admin", "operator");
     const skuAt = spec.fields.findIndex(x=>x.key==="sku");
     if (skuAt >= 0) {
       const i = fields.indexOf("item_id");
@@ -303,10 +306,12 @@ const TRANSITIONS: Partial<Record<Resource,Record<string,readonly string[]>>> = 
   },
 };
 
-export async function updateStatus(resource: Resource, id: string, next: unknown, user: AuthenticatedUser) {
+export async function updateStatus(resource: Resource, id: string, next: unknown, requestedBy: AuthenticatedUser, request: Request) {
   const allowed = TRANSITIONS[resource];
   if (!allowed || typeof next !== "string") throw new HttpError(400,"INVALID_STATUS","This status cannot be edited here.");
   return inTransaction(async client=>{
+    const user = await revalidateStaffOperation(client, request, requestedBy, OPERATIONS_RESOURCE_MODULES[resource]);
+    requireRole(user, "admin", "operator");
     const table = SPECS[resource].table;
     const found = await client.query<{status:string}>("SELECT status FROM "+table+" WHERE id=$1 AND organization_id=$2 FOR UPDATE",[id,user.organizationId]);
     if (!found.rowCount) throw new HttpError(404,"NOT_FOUND","Record not found.");
