@@ -12,14 +12,15 @@ export class HttpError extends Error {
 }
 
 export function errorResponse(error: unknown): NextResponse {
+  const headers = { "Cache-Control": "no-store" };
   if (error instanceof HttpError) {
-    return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    return NextResponse.json({ error: error.message, code: error.code }, { status: error.status, headers });
   }
 
-  console.error("Unhandled API error.", error);
+  console.error("Unhandled API error.");
   return NextResponse.json(
     { error: "The request could not be completed.", code: "INTERNAL_ERROR" },
-    { status: 500 },
+    { status: 500, headers },
   );
 }
 
@@ -54,20 +55,37 @@ export function requireSameOrigin(request: Request): void {
 }
 
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const maximumBytes = 65_536;
+  const tooLarge = () => new HttpError(413, "BODY_TOO_LARGE", "Request body exceeds the 64 KB limit.");
   const contentLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > 65_536) {
-    throw new HttpError(413, "BODY_TOO_LARGE", "Request body exceeds the 64 KB limit.");
-  }
+  if (Number.isFinite(contentLength) && contentLength > maximumBytes) throw tooLarge();
+  const unreadable = () => new HttpError(400, "INVALID_BODY", "Unable to read request body.");
+  if (request.bodyUsed) throw unreadable();
 
-  let body: string;
+  let body = "";
+  let size = 0;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    body = await request.text();
+    reader = request.body?.getReader();
+    const decoder = new TextDecoder();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maximumBytes) {
+        // Stop pulling data. Sending the denial does not depend on transport cleanup.
+        void reader.cancel().catch(() => undefined);
+        break;
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    body += decoder.decode();
   } catch {
-    throw new HttpError(400, "INVALID_BODY", "Unable to read request body.");
+    throw unreadable();
+  } finally {
+    reader?.releaseLock();
   }
-  if (Buffer.byteLength(body, "utf8") > 65_536) {
-    throw new HttpError(413, "BODY_TOO_LARGE", "Request body exceeds the 64 KB limit.");
-  }
+  if (size > maximumBytes) throw tooLarge();
 
   let value: unknown;
   try {

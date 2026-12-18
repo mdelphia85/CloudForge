@@ -30,6 +30,22 @@ describe("item creation and retrieval", () => {
     expect(Number(row!.updated)).toBeGreaterThan(Date.now() - 60_000);
   });
 
+  it("returns the same item total for each stock bin", async () => {
+    const sku = "MULTI-BIN-TOTAL";
+    expect((await createItem({ sku, onHand: "3.125" })).status).toBe(201);
+    const receipt = await call(h.movements.POST, {
+      method: "POST", cookie: actors.admin.cookie, path: "/api/inventory/movements",
+      body: { sku, type: "receipt", quantity: "2.250", location: "Main warehouse", bin: "Z-02",
+        idempotencyKey: "multi-bin-total-receipt" },
+    });
+    expect(receipt.status).toBe(200);
+    const bins = (await list()).filter(item => item.sku === sku);
+    expect(bins).toMatchObject([
+      { bin: "A-01", onHand: "3.125", totalOnHand: "5.375" },
+      { bin: "Z-02", onHand: "2.250", totalOnHand: "5.375" },
+    ]);
+  });
+
   it("normalizes the SKU to upper case and trims text", async () => {
     await createItem({ sku: " trim-1 ", name: "  Washer  " });
     const row = (await list()).find((i) => i.sku === "TRIM-1");

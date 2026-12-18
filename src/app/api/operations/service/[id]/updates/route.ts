@@ -1,3 +1,4 @@
+import { withOrganizationRoute } from "@/server/tenant-context";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/server/auth";
 import { errorResponse, readJson, requireSameOrigin } from "@/server/errors";
@@ -6,13 +7,16 @@ import { recordServiceUpdate } from "@/server/phase3/field-service";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function POST(request: Request, { params }: Context) {
+async function handlePOST(request: Request, { params }: Context) {
   try {
     requireSameOrigin(request);
     const user = await requireUser(request);
     const { id } = await params;
-    return NextResponse.json(await recordServiceUpdate(requireUuid(id, "serviceJobId"), await readJson(request), user), { status: 201 });
+    const result = await recordServiceUpdate(requireUuid(id, "serviceJobId"), await readJson(request), user);
+    return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {
     return errorResponse(operationsError(error));
   }
 }
+
+export const POST = withOrganizationRoute(handlePOST);

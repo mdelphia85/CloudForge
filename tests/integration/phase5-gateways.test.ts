@@ -32,6 +32,51 @@ function signedHeaders(gatewayId: string, key: KeyObject, raw: string, timestamp
   };
 }
 
+it("maps an administrator's custom tag to the registered gateway without inventing simulator values", async () => {
+  const created = await call(equipment.POST, {
+    method: "POST", cookie: actors.admin.cookie,
+    body: { assetTag: "GW-CUSTOM", name: "Custom tag fixture", customerSite: "Test plant" },
+  });
+  expect(created.status).toBe(201);
+  const assetId = String(created.body.id);
+  const context = { params: Promise.resolve({ id: assetId }) };
+  const status = (provider?: string) => call(request => telemetry.GET(request, context), {
+    cookie: actors.admin.cookie, path: `/api/operations/equipment/${assetId}/telemetry${provider ? `?provider=${provider}` : ""}`,
+  });
+  const configuredTag = { tagName: "bearing_vibration", label: "Bearing vibration", dataType: "number", unit: "mm/s", allowCurrentGateway: true };
+  const configure = (cookie: string) => call(request => telemetry.POST(request, context), {
+    method: "POST", path: `/api/operations/equipment/${assetId}/telemetry`, cookie, body: configuredTag,
+  });
+  expect((await configure(actors.operator.cookie)).status).toBe(403);
+  expect((await configure(actors.admin.cookie)).body.code).toBe("GATEWAY_NOT_AVAILABLE");
+  const initial = await status();
+  expect(initial.body.tags).not.toEqual(expect.arrayContaining([expect.objectContaining({ tagName: configuredTag.tagName })]));
+  const keys = generateKeyPairSync("ed25519");
+  const gatewayRecord = await call(gateways.POST, { method: "POST", cookie: actors.admin.cookie, body: {
+    name: "Custom tag gateway", publicKey: publicPem(keys.publicKey), expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    tagIds: [initial.body.tags[0].id],
+  } });
+  expect(gatewayRecord.status).toBe(201);
+  const added = await configure(actors.admin.cookie);
+  expect(added.status, JSON.stringify(added.body)).toBe(201);
+  expect(added.body.gatewayId).toBe(gatewayRecord.body.id);
+  expect((await configure(actors.admin.cookie)).body.code).toBe("TAG_EXISTS");
+  const capturedAt = new Date().toISOString();
+  const raw = JSON.stringify({ sequence: 1, assetId, connected: true, capturedAt,
+    readings: [{ tagName: configuredTag.tagName, value: 2.5, quality: "good", observedAt: capturedAt }] });
+  const delivered = await call(ingest.POST, { method: "POST", rawBody: raw,
+    headers: signedHeaders(String(gatewayRecord.body.id), keys.privateKey, raw) });
+  expect(delivered.status, JSON.stringify(delivered.body)).toBe(200);
+  expect((await status("gateway")).body.tags).toEqual(expect.arrayContaining([
+    expect.objectContaining({ tagName: configuredTag.tagName, value: "2.5", quality: "good" }),
+  ]));
+  expect((await call(simulate.POST, { method: "POST", cookie: actors.operator.cookie, body: { assetId, mode: "normal" } })).status).toBe(200);
+  expect((await status("simulated")).body.tags).toEqual(expect.arrayContaining([
+    expect.objectContaining({ tagName: configuredTag.tagName, value: null, quality: null }),
+  ]));
+  expect((await testPool().query("SELECT count(*)::int AS total FROM asset_telemetry_samples WHERE tag_id=$1", [added.body.id])).rows).toEqual([{ total: 1 }]);
+});
+
 it("enrolls a gateway, preserves source provenance and processes authenticated readings and alarms", async () => {
   const created = await call(equipment.POST, {
     method: "POST", cookie: actors.admin.cookie,
@@ -151,12 +196,15 @@ it("enrolls a gateway, preserves source provenance and processes authenticated r
   }), nextKeys.privateKey)).status).toBe(200);
   expect((await status()).body.connection).toBe("connected");
   expect((await call((request) => alarms.GET(request, context), { cookie: actors.admin.cookie })).body.alarms[0].clearedAt).toBeTruthy();
+  const faultAt = new Date().toISOString();
   expect((await deliver({
-    sequence: 7, assetId, connected: false, capturedAt: new Date().toISOString(),
+    sequence: 7, assetId, connected: false, capturedAt: faultAt,
     readings: [], diagnostic: "invalid_reading",
   }, nextKeys.privateKey)).status).toBe(200);
   const invalid = await status();
   expect(invalid.body.connection).toBe("faulted");
+  expect(invalid.body.lastStatusAt).toBe(faultAt);
+  expect(invalid.body.lastSeenAt).toBe(reconnectedAt);
   expect(invalid.body.lastError).toContain("invalid value or timestamp");
   expect(invalid.body.tags.find((tag: { id: string }) => tag.id === temp.id).value).toBe("30");
   await testPool().query("UPDATE industrial_gateways SET expires_at=now()-interval '1 second' WHERE id=$1", [gatewayId]);

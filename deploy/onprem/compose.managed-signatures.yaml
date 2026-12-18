@@ -1,0 +1,9 @@
+services:
+  clamav:
+    volumes:
+      - type: bind
+        source: ${CLOUDFORGE_CLAMAV_DATABASE_DIR:?Set the validated signature directory ending in /current}
+        target: /var/lib/clamav
+        read_only: true
+        bind:
+          create_host_path: false

@@ -1,3 +1,5 @@
+import { withOrganizationRoute } from "@/server/tenant-context";
+import { fieldServiceAcceptsWork } from "@/lib/field-service-workflow";
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { requireUser } from "@/server/auth";
@@ -7,7 +9,7 @@ import { audit,operationsError,requireUuid,shortText } from "@/server/operations
 import { listServiceInstalls } from "@/server/phase3/field-service";
 type Context={params:Promise<{id:string}>};
 
-export async function GET(request:Request,{params}:Context) {
+async function handleGET(request:Request,{params}:Context) {
   try {
     const user=await requireUser(request);
     const {id}=await params;
@@ -18,7 +20,7 @@ export async function GET(request:Request,{params}:Context) {
   } catch(error) {return errorResponse(error);}
 }
 
-export async function POST(request:Request,{params}:Context) {
+async function handlePOST(request:Request,{params}:Context) {
   try {
     requireSameOrigin(request);
     const user=await requireUser(request);
@@ -48,8 +50,8 @@ export async function POST(request:Request,{params}:Context) {
       const previous=await client.query<{
         id:string;service_job_id:string;revision_id:string;result:string;notes:string;
       }>(
-        "SELECT id,service_job_id,revision_id,result,notes FROM field_program_installs WHERE idempotency_key=$1",
-        [idempotencyKey],
+        "SELECT id,service_job_id,revision_id,result,notes FROM field_program_installs WHERE idempotency_key=$1 AND organization_id=$2",
+        [idempotencyKey,user.organizationId],
       );
       if(previous.rowCount) {
         const row=previous.rows[0];
@@ -57,8 +59,8 @@ export async function POST(request:Request,{params}:Context) {
           throw new HttpError(409,"KEY_REUSED","The idempotency key was already used for a different installation record.");
         return {id:row.id,replayed:true};
       }
-      if(found.rows[0].status==="completed")
-        throw new HttpError(409,"JOB_CLOSED","Cannot record an installation on a completed service job.");
+      if(!fieldServiceAcceptsWork(found.rows[0].status))
+        throw new HttpError(409,"JOB_CLOSED","Cannot record an installation after a service job is completed.");
       const rev=await client.query<{status:string;asset_id:string|null;project_id:string|null;kind:string}>(
         "SELECT r.status,d.asset_id,d.project_id,d.kind "+
         "FROM engineering_revisions r JOIN engineering_documents d ON d.id=r.document_id WHERE r.id=$1",
@@ -84,3 +86,6 @@ export async function POST(request:Request,{params}:Context) {
     return NextResponse.json(result,{status:result.replayed?200:201});
   } catch(error) {return errorResponse(operationsError(error));}
 }
+
+export const GET = withOrganizationRoute(handleGET,"staff","engineering");
+export const POST = withOrganizationRoute(handlePOST,"staff","engineering");

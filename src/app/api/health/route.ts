@@ -8,5 +8,5 @@ export function GET() {
     service: "cloud-forge",
     deployment: process.env.DEPLOYMENT_MODE ?? "local",
     timestamp: new Date().toISOString(),
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }

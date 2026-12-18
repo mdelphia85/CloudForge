@@ -3,7 +3,7 @@ import { createSession, newSessionToken, sessionCookieOptions } from "@/server/a
 import { getPool } from "@/server/db";
 import { errorResponse, HttpError, readJson, requireSameOrigin } from "@/server/errors";
 import { verifyPassword } from "@/server/password";
-import { clearLoginFailures, isLoginBlocked, recordBlockedLogin, recordFailedLogin } from "@/server/login-rate-limit";
+import { isLoginBlocked, recordBlockedLogin, recordFailedLogin } from "@/server/login-rate-limit";
 
 const DUMMY_HASH = `scrypt$32768$8$1$${"0".repeat(32)}$${"0".repeat(128)}`;
 
@@ -43,19 +43,24 @@ export async function POST(request: Request) {
       }
       throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
-    await clearLoginFailures(email);
-
     const sessionToken = newSessionToken();
+    let membership: Awaited<ReturnType<typeof createSession>>;
     try {
-      await createSession(user.id, sessionToken, "auth.login", user.session_epoch);
+      membership = await createSession(user.id, sessionToken, "auth.login", user.session_epoch, body.mfaCode);
     } catch (error) {
-      if (error instanceof HttpError && error.code === "INVALID_CREDENTIALS") {
-        await recordFailedLogin(email);
+      if (error instanceof HttpError && (error.code === "INVALID_CREDENTIALS" || error.code === "MFA_REQUIRED")) {
+        const blocked = await recordFailedLogin(email);
+        if (blocked && error.code === "MFA_REQUIRED") {
+          throw new HttpError(429, "TOO_MANY_ATTEMPTS", "Too many sign-in attempts. Try again later.");
+        }
       }
       throw error;
     }
     const response = NextResponse.json({
-      user: { id: user.id, email: user.email, displayName: user.display_name, role: user.role },
+      user: { id: user.id, email: user.email, displayName: user.display_name,
+        role: membership.role, organizationId: membership.organizationId,
+        mfaEnabled:membership.mfaEnabled,mfaRecoveryAuthenticated:membership.mfaRecoveryAuthenticated,
+        ...(membership.customerPortal ? { customerPortal: true } : {}) },
     });
     response.cookies.set("cloudforge_session", sessionToken, sessionCookieOptions());
     return response;
